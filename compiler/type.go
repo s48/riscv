@@ -137,6 +137,9 @@ func (pointer *nativePointerT) String() string {
 	return fmt.Sprintf("pointer(%s)", pointer.contents)
 }
 
+// For cps.PointerTypeT.
+func (pointer *nativePointerT) Elem() types.Type { return pointer.contents }
+
 type nativeArrayT struct {
 	contents nativeTypeT
 	length   int
