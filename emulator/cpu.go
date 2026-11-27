@@ -85,7 +85,14 @@ const (
 	cpuRunning
 	cpuBreakpoint
 	cpuExited
+	cpuTrapped // executed an ebreak
 )
+
+// True if the program stopped by executing an ebreak, which the
+// compiler uses for run-time errors.
+func (cpu *CpuT) Trapped() bool {
+	return cpu.Status == cpuTrapped
+}
 
 func (cpu *CpuT) addBreakpoint(addr uint64) {
 	cpu.breakpoints[addr] = struct{}{}
@@ -611,6 +618,10 @@ func (cpu *CpuT) executeSystemCall(inst uint32) uint64 {
 
 	if imm == 0x302 { // mret
 		return cpu.csrValues[csrsByName["mepc"]]
+	} else if imm == 0x001 { // ebreak
+		// Stop, leaving the PC at the ebreak.
+		cpu.Status = cpuTrapped
+		return cpu.Pc
 	} else if imm != 0x000 {
 		panic(fmt.Sprintf("Unknown system call %03X at %08X", imm, cpu.Pc))
 	} else if cpu.Registers[arg7] == 93 {

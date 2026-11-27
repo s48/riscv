@@ -408,3 +408,94 @@ func bigConsts() int {
 	print(uint(0x8000000000000800))
 	return 0
 }
+
+// Signed '/', '%', and '>>' use DIV, REM, and SRA.  Division
+// truncates toward zero, and '>>' rounds down.
+// x = -17, y = 5 -> -3, -2, -5, 3, 3, -2
+func signedDiv(x int, y int) int {
+	print(x / y)
+	print(x % y)
+	print(x >> 2)
+	print(-x / y)
+	print(x / -y)
+	print(x % -y)
+	return 0
+}
+
+// For narrow signed types.  int8(-128) / int8(-1) is 128, which wraps
+// to -128.
+// x = -128 -> -128, 0, -3, -1, -4, -1600, -182857142, -2
+func narrowSigned(x int) int {
+	a := int8(x)
+	b := int8(x + 127)
+	print(int(a / b))
+	print(int(a % b))
+	c := int8(x + 121)
+	print(int(c / 2))
+	print(int(c % 3))
+	print(int(c >> 1))
+	d := int16(x * 100)
+	print(int(d >> 3))
+	e := int32(x * 10000000)
+	print(int(e / 7))
+	print(int(e >> 30))
+	return 0
+}
+
+// Unsigned values with the top bit set still use DIVU, REMU, and SRL.
+// x = 0xFFFFFFFFFFFFFFF0 -> 0x0FFFFFFFFFFFFFFF, 0, 0x0FFFFFFFFFFFFFFF, 120, 34, 2
+func unsignedDiv(x uint) int {
+	print(x / 16)
+	print(x % 7)
+	print(x >> 4)
+	c := uint8(x)
+	print(uint(c >> 1))
+	print(uint(c / 7))
+	print(uint(c % 7))
+	return 0
+}
+
+func signedDivConst() int {
+	x := -17
+	print(x / 5)
+	print(x % 5)
+	print(x >> 2)
+	return 0
+}
+
+// Unsigned comparisons use BLTU and BGEU.  1<<63 is a large unsigned
+// value but a negative signed one.
+// x = 1<<63, y = 1 -> 0, 1, 0, 1, 1, 0
+func unsignedCompare(x uint, y uint) int {
+	r := 0
+	if x < y {
+		r = 1
+	}
+	print(r)
+	r = 0
+	if x > y {
+		r = 1
+	}
+	print(r)
+	r = 0
+	if x <= y {
+		r = 1
+	}
+	print(r)
+	r = 0
+	if x >= y {
+		r = 1
+	}
+	print(r)
+	r = 0
+	if int(x) < int(y) {
+		r = 1
+	}
+	print(r)
+	r = 0
+	if int(x) >= int(y) {
+		r = 1
+	}
+	print(r)
+	return 0
+}

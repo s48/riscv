@@ -67,6 +67,10 @@ var tests = []*testT{
 	{"unaryNarrow", []uint64{5}, []uint64{uint64(-5 & 0xFFFFFFFFFFFFFFFF), 251, uint64(-6 & 0xFFFFFFFFFFFFFFFF), 250}, 0},
 	{"unaryNarrowConst", nil, []uint64{uint64(-5 & 0xFFFFFFFFFFFFFFFF), 251, uint64(-6 & 0xFFFFFFFFFFFFFFFF), 250}, 0},
 	{"narrowWrap", []uint64{100}, []uint64{1, 44, 36, 5}, 0},
+	{"signedDiv", []uint64{uint64(-17 & 0xFFFFFFFFFFFFFFFF), 5}, []uint64{18446744073709551613, 18446744073709551614, 18446744073709551611, 3, 3, 18446744073709551614}, 0},
+	{"narrowSigned", []uint64{uint64(-128 & 0xFFFFFFFFFFFFFFFF)}, []uint64{18446744073709551488, 0, 18446744073709551613, 18446744073709551615, 18446744073709551612, 18446744073709550016, 18446744073526694474, 18446744073709551614}, 0},
+	{"unsignedDiv", []uint64{0xFFFFFFFFFFFFFFF0}, []uint64{1152921504606846975, 0, 1152921504606846975, 120, 34, 2}, 0},
+	{"unsignedCompare", []uint64{1 << 63, 1}, []uint64{0, 1, 0, 1, 1, 0}, 0},
 	{"bigConsts", nil, []uint64{2047, 18446744073709549568, 2048, 18446744073709549567, 2147481600, 2147483647, 18446744071562067968, 2147483648, 4294967295, 1311768467463790320, 9223372036854775807, 9223372036854775808, 18446744073709551615, 9223372036854777856}, 0},
 	{"convInt8", []uint64{200}, []uint64{18446744073709551560, 16777215, 200, 18446744073709551560, 65480, 18446744073709551560, 16777215, 18446744073709551560, 16777215}, 0},
 	{"convUint8", []uint64{200}, []uint64{144, 18446744073709551504, 144, 144, 144, 144, 144, 144}, 0},
@@ -97,6 +101,7 @@ var tests = []*testT{
 	{"shlConst", nil, []uint64{16}, 6},
 	{"shrConst", nil, []uint64{8}, 6},
 	{"remConst", nil, []uint64{2}, 6},
+	{"signedDivConst", nil, []uint64{18446744073709551613, 18446744073709551614, 18446744073709551611}, 12},
 	{"negateConst", nil, []uint64{uint64(-5 & 0xFFFFFFFFFFFFFFFF)}, 6},
 	{"bitNotConst", nil, []uint64{uint64(-13 & 0xFFFFFFFFFFFFFFFF)}, 6},
 
@@ -119,6 +124,17 @@ var bugTests = []*testT{
 	{"convConst", nil, []uint64{44}, 6},
 }
 
+// Tests in trap.go of the run-time checks, each of which must end by
+// trapping (an ebreak).  The outputs are those printed before the trap.
+// Any other test that traps fails.
+var trapTests = []*testT{
+	{"divZero", []uint64{7, 0}, []uint64{3}, 0},
+	{"remZero", []uint64{7, 0}, []uint64{1}, 0},
+	{"indexTooBig", []uint64{4}, []uint64{1}, 0},
+	{"indexNegative", []uint64{uint64(-1 & 0xFFFFFFFFFFFFFFFF)}, []uint64{1}, 0},
+	{"heapOverflow", []uint64{1}, []uint64{1}, 0},
+}
+
 var gdbServer = flag.Bool("gdb", false, "Run GDB server.")
 var testCase = flag.String("test", "", "Test to run.")
 var writeObjectFile = flag.Bool("objectfile", false, "Write object file.")
@@ -127,7 +143,7 @@ func main() {
 	flag.Parse()
 	if *testCase != "" {
 		var theTest *testT
-		for _, test := range slices.Concat(tests, bugTests) {
+		for _, test := range slices.Concat(tests, trapTests, bugTests) {
 			if test.name == *testCase {
 				theTest = test
 				break
@@ -141,8 +157,9 @@ func main() {
 		}
 	} else {
 		successes := ""
-		results := make([]string, len(tests))
-		for i, test := range tests {
+		allTests := slices.Concat(tests, trapTests)
+		results := make([]string, len(allTests))
+		for i, test := range allTests {
 			result := runTest(test, false)
 			if result == "success" {
 				successes += " " + test.name
@@ -154,7 +171,7 @@ func main() {
 		if successes != "" {
 			fmt.Printf("Passed:%s\n", successes)
 		}
-		for i, test := range tests {
+		for i, test := range allTests {
 			if results[i] != "" {
 				fmt.Printf("%s: %s\n", test.name, results[i])
 			}
@@ -194,6 +211,12 @@ func runTest(test *testT, panic bool) (result string) {
 	//	}
 	if !slices.Equal(cpu.Output, test.outputs) {
 		return fmt.Sprintf("Output is %v instead of %v.", cpu.Output, test.outputs)
+	}
+	shouldTrap := slices.Contains(trapTests, test)
+	if cpu.Trapped() && !shouldTrap {
+		return fmt.Sprintf("trapped at %X.", cpu.Pc)
+	} else if shouldTrap && !cpu.Trapped() {
+		return "did not trap."
 	}
 	return "success"
 }

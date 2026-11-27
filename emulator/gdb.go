@@ -301,7 +301,7 @@ func (client *gdbClientT) vContCommand(command string) {
 		} else if len(args) == 1 && i == len(commands)-1 {
 			if command[0] == 'c' {
 				client.cpu.Run()
-				if client.cpu.Status == cpuBreakpoint {
+				if client.cpu.Status == cpuBreakpoint || client.cpu.Status == cpuTrapped {
 					client.send("T05;thread:2;swbreak:;")
 				} else if client.cpu.Status == cpuExited {
 					client.send(fmt.Sprintf("W%02X", client.cpu.ExitStatus))

@@ -23,26 +23,46 @@ func init() {
 	// range for a narrow type, and so must be re-extended.  The
 	// bitwise operations keep extended inputs extended, and unsigned
 	// quotients and remainders are no larger than their inputs.
-	addPrimop(&binopPrimopT{"+", 0, 0, 0x33, true})
-	addPrimop(&binopPrimopT{"-", 0, 0x20, 0x33, true})
-	addPrimop(&binopPrimopT{"^", 4, 0, 0x33, false})
-	addPrimop(&binopPrimopT{"|", 6, 0, 0x33, false})
-	addPrimop(&binopPrimopT{"&", 7, 0, 0x33, false})
-	// '/' and '%' are assumed to take unsigned inputs, so they use
-	// the U (unsigned) forms, DIVU and REMU; MUL's low 64 bits are
-	// the same regardless of signedness, so plain MUL has no separate
-	// unsigned form to pick.
-	addPrimop(&binopPrimopT{"*", 0, 0x01, 0x33, true})  // MUL
-	addPrimop(&binopPrimopT{"/", 5, 0x01, 0x33, false}) // DIVU
-	addPrimop(&binopPrimopT{"%", 7, 0x01, 0x33, false}) // REMU
+	//
+	// '/' and '%' have signed forms, DIV and REM, used when the
+	// type is signed.  A signed quotient can be out of range: for an
+	// int8, -128 / -1 is 128, which wraps to -128 as Go requires.
+	// (For 64 bits DIV already gives the minimum value.)  MUL's low
+	// 64 bits are the same regardless of signedness.
+	//
+	// '/' and '%' check for a zero divisor.
+	addPrimop(&binopPrimopT{"+", funct37T{0, 0, true}, nil})
+	addPrimop(&binopPrimopT{"-", funct37T{0, 0x20, true}, nil})
+	addPrimop(&binopPrimopT{"^", funct37T{4, 0, false}, nil})
+	addPrimop(&binopPrimopT{"|", funct37T{6, 0, false}, nil})
+	addPrimop(&binopPrimopT{"&", funct37T{7, 0, false}, nil})
+	addPrimop(&binopPrimopT{"*", funct37T{0, 0x01, true}, nil})
+	addPrimop(&binopPrimopT{"/", funct37T{5, 0x01, false},
+		&funct37T{4, 0x01, true}}) // DIVU, DIV
+	addPrimop(&binopPrimopT{"%", funct37T{7, 0x01, false},
+		&funct37T{6, 0x01, false}}) // REMU, REM
 }
 
 type binopPrimopT struct {
-	name   string
+	name     string
+	unsigned funct37T
+	signed   *funct37T // nil if the same instruction does both
+}
+
+// The values to use when the operation's type is signed.
+type funct37T struct {
 	funct3 uint32
 	funct7 uint32
-	op     uint32
 	wraps  bool
+}
+
+// The funct3, funct7, and wraps for an operation whose result is
+// call's output.
+func signedOrNot(call *cps.CallNodeT, unsigned *funct37T, signed *funct37T) *funct37T {
+	if signed != nil && isSignedType(call.Outputs[0].Type.(nativeTypeT)) {
+		return signed
+	}
+	return unsigned
 }
 
 func (primop *binopPrimopT) Name() string                 { return primop.name }
@@ -52,17 +72,34 @@ func (primop *binopPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUse
 	return uses(intIn, intIn), uses(intOut)
 }
 
+// Go panics on division by zero; we trap with an ebreak.  Only a
+// program testing this check should ever divide by zero, so it also
+// catches compiler bugs.  A divisor that is a nonzero constant needs no
+// check.  As it happens, the operations that need to check for zero
+// are also those with a separate configuration for signed values.
 func (primop *binopPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {
-	insts.rFormat(
-		primop.funct7,
-		call.Inputs[1],
-		call.Inputs[0],
-		primop.funct3,
-		call.Outputs[0],
-		primop.op)
-	if primop.wraps {
+	if primop.signed != nil && !isNonzeroConstant(call.Inputs[1]) {
+		insts.branch(1, call.Inputs[1], r0, 8) // bne: skip the ebreak if not zero
+		insts.iFormat(1, r0, 0, r0, 0x73)      // ebreak
+	}
+	funct37 := signedOrNot(call, &primop.unsigned, primop.signed)
+	insts.rFormat(funct37.funct7, call.Inputs[1], call.Inputs[0], funct37.funct3, call.Outputs[0], 0x33) // primop.op)
+	if funct37.wraps {
 		insts.extendResult(call)
 	}
+}
+
+// True if 'node' is a variable loaded with a nonzero literal.
+func isNonzeroConstant(node cps.NodeT) bool {
+	reference, isReference := node.(*cps.ReferenceNodeT)
+	if !isReference {
+		return false
+	}
+	binder := reference.Variable.Binder
+	if binder == nil || binder.Primop.Name() != "loadReg" {
+		return false
+	}
+	return valueAsInt(binder.Inputs[0]) != 0
 }
 
 func init() {
@@ -121,21 +158,21 @@ func (primop *monopPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {
 //----------------------------------------------------------------
 
 func init() {
-	// Register-register shifts (opcode 0x33): SLL and, since '>>' is
-	// assumed to take unsigned input, the logical shift SRL rather
-	// than the arithmetic shift SRA.  The emulator already masks the
-	// shift amount to the low 6 bits (RV64's shamt width), so there's
-	// no need to do that here.
-	addPrimop(&shiftPrimopT{"<<", token.SHL, 0x1, 0x00, true})  // SLL
-	addPrimop(&shiftPrimopT{">>", token.SHR, 0x5, 0x00, false}) // SRL
+	// Register-register shifts (opcode 0x33): SLL, and for '>>' the
+	// logical shift SRL for unsigned values and the arithmetic shift
+	// SRA for signed ones.  The output has the type of the value
+	// shifted.  An arithmetic shift of a sign-extended value stays
+	// sign-extended.  The shift amount is masked to the low 6 bits
+	// (RV64's shamt width), so there's no need to do that here.
+	addPrimop(&shiftPrimopT{"<<", token.SHL, funct37T{0x1, 0x00, true}, nil})                          // SLL
+	addPrimop(&shiftPrimopT{">>", token.SHR, funct37T{0x5, 0x00, false}, &funct37T{0x5, 0x20, false}}) // SRL, SRA
 }
 
 type shiftPrimopT struct {
 	name       string
 	constantOp token.Token
-	funct3     uint32
-	funct7     uint32
-	wraps      bool // see binopPrimopT
+	unsigned   funct37T  // see binopPrimopT
+	signed     *funct37T // see binopPrimopT
 }
 
 func (primop *shiftPrimopT) Name() string      { return primop.name }
@@ -160,14 +197,9 @@ func (primop *shiftPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUse
 }
 
 func (primop *shiftPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {
-	insts.rFormat(
-		primop.funct7,
-		call.Inputs[1],
-		call.Inputs[0],
-		primop.funct3,
-		call.Outputs[0],
-		0x33)
-	if primop.wraps {
+	funct37 := signedOrNot(call, &primop.unsigned, primop.signed)
+	insts.rFormat(funct37.funct7, call.Inputs[1], call.Inputs[0], funct37.funct3, call.Outputs[0], 0x33)
+	if funct37.wraps {
 		insts.extendResult(call)
 	}
 }

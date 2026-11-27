@@ -369,7 +369,11 @@ func (ifLtPrimopT) generateJump(
 	offsets []int,
 	jumpSize int,
 ) {
-	branchGenerateJump(insts, call, offset, offsets, jumpSize, 0x4, 0x5)
+	if isSignedType(nodeType(call.Inputs[0])) {
+		branchGenerateJump(insts, call, offset, offsets, jumpSize, 0x4, 0x5) // blt, bge
+	} else {
+		branchGenerateJump(insts, call, offset, offsets, jumpSize, 0x6, 0x7) // bltu, bgeu
+	}
 }
 
 type ifEqPrimopT struct{ cps.IfEqPrimopT }
