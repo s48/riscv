@@ -172,6 +172,9 @@ const maxInlineCopies = 8
 func (primop *copyAggregatePrimopT) Name() string                 { return "copyAggregate" }
 func (primop *copyAggregatePrimopT) SideEffects() bool            { return true }
 func (primop *copyAggregatePrimopT) Simplify(call *cps.CallNodeT) { cps.DefaultSimplify(call) }
+func (primop *copyAggregatePrimopT) InputKept(call *cps.CallNodeT, i int) bool {
+	return false
+}
 
 func copyAggregateSizes(call *cps.CallNodeT) (int, int) {
 	typ := nodeAggregateType(call.Inputs[1])
@@ -350,6 +353,9 @@ type copyTemplatePrimopT struct{}
 func (primop *copyTemplatePrimopT) Name() string                 { return "copyTemplate" }
 func (primop *copyTemplatePrimopT) SideEffects() bool            { return true }
 func (primop *copyTemplatePrimopT) Simplify(call *cps.CallNodeT) { cps.DefaultSimplify(call) }
+func (primop *copyTemplatePrimopT) InputKept(call *cps.CallNodeT, i int) bool {
+	return false
+}
 
 // The offsets of the template's doublewords that are not zero.
 func templateCopies(call *cps.CallNodeT) []int {
@@ -433,6 +439,11 @@ func (primop *initializePrimopT) Simplify(call *cps.CallNodeT) {
 		}
 	}
 	cps.DefaultSimplify(call)
+}
+
+// The value, if it is an aggregate, is copied.
+func (primop *initializePrimopT) InputKept(call *cps.CallNodeT, i int) bool {
+	return false
 }
 
 func (primop *initializePrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {

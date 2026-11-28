@@ -130,6 +130,10 @@ var tests = []*testT{
 	{"arrayLiteralBig", []uint64{1}, []uint64{3 + 258*3}, 0},
 	{"arrayLiteralNested", []uint64{1}, []uint64{uint64(-2 & 0xFFFFFFFFFFFFFFFF)}, 0},
 	{"arrayLiteralFolded", []uint64{5}, []uint64{15}, 0},
+	{"arrayLiteralCopies", []uint64{5}, []uint64{10, 8, 6, 4}, 0},
+	{"emptyLastJump", []uint64{12}, []uint64{12}, 0},
+	{"arrayCopyAliased", []uint64{5}, []uint64{1}, 0},
+	{"arrayCopySelf", []uint64{5}, []uint64{5}, 0},
 }
 
 // Tests for the known bugs in bug.go.  These are run only when asked

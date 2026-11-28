@@ -197,3 +197,61 @@ func arrayLiteralFolded(n int) int {
 	print(a[0] + a[1] + a[2] + a[3])
 	return 0
 }
+
+// Copies of literals are removed, but not a copy of an aggregate that is
+// used afterwards, or of one made outside the loop that copies it.
+func arrayLiteralCopies(n int) int {
+	a := [3]int{1, 2, n} // the copy is removed
+	b := a               // a is used after this, so it is copied
+	b[0] = 9
+	print(a[0] + b[0])
+	for i := range 3 {
+		c := a // a is made outside the loop, so it is copied
+		c[0] += i
+		a[1] += c[0]
+	}
+	print(a[1])
+	sum := 0
+	for i := range 3 {
+		e := [2]int{i, 1} // made in the loop, so the copy is removed
+		sum += e[0] + e[1]
+	}
+	print(sum)
+	d := [2]int{n, 4}
+	if n < 9 {
+		d[0] = 0
+	}
+	print(d[0] + d[1])
+	return 0
+}
+
+// The jump from the 'if' when n is not less than 9 needs no moves, so its
+// block is empty, and it is the last block.  Assemble used to fail when an
+// empty jump block had no block after it.
+func emptyLastJump(n int) int {
+	x := n
+	if n < 9 {
+		x = 0
+	}
+	print(x)
+	return 0
+}
+
+// p points into a before b is made, so b must be a copy, not a itself.
+// arrayIndex, which makes the pointer, does not say whether it keeps it.
+func arrayCopyAliased(n int) int {
+	a := [2]int{1, n}
+	p := &a[0]
+	b := a
+	*p = 9
+	print(b[0])
+	return 0
+}
+
+// Copying an array to itself.
+func arrayCopySelf(n int) int {
+	a := [2]int{1, n}
+	a = a
+	print(a[1])
+	return 0
+}
