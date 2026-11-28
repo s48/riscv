@@ -255,3 +255,73 @@ func arrayCopySelf(n int) int {
 	print(a[1])
 	return 0
 }
+
+func arrayFromProcMake(n int) [3]int {
+	var a [3]int
+	a[0] = n
+	a[2] = 7
+	return a
+}
+
+func arrayFromProcLiteral(n int) [3]int {
+	return [3]int{n, 2, 3}
+}
+
+// Each procedure is called once, so it is inlined, and the copies of
+// the arrays they return are removed.
+func arrayFromProc(n int) int {
+	b := arrayFromProcMake(n)
+	c := arrayFromProcLiteral(n)
+	print(b[0] + b[2] + c[0])
+	return 0
+}
+
+// The procedure stores a pointer into its array where the caller can
+// reach it, so the array is copied.
+func arrayFromProcKeptMake(out *[1]*int) [3]int {
+	var a [3]int
+	a[1] = 4
+	out[0] = &a[1]
+	return a
+}
+
+func arrayFromProcKept(n int) int {
+	var holder [1]*int
+	b := arrayFromProcKeptMake(&holder)
+	*holder[0] = 9
+	print(b[1])
+	return 0
+}
+
+func arrayFromProcNestedMake(n int) [2][3]int {
+	var a [2][3]int
+	a[1][2] = n
+	row := &a[0]
+	row[1] = 5
+	return a
+}
+
+// The rows are reached through pointers to them, which do not keep the
+// array, so the copy is removed.
+func arrayFromProcNested(n int) int {
+	b := arrayFromProcNestedMake(n)
+	print(b[0][1] + b[1][2])
+	return 0
+}
+
+// The procedure stores a pointer to a row where the caller can reach it,
+// so the array is copied.
+func arrayFromProcNestedKeptMake(out *[1]*[3]int) [2][3]int {
+	var a [2][3]int
+	a[1][2] = 4
+	out[0] = &a[1]
+	return a
+}
+
+func arrayFromProcNestedKept(n int) int {
+	var holder [1]*[3]int
+	b := arrayFromProcNestedKeptMake(&holder)
+	holder[0][2] = 9
+	print(b[1][2])
+	return 0
+}

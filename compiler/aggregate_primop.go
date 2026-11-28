@@ -44,6 +44,9 @@ type arrayIndexPrimopT struct{}
 func (primop *arrayIndexPrimopT) Name() string                 { return "arrayIndex" }
 func (primop *arrayIndexPrimopT) SideEffects() bool            { return false }
 func (primop *arrayIndexPrimopT) Simplify(call *cps.CallNodeT) { cps.DefaultSimplify(call) }
+func (primop *arrayIndexPrimopT) PointerIntoInput(call *cps.CallNodeT, i int) bool {
+	return i == 0
+}
 func (primop *arrayIndexPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
 	return uses(intIn, intIn), uses(intOut)
 }
@@ -151,6 +154,9 @@ type pointerConversionPrimopT struct {
 func (primop *pointerConversionPrimopT) Name() string                 { return primop.name }
 func (primop *pointerConversionPrimopT) SideEffects() bool            { return false }
 func (primop *pointerConversionPrimopT) Simplify(call *cps.CallNodeT) { cps.DefaultSimplify(call) }
+func (primop *pointerConversionPrimopT) PointerIntoInput(call *cps.CallNodeT, i int) bool {
+	return true // the output is the input, with a different type
+}
 func (primop *pointerConversionPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
 	return uses(intIn), uses(intOut)
 }

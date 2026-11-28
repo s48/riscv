@@ -316,6 +316,11 @@ func (primop *pointerRefPrimopT) generate(insts *riscvInstsT, call *cps.CallNode
 	insts.loadSized(call.Inputs[0], 0, call.Outputs[0], typ.sizeBytes(), isSignedType(typ))
 }
 
+// The value is never an aggregate, so no pointer is kept.
+func (primop *pointerRefPrimopT) InputKept(call *cps.CallNodeT, i int) bool {
+	return false
+}
+
 // Load the value the first input points to.
 func generateDeref(insts *riscvInstsT, call *cps.CallNodeT) {
 	insts.load(call.Inputs[0], 0, call.Outputs[0])
@@ -323,6 +328,11 @@ func generateDeref(insts *riscvInstsT, call *cps.CallNodeT) {
 
 func (primop *pointerSetPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
 	return uses(intIn, intIn), nil
+}
+
+// The value is kept, as it is stored.
+func (primop *pointerSetPrimopT) InputKept(call *cps.CallNodeT, i int) bool {
+	return i == 1
 }
 
 // pointerSet(pointer, value), storing only the value's bytes.

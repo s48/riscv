@@ -134,6 +134,10 @@ var tests = []*testT{
 	{"emptyLastJump", []uint64{12}, []uint64{12}, 0},
 	{"arrayCopyAliased", []uint64{5}, []uint64{1}, 0},
 	{"arrayCopySelf", []uint64{5}, []uint64{5}, 0},
+	{"arrayFromProc", []uint64{5}, []uint64{17}, 0},
+	{"arrayFromProcKept", []uint64{5}, []uint64{4}, 0},
+	{"arrayFromProcNested", []uint64{6}, []uint64{11}, 0},
+	{"arrayFromProcNestedKept", []uint64{5}, []uint64{4}, 0},
 }
 
 // Tests for the known bugs in bug.go.  These are run only when asked
