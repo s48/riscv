@@ -19,6 +19,7 @@ import (
 
 func init() {
 	addPrimop(&arrayIndexPrimopT{})
+	addPrimop(&fieldPointerPrimopT{})
 	addPrimop(&newPrimopT{})
 	addPrimop(&makeLiteralPrimopT{})
 	addPrimop(&initializePrimopT{})
@@ -72,6 +73,39 @@ func (insts *riscvInstsT) addScaledIndex(base any, index any, elementSize int, o
 		insts.loadImmediate(elementSize, rTemp)
 		insts.rFormat(0x01, rTemp, index, 0, rTemp, 0x33) // mul
 	}
+	insts.rFormat(0, rTemp, base, 0, out, 0x33) // add
+}
+
+type fieldPointerPrimopT struct{}
+
+func (primop *fieldPointerPrimopT) Name() string                 { return "fieldPointer" }
+func (primop *fieldPointerPrimopT) SideEffects() bool            { return false }
+func (primop *fieldPointerPrimopT) Simplify(call *cps.CallNodeT) { cps.DefaultSimplify(call) }
+func (primop *fieldPointerPrimopT) PointerIntoInput(call *cps.CallNodeT, i int) bool {
+	return i == 0
+}
+func (primop *fieldPointerPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
+	return uses(intIn, nil), uses(intOut)
+}
+
+// fieldPointer(struct, i) returns the address of the struct's i'th
+// field.  'i' is a literal.  A field that is itself an aggregate is
+// stored in place, so its address is its value.
+func (primop *fieldPointerPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {
+	record, isStruct := nodeAggregateType(call.Inputs[0]).(*nativeStructT)
+	if !isStruct {
+		panicf("fieldPointer of %v, which is not a struct", call.Inputs[0])
+	}
+	offset, _ := fieldOffset(record, valueAsInt(call.Inputs[1]))
+	base := call.Inputs[0]
+	out := call.Outputs[0]
+	if signedLen(offset) <= 12 {
+		if offset != 0 || regNumber(base) != regNumber(out) {
+			insts.addImm(base, out, offset)
+		}
+		return
+	}
+	insts.loadImmediate(offset, rTemp)
 	insts.rFormat(0, rTemp, base, 0, out, 0x33) // add
 }
 

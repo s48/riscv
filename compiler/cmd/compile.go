@@ -146,6 +146,7 @@ var tests = []*testT{
 	{"sliceArgs", []uint64{5}, []uint64{210}, 0},
 	{"arrayNarrowConstStore", []uint64{5}, []uint64{uint64(-3 & 0xFFFFFFFFFFFFFFFF)}, 0},
 	{"structValues", []uint64{5}, []uint64{7}, 0},
+	{"structFields", []uint64{5}, []uint64{114, 28, 5, 56, 111}, 0},
 	{"namedTypes", []uint64{5}, []uint64{6, 8, 10}, 0},
 	{"zeroSizeObjects", []uint64{5}, []uint64{12}, 0},
 }

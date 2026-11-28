@@ -439,7 +439,7 @@ func pointCopy(p point, n int) (point, int) {
 }
 
 // Struct values are made, copied, passed, returned, and stored in
-// arrays.  Their fields cannot be read yet.
+// arrays.
 func structValues(n int) int {
 	type pair struct {
 		a point
@@ -456,6 +456,62 @@ func structValues(n int) int {
 	_ = pr2
 	_ = s
 	print(m)
+	return 0
+}
+
+type inner struct {
+	a int16
+	b int8
+}
+
+type outer struct {
+	inner
+	*point
+	big  [300]int
+	last int32
+}
+
+// Fields are read and written, narrow ones sign-extended, through
+// values, pointers (followed automatically), embedded structs and
+// embedded pointers, and at an offset too large for an immediate.
+// Copies are independent of the original.
+func structFields(n int) int {
+	var p point
+	p.x = -2
+	p.y = int64(n)
+	p.z[1] = 7
+	p.y += 3
+	p.x++
+	q := p
+	q.x = 100
+	print(int(p.x) + int(p.y) + int(p.z[1]) + int(q.x))
+	pp := &p
+	pp.y = 20
+	py := &p.y
+	*py += 1
+	print(int(p.y) + int(pp.z[1]))
+	var a [3]point
+	a[2].z[0] = int16(n)
+	print(int(a[2].z[0]) + int(a[0].z[0]))
+	var o outer
+	o.point = &p
+	o.a = -5
+	o.inner.b = 3
+	o.big[299] = 9
+	o.last = -1
+	o.x = 50
+	print(int(o.a) + int(o.b) + o.big[299] + int(o.last) + int(p.x))
+	var n1, n2, n3 node
+	n1.next = &n2
+	n2.next = &n3
+	n1.v, n2.v, n3.v = 1, 10, 100
+	total := 0
+	l := &n1
+	for range 3 {
+		total += l.v
+		l = l.next
+	}
+	print(total)
 	return 0
 }
 
