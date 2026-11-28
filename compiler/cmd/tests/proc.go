@@ -458,6 +458,141 @@ func arrayBig(n int) int {
 	return 0
 }
 
+// Arrays as arguments and results of procedures that are really
+// called.  Each procedure in these tests has at least two calls, so
+// it is not inlined.  Arguments and results are copies.
+// n = 1 -> 15, 15, 5, 99, 7, 0, 99, 0, 53, 8, 301, 301, 255
+func arrayArgs(n int) int {
+	var a [3]int
+	a[n] = 5
+	print(bumpArray(a, n))
+	print(bumpArray(a, n)) // the same, as 'a' is unchanged
+	print(a[n])
+	var b [2][3]int
+	b[n][1] = 7
+	row := nestedRow(b, n)
+	print(row[0])
+	print(row[1])
+	print(b[n][0])
+	row2 := nestedRow(b, 0)
+	row[0] = 8 // the results are separate copies
+	print(row2[0])
+	print(b[0][0])
+	c := makeArray(n)
+	d := makeArray(n + 1)
+	c[0] = 50
+	print(c[0] + c[2])
+	print(d[0] + d[2])
+	var e [4]uint8
+	e[1] = 200
+	e[2] = 100
+	e[3] = 1
+	print(sumNarrow(e))
+	e[0] = 255
+	print(sumNarrow(e))
+	print(int(e[0]))
+	return 0
+}
+
+func bumpArray(a [3]int, i int) int {
+	a[i] += 10
+	return a[i]
+}
+
+func nestedRow(a [2][3]int, i int) [3]int {
+	a[i][0] = 99
+	return a[i]
+}
+
+func makeArray(n int) [3]int {
+	var a [3]int
+	a[0] = n
+	a[1] = n * 2
+	a[2] = n * 3
+	return a
+}
+
+func sumNarrow(a [4]uint8) int {
+	a[0] = 0
+	return int(a[0]) + int(a[1]) + int(a[2]) + int(a[3])
+}
+
+// Pointers to arrays, to cells, and to array elements as arguments.
+// Changes made through them are seen by the caller.
+// n = 1 -> 7, 10, 9, 9, 4, 5, 5, 6, 7, 7
+func pointerArgs(n int) int {
+	var a [3]int
+	setThrough(&a, n, 7)
+	print(a[n])
+	p := &a
+	setThrough(p, 0, 3)
+	print(p[0] + a[n])
+	var b [4][5]int
+	print(lenThrough(&b))
+	q := &b
+	print(lenThrough(q))
+	x := 1
+	setInt(&x, 4)
+	print(x)
+	print(addTo(&x, n))
+	print(x)
+	var c [2][3]int
+	setInt(&c[n][2], 6)
+	print(c[n][2])
+	print(addTo(&c[n][2], 1))
+	print(c[1][2])
+	return 0
+}
+
+func setThrough(p *[3]int, i int, v int) {
+	p[i] = v
+}
+
+func lenThrough(p *[4][5]int) int {
+	return len(p) + len(p[0])
+}
+
+func setInt(p *int, v int) {
+	*p = v
+}
+
+func addTo(p *int, v int) int {
+	*p += v
+	return *p
+}
+
+// Pointers to a procedure's local variables, returned as results,
+// stay valid after the procedure returns, and each call's are
+// separate.
+// n = 1 -> 101, 100, 100, 11, 2, 13, 13
+func pointerResults(n int) int {
+	p := newArray(n)
+	q := newArray(0)
+	print(p[n])
+	print(q[0])
+	p[0] = 5
+	print(q[0])
+	r := newInt(n)
+	s := newInt(n + 1)
+	*r += 10
+	print(*r)
+	print(*s)
+	print(addTo(r, *s))
+	print(addTo(r, 0))
+	return 0
+}
+
+func newArray(n int) *[3]int {
+	var a [3]int
+	a[n] = n + 100
+	return &a
+}
+
+func newInt(v int) *int {
+	x := v
+	return &x
+}
+
 func sum8(a int, b int, c int, d int, e int, f int, g int, h int) int {
 	return a + 2*b + 3*c + 4*d + 5*e + 6*f + 7*g + 8*h
 }

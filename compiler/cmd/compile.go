@@ -40,6 +40,9 @@ var tests = []*testT{
 	{"arrayRange", []uint64{2}, []uint64{3, 60, 60, 90, 21}, 0},
 	{"arrayPointerIndex", []uint64{1}, []uint64{7, 7, 3, 3, 4, 5, 2, 2, 9}, 0},
 	{"arrayBig", []uint64{299}, []uint64{2990, 299, 0}, 0},
+	{"arrayArgs", []uint64{1}, []uint64{15, 15, 5, 99, 7, 0, 99, 0, 53, 8, 301, 301, 255}, 0},
+	{"pointerArgs", []uint64{1}, []uint64{7, 10, 9, 9, 4, 5, 5, 6, 7, 7}, 0},
+	{"pointerResults", []uint64{1}, []uint64{101, 100, 100, 11, 2, 13, 13}, 0},
 	{"logOr", []uint64{3, 5}, []uint64{0, 1, 1, 1}, 0},
 	{"logAnd", []uint64{3, 5}, []uint64{0, 0, 0, 1}, 0},
 	{"not", []uint64{3, 5}, []uint64{0, 1, 0, 1, 1}, 0},
@@ -127,7 +130,9 @@ var tests = []*testT{
 // Tests for the known bugs in bug.go.  These are run only when asked
 // for by name with -test.  When a bug is fixed, its test moves to
 // regression.go and its entry to the table above.
-var bugTests = []*testT{}
+var bugTests = []*testT{
+	{"arrayLiteral", []uint64{1}, []uint64{20}, 0},
+}
 
 // Tests in trap.go of the run-time checks, each of which must end by
 // trapping (an ebreak).  The outputs are those printed before the trap.
