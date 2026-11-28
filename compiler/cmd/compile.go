@@ -66,7 +66,7 @@ var tests = []*testT{
 	{"negate", []uint64{3}, []uint64{uint64(-3 & 0xFFFFFFFFFFFFFFFF)}, 0},
 	{"bitNot", []uint64{12}, []uint64{uint64(-13 & 0xFFFFFFFFFFFFFFFF)}, 0},
 	{"unaryNarrow", []uint64{5}, []uint64{uint64(-5 & 0xFFFFFFFFFFFFFFFF), 251, uint64(-6 & 0xFFFFFFFFFFFFFFFF), 250}, 0},
-	{"unaryNarrowConst", nil, []uint64{uint64(-5 & 0xFFFFFFFFFFFFFFFF), 251, uint64(-6 & 0xFFFFFFFFFFFFFFFF), 250}, 0},
+	{"unaryNarrowConst", nil, []uint64{uint64(-5 & 0xFFFFFFFFFFFFFFFF), 251, uint64(-6 & 0xFFFFFFFFFFFFFFFF), 250}, 15},
 	{"narrowWrap", []uint64{100}, []uint64{1, 44, 36, 5}, 0},
 	{"signedDiv", []uint64{uint64(-17 & 0xFFFFFFFFFFFFFFFF), 5}, []uint64{18446744073709551613, 18446744073709551614, 18446744073709551611, 3, 3, 18446744073709551614}, 0},
 	{"narrowSigned", []uint64{uint64(-128 & 0xFFFFFFFFFFFFFFFF)}, []uint64{18446744073709551488, 0, 18446744073709551613, 18446744073709551615, 18446744073709551612, 18446744073709550016, 18446744073526694474, 18446744073709551614}, 0},
@@ -121,14 +121,13 @@ var tests = []*testT{
 	{"printBig", []uint64{3000000000}, []uint64{3000000000}, 0},
 	{"foldWrap", nil, []uint64{1, 1, 1, 1}, 0},
 	{"literalDividend", []uint64{2}, []uint64{3, 1}, 0},
+	{"convConst", nil, []uint64{44}, 6},
 }
 
 // Tests for the known bugs in bug.go.  These are run only when asked
 // for by name with -test.  When a bug is fixed, its test moves to
 // regression.go and its entry to the table above.
-var bugTests = []*testT{
-	{"convConst", nil, []uint64{44}, 6},
-}
+var bugTests = []*testT{}
 
 // Tests in trap.go of the run-time checks, each of which must end by
 // trapping (an ebreak).  The outputs are those printed before the trap.

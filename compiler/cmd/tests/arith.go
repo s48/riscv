@@ -217,8 +217,6 @@ func unaryNarrow(x int) int {
 	return 0
 }
 
-// convertInt does not fold yet (see convConst in regression.go), so
-// these are not minimal.
 // -> -5, 251, -6, 250
 func unaryNarrowConst() int {
 	var a int8 = 5

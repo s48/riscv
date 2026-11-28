@@ -152,3 +152,13 @@ func literalDividend(x int) int {
 	print(7 % x)
 	return 0
 }
+
+// Constant folding through a conversion.  convertInt did not fold, so
+// this compiled to 7 instructions, with a move, instead of 6.
+// -> 44
+func convConst() int {
+	var z uint8 = 200
+	z = z + 100
+	print(int(z))
+	return 0
+}

@@ -239,8 +239,20 @@ type convertIntPrimopT struct {
 func (primop *convertIntPrimopT) Name() string      { return primop.name }
 func (primop *convertIntPrimopT) SideEffects() bool { return false }
 
-// This will need to simplify constants.
-func (primop *convertIntPrimopT) Simplify(call *cps.CallNodeT) { cps.DefaultSimplify(call) }
+// A literal input is converted here: it gets the output's type and is
+// wrapped to that type's range.
+func (primop *convertIntPrimopT) Simplify(call *cps.CallNodeT) {
+	x := call.Inputs[0]
+	if !cps.IsLiteralNode(x) {
+		cps.DefaultSimplify(call)
+		return
+	}
+	xLit := x.(*cps.LiteralNodeT)
+	xLit.Type = call.Outputs[0].Type
+	cps.WrapIntLiteral(xLit)
+	call.Primop = cps.LookupPrimop("let")
+	cps.MarkChanged(call)
+}
 func (primop *convertIntPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
 	return uses(intIn), uses(intOut)
 }
