@@ -145,6 +145,9 @@ var tests = []*testT{
 	{"sliceCopies", []uint64{5}, []uint64{9, 5, 18}, 0},
 	{"sliceArgs", []uint64{5}, []uint64{210}, 0},
 	{"arrayNarrowConstStore", []uint64{5}, []uint64{uint64(-3 & 0xFFFFFFFFFFFFFFFF)}, 0},
+	{"structValues", []uint64{5}, []uint64{7}, 0},
+	{"namedTypes", []uint64{5}, []uint64{6, 8, 10}, 0},
+	{"zeroSizeObjects", []uint64{5}, []uint64{12}, 0},
 }
 
 // Tests for the known bugs in bug.go.  These are run only when asked

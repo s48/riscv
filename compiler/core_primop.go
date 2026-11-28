@@ -252,10 +252,20 @@ type pointerSetPrimopT struct{ cps.PointerSetPrimopT }
 
 // A cell is a single 64-bit word allocated in the heap.  The thread
 // object, pointed to by rThread, holds the heap pointer at offset 0 and
-// the heap limit at offset 8.  See heapPrelude in compiler.go.
+// the heap limit at offset 8, and the heap starts after it.  See
+// heapPrelude in compiler.go.
+//
+// Every object of size zero, such as a struct{} or the data of a
+// make([]int, 0), is at offset 16 in the thread object.  Nothing is
+// ever stored there.  If zero-size objects were allocated from the
+// heap, each would be at the address of the next object, and a garbage
+// collector would take a pointer to it as a pointer to that object.  Go
+// also uses a single shared location.
 const (
 	threadHeapPointer = 0
 	threadHeapLimit   = 8
+	threadZeroObject  = 16
+	threadSize        = 24
 	cellSize          = 8
 )
 
@@ -273,6 +283,11 @@ func (primop *makeCellPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT)
 // heap traps with an ebreak.  The heap is never reused, so the new
 // object is all zeros, as the emulator's memory starts out zeroed.
 func (insts *riscvInstsT) allocate(out any, size int) {
+	if size == 0 {
+		insts.addImm(rThread, out, threadZeroObject)
+		insts.usesHeap = true
+		return
+	}
 	size = (size + 7) &^ 7
 	insts.load(rThread, threadHeapPointer, rTemp)
 	if signedLen(size) <= 12 {
@@ -293,10 +308,13 @@ func (insts *riscvInstsT) allocate(out any, size int) {
 // Like allocate, but the size, a multiple of 8, is in the register
 // 'size', which must not be 'out'.
 func (insts *riscvInstsT) allocateDynamic(out any, size any) {
+	insts.branch(0, size, r0, 9*4) // beq: a size of zero skips to the addi
 	insts.load(rThread, threadHeapPointer, rTemp)
-	insts.rFormat(0, size, rTemp, 0, rTemp, 0x33) // add
-	insts.updateHeapPointer(out)
+	insts.rFormat(0, size, rTemp, 0, rTemp, 0x33)  // add
+	insts.updateHeapPointer(out)                   // four instructions
 	insts.rFormat(0x20, size, rTemp, 0, out, 0x33) // sub
+	insts.jFormat(8, r0, 0x6f)                     // jal zero: skip the addi
+	insts.addImm(rThread, out, threadZeroObject)
 }
 
 // rTemp is the new heap pointer.  Trap if it is past the limit, which

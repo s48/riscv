@@ -426,3 +426,76 @@ func arrayNarrowConstStore(n int) int {
 	print(int(a[0]) + int(a[1]) + int(a[2]) + int(a[3]))
 	return 0
 }
+
+type point struct {
+	x int8
+	y int64
+	z [2]int16
+}
+
+func pointCopy(p point, n int) (point, int) {
+	q := p
+	return q, n + 1
+}
+
+// Struct values are made, copied, passed, returned, and stored in
+// arrays.  Their fields cannot be read yet.
+func structValues(n int) int {
+	type pair struct {
+		a point
+		b []int
+	}
+	var p point
+	q := p
+	var a [3]point
+	a[1] = q
+	r, m := pointCopy(a[1], n)
+	s, m := pointCopy(r, m)
+	var pr pair
+	pr2 := pr
+	_ = pr2
+	_ = s
+	print(m)
+	return 0
+}
+
+type myInt int
+
+type intTriple = [3]int
+
+type node struct {
+	next *node
+	v    int
+}
+
+// Named, alias, and recursive types.
+func namedTypes(n int) int {
+	m := myInt(n)
+	print(int(m) + 1)
+	var t intTriple
+	t[2] = n
+	print(t[2] + len(t))
+	var nd node
+	p := &nd
+	_ = p
+	print(n * 2)
+	return 0
+}
+
+func zeroSizeArg(e struct{}, x int) int {
+	return x + 1
+}
+
+// Zero-size objects, made by new and by make, do not take the space of
+// the objects allocated after them.  zeroSizeArg is called twice, so it
+// is not inlined, and it copies its argument into a new struct{}.
+func zeroSizeObjects(n int) int {
+	var e struct{}
+	var a [2]int
+	a[0] = n
+	s := make([]int, n-n)
+	t := make([]int, 1)
+	t[0] = zeroSizeArg(e, n)
+	print(a[0] + zeroSizeArg(e, t[0]) + len(s) + cap(s))
+	return 0
+}

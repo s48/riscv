@@ -31,6 +31,7 @@ func CompileModule(
 
 	cps.Lambdas = util.NewSet[*cps.CallNodeT]()
 	cps.NextVariableId = 0
+	resetTypeCache()
 
 	frontEnd.ProcessDecls()
 
@@ -284,7 +285,7 @@ func dataAddress(auipc uint32, addi uint32, offset int) (uint32, uint32) {
 func heapPrelude() []uint32 {
 	insts := &riscvInstsT{}
 	insts.auipc(0x50, rThread)
-	insts.addImm(rThread, rTemp, 16) // heap starts after the thread object
+	insts.addImm(rThread, rTemp, threadSize) // heap starts after the thread object
 	insts.store(rTemp, rThread, threadHeapPointer)
 	insts.lui(0x10, rTemp)                           // 64KB
 	insts.rFormat(0, rThread, rTemp, 0, rTemp, 0x33) // add

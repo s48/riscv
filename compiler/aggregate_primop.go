@@ -13,7 +13,7 @@ import (
 	"github.com/s48/transform/cps"
 )
 
-// Primops for aggregates (arrays, slices, and later structs): making
+// Primops for aggregates (arrays, slices, and structs): making
 // them, indexing them, copying them, and making composite literals.
 // The primops that only slices have are in slice_primop.go.
 
@@ -120,17 +120,6 @@ func nodeArrayType(node cps.NodeT) *nativeArrayT {
 		panicf("%v is not an array", node)
 	}
 	return array
-}
-
-// The alignment of a value's data.
-func alignment(typ nativeTypeT) int {
-	switch typ := typ.(type) {
-	case *nativeArrayT:
-		return alignment(typ.contents)
-	case *nativeSliceT:
-		return 8
-	}
-	return max(1, typ.sizeBytes())
 }
 
 // An aggregate's value is a pointer to its data, so a pointer to an
@@ -327,6 +316,9 @@ func fieldOffset(typ nativeTypeT, i int) (int, nativeTypeT) {
 			return sliceData, &nativePointerT{typ.contents}
 		}
 		return []int{sliceData, sliceLength, sliceCapacity}[i], theInt64Type
+	case *nativeStructT:
+		field := typ.field(i)
+		return field.offset, field.typ
 	}
 	panicf("%s has no fields", typ)
 	return 0, nil
@@ -340,8 +332,16 @@ func fieldTypeAt(typ nativeTypeT, offset int) nativeTypeT {
 	case *nativeSliceT:
 		_, fieldType := fieldOffset(typ, offset/8)
 		return fieldType
+	case *nativeStructT:
+		// Fields of size zero share their offset with the next field.
+		for i := range typ.numFields() {
+			field := typ.field(i)
+			if field.offset == offset && 0 < field.typ.sizeBytes() {
+				return field.typ
+			}
+		}
 	}
-	panicf("%s has no fields", typ)
+	panicf("%s has no field at offset %d", typ, offset)
 	return nil
 }
 

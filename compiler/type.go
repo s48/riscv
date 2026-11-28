@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"go/types"
 
+	"golang.org/x/tools/go/types/typeutil"
+
 	"github.com/s48/transform/cps"
 )
 
@@ -49,7 +51,36 @@ var basicTypes = map[types.BasicKind]nativeTypeT{
 	types.Uint64:      theUint64Type,
 }
 
-func convertType(rawGoType types.Type) nativeTypeT {
+// The Go types that have been converted, keyed by type identity, so
+// that identical types, wherever they are written, are converted once to
+// the same native type.  A named struct is put here before its fields'
+// types are converted, so that a recursive type, or mutually recursive
+// ones, find it.  Any other named type is 'converting' here while it is
+// being converted.
+var typeCache typeutil.Map
+
+var converting = new(int) // a marker, not a native type
+
+// Called at the start of each compilation.
+func resetTypeCache() {
+	typeCache = typeutil.Map{}
+}
+
+func convertType(goType types.Type) nativeTypeT {
+	cached := typeCache.At(goType)
+	if cached == converting {
+		panicf("recursive type %s is not supported", goType)
+	}
+	if cached != nil {
+		return cached.(nativeTypeT)
+	}
+	native := convertNewType(goType)
+	typeCache.Set(goType, native)
+	return native
+}
+
+// Converts a type that is not in the cache.
+func convertNewType(rawGoType types.Type) nativeTypeT {
 	switch goType := rawGoType.(type) {
 	case *types.Basic:
 		nativeType, found := basicTypes[goType.Kind()]
@@ -69,19 +100,66 @@ func convertType(rawGoType types.Type) nativeTypeT {
 		return &nativeArrayT{convertType(goType.Elem()), int(goType.Len())}
 	case *types.Slice:
 		return &nativeSliceT{convertType(goType.Elem())}
+	case *types.Alias:
+		return convertType(types.Unalias(goType))
+	case *types.Named:
+		return convertNamed(goType)
+	case *types.Struct:
+		return &nativeStructT{fields: convertFields(goType)}
 	default:
 		panicf("Can't convert Go type: '%s' with type %T", goType, goType)
 	}
 	return nil
 }
 
+// A named type, which is not in the cache yet.
+func convertNamed(named *types.Named) nativeTypeT {
+	if named.TypeArgs().Len() != 0 || named.TypeParams().Len() != 0 {
+		panicf("generic type %s is not supported", named)
+	}
+	goStruct, isStruct := named.Underlying().(*types.Struct)
+	if !isStruct {
+		typeCache.Set(named, converting)
+		return convertType(named.Underlying())
+	}
+	record := &nativeStructT{name: named.Obj().Name()}
+	typeCache.Set(named, record)
+	record.fields = convertFields(goStruct)
+	return record
+}
+
+// The fields' names and types.  Their offsets are found by layout(),
+// once all of the types they refer to have been converted.
+func convertFields(goStruct *types.Struct) []structFieldT {
+	fields := make([]structFieldT, goStruct.NumFields())
+	for i := range fields {
+		field := goStruct.Field(i)
+		fields[i] = structFieldT{name: field.Name(), typ: convertType(field.Type())}
+	}
+	return fields
+}
+
 //----------------------------------------------------------------
 // Native types
 
-// Aggregates (arrays, slices, and later structs) are referred to by
-// pointers to their data.
+// Aggregates (arrays, slices, and structs) are referred to by pointers
+// to their data.
 func isAggregate(typ nativeTypeT) bool {
-	return typ.kind() == arrayType || typ.kind() == sliceType
+	kind := typ.kind()
+	return kind == arrayType || kind == sliceType || kind == structType
+}
+
+// The alignment of a value's data.
+func alignment(typ nativeTypeT) int {
+	switch typ := typ.(type) {
+	case *nativeArrayT:
+		return alignment(typ.contents)
+	case *nativeSliceT:
+		return 8
+	case *nativeStructT:
+		return typ.alignment()
+	}
+	return max(1, typ.sizeBytes())
 }
 
 type nativeTypeKindT int
@@ -99,13 +177,14 @@ const (
 	pointerType
 	arrayType
 	sliceType
+	structType
 	tupleType // only used for return values
 )
 
 type nativeTypeT interface {
 	kind() nativeTypeKindT
 	// The size of the value's data.  For a value that refers to a
-	// heap object (an array, so far) this is the object's size; the
+	// heap object (an aggregate) this is the object's size; the
 	// reference itself is always a pointer.
 	sizeBytes() int
 
@@ -190,6 +269,13 @@ func (array *nativeArrayT) String() string {
 // The array is only reached through slices and pointers into it; it has
 // no record of its own length.  A nil slice is all zeros.
 //
+// TODO: a slice whose capacity is zero, such as a[len(a):], has a data
+// pointer just past the end of the array, into whatever object follows
+// it.  A garbage collector would take that as a pointer into the next
+// object.  Go's compiler keeps the original data pointer when the new
+// capacity is zero, and slicePointer should do the same before there is
+// a garbage collector.
+//
 // Like an array, a slice is an aggregate, and its value is a pointer to
 // the record.  Assigning to a slice copies another slice's record into
 // it, which changes which array it refers to but not the array.
@@ -209,6 +295,96 @@ func (slice *nativeSliceT) sizeBytes() int         { return 24 }
 func (slice *nativeSliceT) Underlying() types.Type { return slice }
 func (slice *nativeSliceT) String() string {
 	return fmt.Sprintf("slice(%s)", slice.contents)
+}
+
+// A struct's fields are laid out in order, each at the next offset that
+// is a multiple of its alignment.  The struct's alignment is the largest
+// of its fields' alignments, and its size is padded to a multiple of that,
+// so that the fields of every element of an array of structs are aligned.
+// A field that is an aggregate is stored in place, so it takes the size
+// of its data, as an array's elements do.  A struct whose last field has
+// size zero gets a byte of padding, unless the whole struct has size
+// zero (see layout).
+//
+// The layout is found when it is first needed, not when the struct is
+// converted, as a struct may contain a struct whose fields have not yet
+// been converted, as with mutually recursive types.  Go rejects types of
+// infinite size, so laying out the structs that a struct contains always
+// ends.
+type nativeStructT struct {
+	name   string // empty if the struct type is not named
+	fields []structFieldT
+	// Set by layout().
+	size        int
+	align       int
+	layoutState int
+}
+
+type structFieldT struct {
+	name   string
+	typ    nativeTypeT
+	offset int // set by layout()
+}
+
+const (
+	notLaidOut = iota
+	layingOut
+	laidOut
+)
+
+func (record *nativeStructT) layout() {
+	switch record.layoutState {
+	case laidOut:
+		return
+	case layingOut:
+		panicf("struct %s contains itself", record)
+	}
+	record.layoutState = layingOut
+	offset := 0
+	align := 1
+	for i := range record.fields {
+		field := &record.fields[i]
+		fieldAlign := alignment(field.typ)
+		offset = (offset + fieldAlign - 1) / fieldAlign * fieldAlign
+		field.offset = offset
+		offset += field.typ.sizeBytes()
+		align = max(align, fieldAlign)
+	}
+	last := len(record.fields) - 1
+	if 0 < offset && 0 <= last && record.fields[last].typ.sizeBytes() == 0 {
+		// A pointer to the last field would otherwise point just past the
+		// end of the struct, into whatever follows it, which a garbage
+		// collector would take as a pointer into that object.  Go's gc
+		// compiler pads these structs too.
+		offset += 1
+	}
+	record.size = (offset + align - 1) / align * align
+	record.align = align
+	record.layoutState = laidOut
+}
+
+func (record *nativeStructT) kind() nativeTypeKindT { return structType }
+func (record *nativeStructT) sizeBytes() int {
+	record.layout()
+	return record.size
+}
+func (record *nativeStructT) alignment() int {
+	record.layout()
+	return record.align
+}
+func (record *nativeStructT) numFields() int { return len(record.fields) }
+
+// The i'th field, with its offset.
+func (record *nativeStructT) field(i int) structFieldT {
+	record.layout()
+	return record.fields[i]
+}
+func (record *nativeStructT) Underlying() types.Type { return record }
+func (record *nativeStructT) String() string {
+	if record.name == "" {
+		return "struct"
+	}
+	return fmt.Sprintf("struct(%s)", record.name)
 }
 
 type nativeTupleT struct {
