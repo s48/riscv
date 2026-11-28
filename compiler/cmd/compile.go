@@ -177,6 +177,7 @@ type errorTestT struct {
 var errorTests = []*errorTestT{
 	{"divZeroConst", "error.go:12:10: division by zero"},
 	{"remZeroConst", "error.go:18:10: division by zero"},
+	{"addressOfPackageVar", "taking the address of *ast.Ident is not supported at"},
 }
 
 var gdbServer = flag.Bool("gdb", false, "Run GDB server.")

@@ -18,7 +18,6 @@ import (
 // The primops that only slices have are in slice_primop.go.
 
 func init() {
-	addPrimop(&addressOfPrimopT{})
 	addPrimop(&arrayIndexPrimopT{})
 	addPrimop(&newPrimopT{})
 	addPrimop(&makeLiteralPrimopT{})
@@ -28,17 +27,6 @@ func init() {
 	addPrimop(&pointerConversionPrimopT{"pointerToAggregate"})
 	addPrimop(&pointerConversionPrimopT{"aggregateToPointer"})
 	addPrimop(&defaultValuePrimopT{})
-}
-
-type addressOfPrimopT struct{}
-
-func (primop *addressOfPrimopT) Name() string                 { return "addressOf" }
-func (primop *addressOfPrimopT) SideEffects() bool            { return false }
-func (primop *addressOfPrimopT) Simplify(call *cps.CallNodeT) { cps.DefaultSimplify(call) }
-func (primop *addressOfPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
-	return nil, nil
-}
-func (primop *addressOfPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {
 }
 
 type arrayIndexPrimopT struct{}
