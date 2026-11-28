@@ -64,6 +64,10 @@ var callerSaved = []cps.RegisterT{}
 var intIn = &cps.RegUseSpecT{PhaseOffset: cps.EarlyRegUse, Class: intRegisters}
 var intOut = &cps.RegUseSpecT{PhaseOffset: cps.LateRegUse, Class: intRegisters}
 
+// An output that is written while the inputs are still being read, so
+// it is in a different register from all of them.
+var intEarlyOut = &cps.RegUseSpecT{PhaseOffset: cps.EarlyRegUse, Class: intRegisters}
+
 type regUsesT = []*cps.RegUseSpecT
 
 var gdbRegNames = []string{

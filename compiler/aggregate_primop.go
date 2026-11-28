@@ -5,6 +5,7 @@ package compiler
 
 import (
 	"go/constant"
+	"go/types"
 	"math/big"
 	"math/bits"
 	"slices"
@@ -12,8 +13,9 @@ import (
 	"github.com/s48/transform/cps"
 )
 
-// Primops for aggregates (arrays, and later structs): making them,
-// indexing them, copying them, and making composite literals.
+// Primops for aggregates (arrays, slices, and later structs): making
+// them, indexing them, copying them, and making composite literals.
+// The primops that only slices have are in slice_primop.go.
 
 func init() {
 	addPrimop(&addressOfPrimopT{})
@@ -63,9 +65,15 @@ func (primop *arrayIndexPrimopT) generate(insts *riscvInstsT, call *cps.CallNode
 	insts.loadImmediate(array.length, rTemp)
 	insts.branch(6, index, rTemp, 8)  // bltu: skip the ebreak if index < length
 	insts.iFormat(1, r0, 0, r0, 0x73) // ebreak
-	elementSize := array.contents.sizeBytes()
+	insts.addScaledIndex(call.Inputs[0], index, array.contents.sizeBytes(), out)
+}
+
+// out = base + index * elementSize, using rTemp.  'out' is written only
+// by the last instruction, so it may be in the same register as either
+// input.
+func (insts *riscvInstsT) addScaledIndex(base any, index any, elementSize int, out any) {
 	if elementSize == 1 {
-		insts.rFormat(0, index, call.Inputs[0], 0, out, 0x33) // add
+		insts.rFormat(0, index, base, 0, out, 0x33) // add
 		return
 	}
 	if bits.OnesCount(uint(elementSize)) == 1 {
@@ -76,7 +84,7 @@ func (primop *arrayIndexPrimopT) generate(insts *riscvInstsT, call *cps.CallNode
 		insts.loadImmediate(elementSize, rTemp)
 		insts.rFormat(0x01, rTemp, index, 0, rTemp, 0x33) // mul
 	}
-	insts.rFormat(0, rTemp, call.Inputs[0], 0, out, 0x33) // add
+	insts.rFormat(0, rTemp, base, 0, out, 0x33) // add
 }
 
 type newPrimopT struct{}
@@ -110,12 +118,6 @@ func nodeType(node cps.NodeT) nativeTypeT {
 	return nil
 }
 
-// Aggregates (arrays, and later structs) are referred to by pointers
-// to their data.
-func isAggregate(typ nativeTypeT) bool {
-	return typ.kind() == arrayType
-}
-
 func nodeAggregateType(node cps.NodeT) nativeTypeT {
 	typ := nodeType(node)
 	if !isAggregate(typ) {
@@ -134,9 +136,11 @@ func nodeArrayType(node cps.NodeT) *nativeArrayT {
 
 // The alignment of a value's data.
 func alignment(typ nativeTypeT) int {
-	array, isArray := typ.(*nativeArrayT)
-	if isArray {
-		return alignment(array.contents)
+	switch typ := typ.(type) {
+	case *nativeArrayT:
+		return alignment(typ.contents)
+	case *nativeSliceT:
+		return 8
 	}
 	return max(1, typ.sizeBytes())
 }
@@ -268,8 +272,9 @@ func (primop *defaultValuePrimopT) ToCps(
 // values that become constants into the template, so which values are
 // copied is only settled once simplification is done.
 //
-// For now only arrays are made, and keyed elements and nested literals
-// are not handled.
+// Arrays and slices are made.  A slice literal's data is an array
+// literal.  Keyed elements are not handled, and nested literals are
+// made separately and copied into place.
 type makeLiteralPrimopT struct{}
 
 func (primop *makeLiteralPrimopT) Name() string                 { return "makeLiteral" }
@@ -291,21 +296,65 @@ func (primop *makeLiteralPrimopT) ToCps(
 		if typ.length < len(args) {
 			panicf("makeLiteral has %d inputs for %s", len(args), typ)
 		}
-		// Padded to a whole number of doublewords, as allocated.
-		template := make([]byte, (typ.sizeBytes()+7)&^7)
-		elementSize := typ.contents.sizeBytes()
-		calls.BuildVarCall("new", result)
-		calls.BuildNoOutputCall("copyTemplate", result)
-		for i, arg := range args {
-			offset := i * elementSize
-			if !putInTemplate(template, offset, typ.contents, arg) {
-				calls.BuildNoOutputCall("initialize", result, offset, arg)
-			}
-		}
-		result.Flags[templateFlag] = template
+		buildAggregate(result, typ, args, calls)
+	case *nativeSliceT:
+		elemType := result.Type.Underlying().(*types.Slice).Elem()
+		arrayType := types.NewArray(elemType, int64(len(args)))
+		array := cps.MakeVariable("v", arrayType)
+		buildAggregate(array, convertType(arrayType), args, calls)
+		data := cps.MakeVariable("v", types.NewPointer(arrayType))
+		calls.BuildVarCall("aggregateToPointer", data, array)
+		length := cps.MakeLiteral(int64(len(args)), types.Typ[types.Int])
+		buildSlice(result, cps.MakeReferenceNode(data), length, cps.CopyNodeTree(length), calls)
 	default:
 		panicf("makeLiteral of unsupported type %s", typ)
 	}
+}
+
+// Makes the aggregate 'result', of native type 'typ', with field i set to
+// fields[i].  Fields that are constants go in the template.
+func buildAggregate(result *cps.VariableT, typ nativeTypeT, fields []cps.NodeT, calls *cps.CallsT) {
+	// Padded to a whole number of doublewords, as allocated.
+	template := make([]byte, (typ.sizeBytes()+7)&^7)
+	calls.BuildVarCall("new", result)
+	calls.BuildNoOutputCall("copyTemplate", result)
+	for i, field := range fields {
+		offset, fieldType := fieldOffset(typ, i)
+		if !putInTemplate(template, offset, fieldType, field) {
+			calls.BuildNoOutputCall("initialize", result, offset, field)
+		}
+	}
+	result.Flags[templateFlag] = template
+}
+
+// The offset and type of an aggregate's i'th field.  An array's fields
+// are its elements, and a slice's are its data pointer, length, and
+// capacity.
+func fieldOffset(typ nativeTypeT, i int) (int, nativeTypeT) {
+	switch typ := typ.(type) {
+	case *nativeArrayT:
+		return i * typ.contents.sizeBytes(), typ.contents
+	case *nativeSliceT:
+		if i == 0 {
+			return sliceData, &nativePointerT{typ.contents}
+		}
+		return []int{sliceData, sliceLength, sliceCapacity}[i], theInt64Type
+	}
+	panicf("%s has no fields", typ)
+	return 0, nil
+}
+
+// The type of the field at 'offset' in an aggregate of type 'typ'.
+func fieldTypeAt(typ nativeTypeT, offset int) nativeTypeT {
+	switch typ := typ.(type) {
+	case *nativeArrayT:
+		return typ.contents
+	case *nativeSliceT:
+		_, fieldType := fieldOffset(typ, offset/8)
+		return fieldType
+	}
+	panicf("%s has no fields", typ)
+	return nil
 }
 
 // The flag on a composite literal's variable that holds its template.
@@ -436,9 +485,8 @@ func (primop *initializePrimopT) Simplify(call *cps.CallNodeT) {
 		template = slices.Clone(template)
 		offset := valueAsInt(call.Inputs[1])
 		value := call.Inputs[2]
-		// Only arrays have templates for now.
-		contents := nodeArrayType(ref).contents
-		if putInTemplate(template, offset, contents, value) {
+		fieldType := fieldTypeAt(nodeAggregateType(ref), offset)
+		if putInTemplate(template, offset, fieldType, value) {
 			ref.Variable.Flags[templateFlag] = template
 			cps.RemoveCall(call)
 			return
@@ -447,9 +495,10 @@ func (primop *initializePrimopT) Simplify(call *cps.CallNodeT) {
 	cps.DefaultSimplify(call)
 }
 
-// The value, if it is an aggregate, is copied.
+// A value that is an aggregate is copied, but any other value is stored,
+// and so kept if it is a pointer.
 func (primop *initializePrimopT) InputKept(call *cps.CallNodeT, i int) bool {
-	return false
+	return i == 2 && !isAggregate(nodeType(call.Inputs[2]))
 }
 
 func (primop *initializePrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {

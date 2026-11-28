@@ -281,16 +281,31 @@ func (insts *riscvInstsT) allocate(out any, size int) {
 		insts.loadImmediate(size, out)
 		insts.rFormat(0, out, rTemp, 0, rTemp, 0x33) // add
 	}
-	insts.load(rThread, threadHeapLimit, out)
-	insts.branch(7, out, rTemp, 8)    // bgeu: skip the ebreak if limit >= new pointer
-	insts.iFormat(1, r0, 0, r0, 0x73) // ebreak
-	insts.store(rTemp, rThread, threadHeapPointer)
+	insts.updateHeapPointer(out)
 	if signedLen(-size) <= 12 {
 		insts.addImm(rTemp, out, -size)
 	} else {
 		insts.loadImmediate(size, out)
 		insts.rFormat(0x20, out, rTemp, 0, out, 0x33) // sub
 	}
+}
+
+// Like allocate, but the size, a multiple of 8, is in the register
+// 'size', which must not be 'out'.
+func (insts *riscvInstsT) allocateDynamic(out any, size any) {
+	insts.load(rThread, threadHeapPointer, rTemp)
+	insts.rFormat(0, size, rTemp, 0, rTemp, 0x33) // add
+	insts.updateHeapPointer(out)
+	insts.rFormat(0x20, size, rTemp, 0, out, 0x33) // sub
+}
+
+// rTemp is the new heap pointer.  Trap if it is past the limit, which
+// is loaded into 'out', and otherwise store it.
+func (insts *riscvInstsT) updateHeapPointer(out any) {
+	insts.load(rThread, threadHeapLimit, out)
+	insts.branch(7, out, rTemp, 8)    // bgeu: skip the ebreak if limit >= new pointer
+	insts.iFormat(1, r0, 0, r0, 0x73) // ebreak
+	insts.store(rTemp, rThread, threadHeapPointer)
 	insts.usesHeap = true
 }
 
@@ -335,9 +350,11 @@ func (primop *pointerSetPrimopT) InputKept(call *cps.CallNodeT, i int) bool {
 	return i == 1
 }
 
-// pointerSet(pointer, value), storing only the value's bytes.
+// pointerSet(pointer, value), storing as many bytes as the pointer
+// points to.  These come from the pointer's type, not the value's, as a
+// constant value may have a larger type than the location.
 func (primop *pointerSetPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {
-	typ := nodeType(call.Inputs[1])
+	typ := nodeType(call.Inputs[0]).(*nativePointerT).contents
 	if isAggregate(typ) {
 		panicf("pointerSet of an aggregate, %s; the front end should use copyAggregate", typ)
 	}

@@ -53,3 +53,39 @@ func heapOverflow(n int) int {
 	print(b[n])
 	return 0
 }
+
+// n = 3 -> 1, then a trap
+func sliceIndexTooBig(n int) int {
+	s := make([]int, n)
+	s[n-1] = 1
+	print(s[n-1])
+	print(s[n])
+	return 0
+}
+
+// n = 3 -> 2, then a trap, as the capacity is 3
+func sliceHighTooBig(n int) int {
+	var a [4]int
+	s := a[1:n]
+	print(len(s))
+	t := s[0 : n+1]
+	print(len(t))
+	return 0
+}
+
+// n = 2 -> 1, then a trap
+func sliceLowAfterHigh(n int) int {
+	s := make([]int, 4)
+	print(len(s[n:3]))
+	print(len(s[n+2 : 3]))
+	return 0
+}
+
+// n = -1 -> 0, then a trap
+func makeNegative(n int) int {
+	s := make([]int, n+1)
+	print(len(s))
+	t := make([]int, n)
+	print(len(t))
+	return 0
+}

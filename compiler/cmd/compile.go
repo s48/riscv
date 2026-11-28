@@ -138,6 +138,13 @@ var tests = []*testT{
 	{"arrayFromProcKept", []uint64{5}, []uint64{4}, 0},
 	{"arrayFromProcNested", []uint64{6}, []uint64{11}, 0},
 	{"arrayFromProcNestedKept", []uint64{5}, []uint64{4}, 0},
+	{"sliceOfArray", []uint64{5}, []uint64{52}, 0},
+	{"sliceReslice", []uint64{3}, []uint64{15, 5}, 0},
+	{"sliceLiteralRange", []uint64{5}, []uint64{9, 4}, 0},
+	{"sliceMake", []uint64{4}, []uint64{0, 3}, 0},
+	{"sliceCopies", []uint64{5}, []uint64{9, 5, 18}, 0},
+	{"sliceArgs", []uint64{5}, []uint64{210}, 0},
+	{"arrayNarrowConstStore", []uint64{5}, []uint64{uint64(-3 & 0xFFFFFFFFFFFFFFFF)}, 0},
 }
 
 // Tests for the known bugs in bug.go.  These are run only when asked
@@ -154,6 +161,10 @@ var trapTests = []*testT{
 	{"indexTooBig", []uint64{4}, []uint64{1}, 0},
 	{"indexNegative", []uint64{uint64(-1 & 0xFFFFFFFFFFFFFFFF)}, []uint64{1}, 0},
 	{"heapOverflow", []uint64{1}, []uint64{1}, 0},
+	{"sliceIndexTooBig", []uint64{3}, []uint64{1}, 0},
+	{"sliceHighTooBig", []uint64{3}, []uint64{2}, 0},
+	{"sliceLowAfterHigh", []uint64{2}, []uint64{1}, 0},
+	{"makeNegative", []uint64{uint64(-1 & 0xFFFFFFFFFFFFFFFF)}, []uint64{0}, 0},
 }
 
 // Tests in error.go of programs that must fail to compile.  Each test

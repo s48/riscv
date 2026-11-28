@@ -325,3 +325,104 @@ func arrayFromProcNestedKept(n int) int {
 	print(b[1][2])
 	return 0
 }
+
+// A slice of an array refers to the array's elements.
+func sliceOfArray(n int) int {
+	a := [5]int{10, 20, 30, 40, 50}
+	s := a[1:4]
+	s[0] = n
+	print(a[1] + s[2] + len(s) + cap(s))
+	return 0
+}
+
+// Slices of slices, up to the capacity, and with a capacity.
+func sliceReslice(n int) int {
+	s := make([]int, n, n+2)
+	s[1] = 7
+	t := s[1 : n+2]
+	print(len(t) + cap(t) + t[0] + s[0])
+	u := s[0:2:3]
+	print(len(u) + cap(u))
+	return 0
+}
+
+func sliceLiteralRange(n int) int {
+	s := []int{1, n, 3}
+	sum := 0
+	for _, x := range s {
+		sum += x
+	}
+	print(sum)
+	b := []int8{-1, int8(n)}
+	sum = 0
+	for _, x := range b {
+		sum += int(x)
+	}
+	print(sum)
+	return 0
+}
+
+// make's elements are zeros.
+func sliceMake(n int) int {
+	s := make([]int, n)
+	sum := 0
+	for i := range s {
+		sum += s[i]
+	}
+	print(sum)
+	b := make([]int8, 2, n)
+	b[1] = -3
+	print(int(b[0]) + int(b[1]) + len(b) + cap(b))
+	return 0
+}
+
+// Copying a slice copies only its pointer, length, and capacity.  A
+// range loop uses the slice as it was when the loop started.
+func sliceCopies(n int) int {
+	s := []int{1, 2, n}
+	t := s
+	t[0] = 9
+	print(s[0])
+	u := s
+	s = s[1:]
+	print(len(u) + len(s))
+	sum := 0
+	for _, x := range u {
+		u = s
+		sum += x
+	}
+	print(sum + len(u))
+	return 0
+}
+
+func sliceSum(s []int) int {
+	sum := 0
+	for _, x := range s {
+		sum += x
+	}
+	return sum
+}
+
+func sliceTail(s []int) []int {
+	s[0] = 100
+	return s[1:]
+}
+
+// Each procedure is called twice, so neither is inlined.
+func sliceArgs(n int) int {
+	a := []int{1, 2, n}
+	b := sliceTail(a)
+	c := sliceTail(b)
+	print(sliceSum(a) + sliceSum(c))
+	return 0
+}
+
+// A constant stored in a narrow element is stored with the element's
+// size.  It used to be stored with the constant's, overwriting a[2]
+// and the rest.
+func arrayNarrowConstStore(n int) int {
+	var a [4]int8
+	a[1] = -3
+	print(int(a[0]) + int(a[1]) + int(a[2]) + int(a[3]))
+	return 0
+}

@@ -67,6 +67,8 @@ func convertType(rawGoType types.Type) nativeTypeT {
 		return &nativePointerT{convertType(goType.Elem())}
 	case *types.Array:
 		return &nativeArrayT{convertType(goType.Elem()), int(goType.Len())}
+	case *types.Slice:
+		return &nativeSliceT{convertType(goType.Elem())}
 	default:
 		panicf("Can't convert Go type: '%s' with type %T", goType, goType)
 	}
@@ -75,6 +77,12 @@ func convertType(rawGoType types.Type) nativeTypeT {
 
 //----------------------------------------------------------------
 // Native types
+
+// Aggregates (arrays, slices, and later structs) are referred to by
+// pointers to their data.
+func isAggregate(typ nativeTypeT) bool {
+	return typ.kind() == arrayType || typ.kind() == sliceType
+}
 
 type nativeTypeKindT int
 
@@ -90,6 +98,7 @@ const (
 	uint64Type
 	pointerType
 	arrayType
+	sliceType
 	tupleType // only used for return values
 )
 
@@ -163,6 +172,43 @@ func (array *nativeArrayT) sizeBytes() int {
 func (array *nativeArrayT) Underlying() types.Type { return array }
 func (array *nativeArrayT) String() string {
 	return fmt.Sprintf("array(%s, %d)", array.contents, array.length)
+}
+
+// A slice is a record of three words that refers to part of an
+// underlying array of its contents:
+//   - data: a pointer to the slice's first element in the array.
+//   - length: the number of elements in the slice, which are the ones
+//     that can be indexed: s[i] is the element 'i' after 'data', for
+//     0 <= i < length.
+//   - capacity: the number of elements from 'data' to the end of the
+//     array.  length <= capacity, and slicing can extend a slice up to
+//     its capacity, as s[low:high:max] needs high <= max <= capacity.
+//
+// Slices can share an array: s[low:high] is a new record whose data is
+// s's data plus 'low' elements, whose length is high - low, and whose
+// capacity is s's capacity minus 'low', referring to the same array.
+// The array is only reached through slices and pointers into it; it has
+// no record of its own length.  A nil slice is all zeros.
+//
+// Like an array, a slice is an aggregate, and its value is a pointer to
+// the record.  Assigning to a slice copies another slice's record into
+// it, which changes which array it refers to but not the array.
+type nativeSliceT struct {
+	contents nativeTypeT
+}
+
+// The offsets of a slice's fields.
+const (
+	sliceData     = 0
+	sliceLength   = 8
+	sliceCapacity = 16
+)
+
+func (slice *nativeSliceT) kind() nativeTypeKindT  { return sliceType }
+func (slice *nativeSliceT) sizeBytes() int         { return 24 }
+func (slice *nativeSliceT) Underlying() types.Type { return slice }
+func (slice *nativeSliceT) String() string {
+	return fmt.Sprintf("slice(%s)", slice.contents)
 }
 
 type nativeTupleT struct {
