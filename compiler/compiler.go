@@ -133,8 +133,25 @@ func CompileModule(
 		}
 	}
 
-	code := make([]byte, instCount*4)
-	lineData := make([]emulator.LineRecord, instCount)
+	// The read-only data goes after the code, doubleword aligned.
+	// Identical data is put in only once.
+	dataOffsets := map[string]int{} // in bytes
+	dataBlocks := [][]byte{}
+	dataEnd := (instCount*4 + 7) &^ 7
+	for _, data := range generator.data {
+		_, found := dataOffsets[string(data)]
+		if !found {
+			dataOffsets[string(data)] = dataEnd
+			cps.Push(&dataBlocks, data)
+			dataEnd += (len(data) + 7) &^ 7
+		}
+	}
+	if len(dataBlocks) == 0 {
+		dataEnd = instCount * 4
+	}
+
+	code := make([]byte, dataEnd)
+	lineData := make([]emulator.LineRecord, dataEnd/4)
 	labels := map[uint64]string{}
 	if 0 < len(prelude) {
 		labels[0] = "prelude"
@@ -144,6 +161,9 @@ func CompileModule(
 	}
 	for name, offset := range routineOffsets {
 		labels[uint64(offset)*4] = name
+	}
+	for i, data := range dataBlocks {
+		labels[uint64(dataOffsets[string(data)])] = fmt.Sprintf("data%d", i)
 	}
 
 	if 0 < len(prelude) && *printListing {
@@ -161,8 +181,9 @@ func CompileModule(
 			fmt.Printf("%s:\n", block)
 		}
 		i := blockOffsets[k] * 4
+		addiBits := uint32(0)
 		for _, insts := range block.Instructions {
-			for _, inst := range insts {
+			for j, inst := range insts {
 				if inst.callTo != nil {
 					// Fill in the offset to the called procedure.
 					jal := &riscvInstsT{}
@@ -173,6 +194,14 @@ func CompileModule(
 					jal := &riscvInstsT{}
 					jal.jFormat(routineOffsets[inst.routine]*4-i, rReturn, 0x6f)
 					inst.bits = jal.instructions[0]
+				}
+				if inst.data != nil {
+					// Fill in the auipc and the addi after it, which load
+					// the data's address.
+					inst.bits, addiBits = dataAddress(inst.bits, insts[j+1].bits,
+						dataOffsets[string(inst.data)]-i)
+				} else if addiBits != 0 {
+					inst.bits, addiBits = addiBits, 0
 				}
 				binary.LittleEndian.PutUint32(code[i:], inst.bits)
 				if inst.pos != 0 {
@@ -204,6 +233,20 @@ func CompileModule(
 		}
 	}
 
+	for _, data := range dataBlocks {
+		offset := dataOffsets[string(data)]
+		copy(code[offset:], data)
+		if *printListing {
+			fmt.Printf("%s:\n", labels[uint64(offset)])
+			for at := 0; at < len(data); at += 8 {
+				padded := make([]byte, 8)
+				copy(padded, data[at:])
+				fmt.Printf("  %08x: .dword 0x%016x\n",
+					offset+at, binary.LittleEndian.Uint64(padded))
+			}
+		}
+	}
+
 	memoryStart := uint64(emulator.MemoryStart)
 	if objectFileName != "" {
 		emulator.WriteElfProgram(code, memoryStart, memoryStart, lineData, objectFileName)
@@ -219,6 +262,18 @@ func CompileModule(
 		inputs[i] = 10 + i
 	}
 	return cpu, inputs, instCount
+}
+
+// Returns 'auipc' and 'addi', which put an address in a register, with
+// their immediates set so that the address is 'offset' bytes from the
+// auipc.  The addi's immediate is sign-extended, so the auipc's is
+// rounded to make up for it.
+func dataAddress(auipc uint32, addi uint32, offset int) (uint32, uint32) {
+	high := (offset + 0x800) >> 12
+	low := offset - high<<12
+	auipc = auipc&0xFFF | uint32(high)<<12
+	addi = addi&0xFFFFF | uint32(low&0xFFF)<<20
+	return auipc, addi
 }
 
 // Initializes the thread object, at MemoryStart+0x50000, and the heap,

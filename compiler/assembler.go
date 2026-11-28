@@ -16,6 +16,8 @@ type riscvInstsT struct {
 	callTo       *cps.CallNodeT // procedure called by the last instruction
 	usesHeap     bool           // set by makeCell, so the heap prelude is needed
 	routine      string         // library routine called by the last instruction
+	data         []byte         // read-only data whose address is loaded
+	dataAt       int            // index of the 'auipc' that loads it
 }
 
 // funct7:7 rs2:5 rs1:5 funct3:3 rd:5 op:7
@@ -168,6 +170,19 @@ func (insts *riscvInstsT) lui(imm20 uint32, rd any) {
 // rd = pc + (imm20 << 12), sign-extended from 32 bits
 func (insts *riscvInstsT) auipc(imm20 uint32, rd any) {
 	insts.uFormat(imm20, regNumber(rd), 0x17)
+}
+
+// Load the address of 'data', which is put in the read-only data after
+// the code.  The offsets are filled in when the code is laid out.
+// Only one address can be loaded per call.
+func (insts *riscvInstsT) loadDataAddress(data []byte, dest any) {
+	if insts.data != nil {
+		panic("loadDataAddress used twice in one call")
+	}
+	insts.data = data
+	insts.dataAt = len(insts.instructions)
+	insts.auipc(0, dest)
+	insts.addImm(dest, dest, 0)
 }
 
 //----------------------------------------------------------------

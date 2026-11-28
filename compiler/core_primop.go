@@ -18,6 +18,7 @@ type instT struct {
 	pos     token.Pos
 	callTo  *cps.CallNodeT // procedure for a 'jal' that has to be filled in
 	routine string         // library routine for a 'jal' that has to be filled in
+	data    []byte         // read-only data for an 'auipc', 'addi' pair to fill in
 }
 
 type codeGeneratorT struct {
@@ -25,6 +26,7 @@ type codeGeneratorT struct {
 	frame      *frameT         // for the procedure being generated
 	usesHeap   bool            // some call allocates, so the heap prelude is needed
 	routines   map[string]bool // library routines that are called
+	data       [][]byte        // read-only data, in the order first used
 }
 
 func makeCodeGenerator(allocation *cps.RegAllocationT) *codeGeneratorT {
@@ -79,6 +81,10 @@ func (generator *codeGeneratorT) GenerateCall(call *cps.CallNodeT) ([]instT, int
 	if insts.routine != "" {
 		result[len(result)-1].routine = insts.routine
 		generator.routines[insts.routine] = true
+	}
+	if insts.data != nil {
+		result[insts.dataAt].data = insts.data
+		cps.Push(&generator.data, insts.data)
 	}
 	return result, len(result)
 }
@@ -146,13 +152,6 @@ func init() {
 	addPrimop(&cellSetPrimopT{})
 	addPrimop(&pointerRefPrimopT{})
 	addPrimop(&pointerSetPrimopT{})
-	addPrimop(&addressOfPrimopT{})
-	addPrimop(&arrayIndexPrimopT{})
-	addPrimop(&newPrimopT{})
-	addPrimop(&copyAggregatePrimopT{})
-	addPrimop(&pointerConversionPrimopT{"pointerToAggregate"})
-	addPrimop(&pointerConversionPrimopT{"aggregateToPointer"})
-	addPrimop(&defaultValuePrimopT{})
 	addPrimop(&loadRegPrimopT{})
 	addPrimop(&syscallPrimopT{})
 }
@@ -708,227 +707,6 @@ func simplifyNot(call *cps.CallNodeT) {
 	if len(call.Outputs[0].Refs) == 0 {
 		cps.RemoveCall(call)
 	}
-}
-
-type addressOfPrimopT struct{}
-
-func (primop *addressOfPrimopT) Name() string                 { return "addressOf" }
-func (primop *addressOfPrimopT) SideEffects() bool            { return false }
-func (primop *addressOfPrimopT) Simplify(call *cps.CallNodeT) { cps.DefaultSimplify(call) }
-func (primop *addressOfPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
-	return nil, nil
-}
-func (primop *addressOfPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {
-}
-
-type arrayIndexPrimopT struct{}
-
-func (primop *arrayIndexPrimopT) Name() string                 { return "arrayIndex" }
-func (primop *arrayIndexPrimopT) SideEffects() bool            { return false }
-func (primop *arrayIndexPrimopT) Simplify(call *cps.CallNodeT) { cps.DefaultSimplify(call) }
-func (primop *arrayIndexPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
-	return uses(intIn, intIn), uses(intOut)
-}
-
-// arrayIndex(array, index) returns the address of array[index].  An
-// index out of range (including a negative one, which is a large
-// unsigned value) traps with an ebreak.  The output may be in the same
-// register as either input, so it is written only by the last
-// instruction.
-func (primop *arrayIndexPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {
-	array := nodeArrayType(call.Inputs[0])
-	index := call.Inputs[1]
-	out := call.Outputs[0]
-	insts.loadImmediate(array.length, rTemp)
-	insts.branch(6, index, rTemp, 8)  // bltu: skip the ebreak if index < length
-	insts.iFormat(1, r0, 0, r0, 0x73) // ebreak
-	elementSize := array.contents.sizeBytes()
-	if elementSize == 1 {
-		insts.rFormat(0, index, call.Inputs[0], 0, out, 0x33) // add
-		return
-	}
-	if bits.OnesCount(uint(elementSize)) == 1 {
-		shift := bits.TrailingZeros(uint(elementSize))
-		insts.iFormat(shift, index, 1, rTemp, 0x13) // slli
-	} else {
-		// An element that is itself an array may be any size.
-		insts.loadImmediate(elementSize, rTemp)
-		insts.rFormat(0x01, rTemp, index, 0, rTemp, 0x33) // mul
-	}
-	insts.rFormat(0, rTemp, call.Inputs[0], 0, out, 0x33) // add
-}
-
-type newPrimopT struct{}
-
-func (primop *newPrimopT) Name() string                 { return "new" }
-func (primop *newPrimopT) SideEffects() bool            { return false }
-func (primop *newPrimopT) Simplify(call *cps.CallNodeT) { cps.DefaultSimplify(call) }
-func (primop *newPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
-	return nil, uses(intOut)
-}
-
-// Allocate an aggregate's data.  Parts that are themselves aggregates
-// are stored in place.
-func (primop *newPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {
-	typ := call.Outputs[0].Type.(nativeTypeT)
-	if !isAggregate(typ) {
-		panicf("new of non-aggregate type %s", typ)
-	}
-	insts.allocate(call.Outputs[0], typ.sizeBytes())
-}
-
-// The native type of a reference or literal.
-func nodeType(node cps.NodeT) nativeTypeT {
-	switch node := node.(type) {
-	case *cps.ReferenceNodeT:
-		return node.Variable.Type.(nativeTypeT)
-	case *cps.LiteralNodeT:
-		return node.Type.(nativeTypeT)
-	}
-	panicf("node %v has no type", node)
-	return nil
-}
-
-// Aggregates (arrays, and later structs) are referred to by pointers
-// to their data.
-func isAggregate(typ nativeTypeT) bool {
-	return typ.kind() == arrayType
-}
-
-func nodeAggregateType(node cps.NodeT) nativeTypeT {
-	typ := nodeType(node)
-	if !isAggregate(typ) {
-		panicf("%v is not an aggregate", node)
-	}
-	return typ
-}
-
-func nodeArrayType(node cps.NodeT) *nativeArrayT {
-	array, isArray := nodeAggregateType(node).(*nativeArrayT)
-	if !isArray {
-		panicf("%v is not an array", node)
-	}
-	return array
-}
-
-// The alignment of a value's data.
-func alignment(typ nativeTypeT) int {
-	array, isArray := typ.(*nativeArrayT)
-	if isArray {
-		return alignment(array.contents)
-	}
-	return max(1, typ.sizeBytes())
-}
-
-// An aggregate's value is a pointer to its data, so a pointer to an
-// aggregate has the same bits as the aggregate.  These primops change
-// only the type: pointerToAggregate is '*p', and aggregateToPointer is
-// '&x', when the pointer's contents is an aggregate.  The move can
-// later be removed by having the register allocator give the input and
-// output the same register.
-type pointerConversionPrimopT struct {
-	name string
-}
-
-func (primop *pointerConversionPrimopT) Name() string                 { return primop.name }
-func (primop *pointerConversionPrimopT) SideEffects() bool            { return false }
-func (primop *pointerConversionPrimopT) Simplify(call *cps.CallNodeT) { cps.DefaultSimplify(call) }
-func (primop *pointerConversionPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
-	return uses(intIn), uses(intOut)
-}
-func (primop *pointerConversionPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {
-	if regNumber(call.Inputs[0]) != regNumber(call.Outputs[0]) {
-		insts.move(call.Inputs[0], call.Outputs[0])
-	}
-}
-
-// copyAggregate(dest, src) copies the aggregate 'src' into 'dest'.
-// Small ones are copied by straight-line code, in pieces as large as
-// their alignment allows.  Larger ones are copied by a library
-// routine; see library.go.
-type copyAggregatePrimopT struct{}
-
-// The largest number of pieces copied by straight-line code.
-const maxInlineCopies = 8
-
-func (primop *copyAggregatePrimopT) Name() string                 { return "copyAggregate" }
-func (primop *copyAggregatePrimopT) SideEffects() bool            { return true }
-func (primop *copyAggregatePrimopT) Simplify(call *cps.CallNodeT) { cps.DefaultSimplify(call) }
-
-func copyAggregateSizes(call *cps.CallNodeT) (int, int) {
-	typ := nodeAggregateType(call.Inputs[1])
-	return typ.sizeBytes(), alignment(typ)
-}
-
-func copyAggregateIsInline(call *cps.CallNodeT) bool {
-	size, piece := copyAggregateSizes(call)
-	return size/piece <= maxInlineCopies
-}
-
-func (primop *copyAggregatePrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
-	if copyAggregateIsInline(call) {
-		return uses(intIn, intIn), nil
-	}
-	return uses(argSpec(0, cps.EarlyRegUse), argSpec(1, cps.EarlyRegUse)), nil
-}
-
-func (primop *copyAggregatePrimopT) ClobberedRegisters(call *cps.CallNodeT) []cps.RegisterT {
-	if copyAggregateIsInline(call) {
-		return nil
-	}
-	return copyRoutineClobbers()
-}
-
-func (primop *copyAggregatePrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {
-	dest := call.Inputs[0]
-	src := call.Inputs[1]
-	size, piece := copyAggregateSizes(call)
-	if copyAggregateIsInline(call) {
-		for offset := 0; offset < size; offset += piece {
-			insts.loadSized(src, offset, rTemp, piece, false)
-			insts.storeSized(rTemp, dest, offset, piece)
-		}
-		return
-	}
-	routine := "copyBytes"
-	if piece == 8 {
-		routine = "copyDoublewords"
-	}
-	insts.loadImmediate(size/piece, reg(12)) // a2 is the count
-	insts.callRoutine(routine)
-}
-
-// defaultValuePrimopT creates the default value for its output.  For
-// non-heap types this is a literal (bound to a variable via 'let'),
-// for heap types it is a call to 'new'.
-//
-// This is a macro primop, in that its ToCps method does not add a
-// call to itself.
-
-type defaultValuePrimopT struct{}
-
-func (primop *defaultValuePrimopT) Name() string                 { return "defaultValue" }
-func (primop *defaultValuePrimopT) SideEffects() bool            { return false }
-func (primop *defaultValuePrimopT) Simplify(call *cps.CallNodeT) {}
-func (primop *defaultValuePrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
-	return nil, nil
-}
-func (primop *defaultValuePrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {}
-
-func (primop *defaultValuePrimopT) ToCps(
-	args []cps.NodeT,
-	resultVars []*cps.VariableT,
-	calls *cps.CallsT) {
-
-	nativeType := convertType(resultVars[0].Type)
-	var call *cps.CallNodeT
-	if isAggregate(nativeType) {
-		call = cps.MakeCall(cps.LookupPrimop("new"), resultVars)
-	} else {
-		value := cps.MakeLiteral(int64(0), nativeType)
-		call = cps.MakeCall(cps.LookupPrimop("let"), resultVars, value)
-	}
-	calls.AppendCall(call)
 }
 
 //----------------------------------------------------------------

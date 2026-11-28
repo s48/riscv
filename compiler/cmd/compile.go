@@ -125,14 +125,17 @@ var tests = []*testT{
 	{"foldWrap", nil, []uint64{1, 1, 1, 1}, 0},
 	{"literalDividend", []uint64{2}, []uint64{3, 1}, 0},
 	{"convConst", nil, []uint64{44}, 6},
+	{"arrayLiteral", []uint64{1}, []uint64{20}, 0},
+	{"arrayLiteralNarrow", []uint64{1}, []uint64{uint64(-126 & 0xFFFFFFFFFFFFFFFF), 65535}, 0},
+	{"arrayLiteralBig", []uint64{1}, []uint64{3 + 258*3}, 0},
+	{"arrayLiteralNested", []uint64{1}, []uint64{uint64(-2 & 0xFFFFFFFFFFFFFFFF)}, 0},
+	{"arrayLiteralFolded", []uint64{5}, []uint64{15}, 0},
 }
 
 // Tests for the known bugs in bug.go.  These are run only when asked
 // for by name with -test.  When a bug is fixed, its test moves to
 // regression.go and its entry to the table above.
-var bugTests = []*testT{
-	{"arrayLiteral", []uint64{1}, []uint64{20}, 0},
-}
+var bugTests = []*testT{}
 
 // Tests in trap.go of the run-time checks, each of which must end by
 // trapping (an ebreak).  The outputs are those printed before the trap.
