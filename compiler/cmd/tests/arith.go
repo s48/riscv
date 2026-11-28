@@ -442,6 +442,78 @@ func narrowSigned(x int) int {
 	return 0
 }
 
+// Run-time arithmetic that overflows 8-bit values has to wrap.
+// x = 1 -> -128, 127, 1, -2, -128, -128, 0, 0, 255, 1, 254, 255, 254
+func narrowOverflow8(x int) int {
+	one := int8(x)
+	max := int8(x + 127 - 1) // 127
+	min := int8(-x - 127)    // -127 - 1
+	print(int(max + one))
+	print(int(min - one))
+	print(int(max * max))
+	print(int(max << 1))
+	print(int(-min))
+	print(int(min / -one))
+	print(int(min % -one))
+	uone := uint8(x)
+	umax := uint8(x + 255 - 1) // 255
+	print(uint(umax + uone))
+	print(uint(uone - uint8(2*x)))
+	print(uint(umax * umax))
+	print(uint(umax << 1))
+	print(uint(-uone))
+	print(uint(^uone))
+	return 0
+}
+
+// Run-time arithmetic that overflows 16-bit values has to wrap.
+// x = 1 -> -32768, 32767, 1, -2, -32768, -32768, 0, 0, 65535, 1, 65534, 65535, 65534
+func narrowOverflow16(x int) int {
+	one := int16(x)
+	max := int16(x + 32767 - 1) // 32767
+	min := int16(-x - 32767)    // -32767 - 1
+	print(int(max + one))
+	print(int(min - one))
+	print(int(max * max))
+	print(int(max << 1))
+	print(int(-min))
+	print(int(min / -one))
+	print(int(min % -one))
+	uone := uint16(x)
+	umax := uint16(x + 65535 - 1) // 65535
+	print(uint(umax + uone))
+	print(uint(uone - uint16(2*x)))
+	print(uint(umax * umax))
+	print(uint(umax << 1))
+	print(uint(-uone))
+	print(uint(^uone))
+	return 0
+}
+
+// Run-time arithmetic that overflows 32-bit values has to wrap.
+// x = 1 -> -2147483648, 2147483647, 1, -2, -2147483648, -2147483648, 0, 0, 4294967295, 1, 4294967294, 4294967295, 4294967294
+func narrowOverflow32(x int) int {
+	one := int32(x)
+	max := int32(x + 2147483647 - 1) // 2147483647
+	min := int32(-x - 2147483647)    // -2147483647 - 1
+	print(int(max + one))
+	print(int(min - one))
+	print(int(max * max))
+	print(int(max << 1))
+	print(int(-min))
+	print(int(min / -one))
+	print(int(min % -one))
+	uone := uint32(x)
+	umax := uint32(x + 4294967295 - 1) // 4294967295
+	print(uint(umax + uone))
+	print(uint(uone - uint32(2*x)))
+	print(uint(umax * umax))
+	print(uint(umax << 1))
+	print(uint(-uone))
+	print(uint(^uone))
+	return 0
+}
+
 // Unsigned values with the top bit set still use DIVU, REMU, and SRL.
 // x = 0xFFFFFFFFFFFFFFF0 -> 0x0FFFFFFFFFFFFFFF, 0, 0x0FFFFFFFFFFFFFFF, 120, 34, 2
 func unsignedDiv(x uint) int {

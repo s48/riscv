@@ -129,6 +129,7 @@ func (primop *monopPrimopT) Simplify(call *cps.CallNodeT) {
 		prec = uint(typ.sizeBytes() * 8)
 	}
 	xLit.Value = constant.UnaryOp(primop.token, xLit.Constant(), prec)
+	cps.WrapIntLiteral(xLit)
 	call.Primop = cps.LookupPrimop("let")
 	cps.MarkChanged(call)
 }
@@ -184,6 +185,7 @@ func (primop *shiftPrimopT) Simplify(call *cps.CallNodeT) {
 		nLit := n.(*cps.LiteralNodeT)
 		shiftValue := uint(valueAsInt(shift))
 		nLit.Value = constant.Shift(nLit.Constant(), primop.constantOp, shiftValue)
+		cps.WrapIntLiteral(nLit)
 		cps.DetachInput(shift)
 		cps.RemoveNullInputs(call, 1)
 		call.Primop = cps.LookupPrimop("let")

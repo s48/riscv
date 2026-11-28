@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/s48/riscv/compiler"
 	"github.com/s48/riscv/emulator"
@@ -69,6 +70,9 @@ var tests = []*testT{
 	{"narrowWrap", []uint64{100}, []uint64{1, 44, 36, 5}, 0},
 	{"signedDiv", []uint64{uint64(-17 & 0xFFFFFFFFFFFFFFFF), 5}, []uint64{18446744073709551613, 18446744073709551614, 18446744073709551611, 3, 3, 18446744073709551614}, 0},
 	{"narrowSigned", []uint64{uint64(-128 & 0xFFFFFFFFFFFFFFFF)}, []uint64{18446744073709551488, 0, 18446744073709551613, 18446744073709551615, 18446744073709551612, 18446744073709550016, 18446744073526694474, 18446744073709551614}, 0},
+	{"narrowOverflow8", []uint64{1}, []uint64{18446744073709551488, 127, 1, 18446744073709551614, 18446744073709551488, 18446744073709551488, 0, 0, 255, 1, 254, 255, 254}, 0},
+	{"narrowOverflow16", []uint64{1}, []uint64{18446744073709518848, 32767, 1, 18446744073709551614, 18446744073709518848, 18446744073709518848, 0, 0, 65535, 1, 65534, 65535, 65534}, 0},
+	{"narrowOverflow32", []uint64{1}, []uint64{18446744071562067968, 2147483647, 1, 18446744073709551614, 18446744071562067968, 18446744071562067968, 0, 0, 4294967295, 1, 4294967294, 4294967295, 4294967294}, 0},
 	{"unsignedDiv", []uint64{0xFFFFFFFFFFFFFFF0}, []uint64{1152921504606846975, 0, 1152921504606846975, 120, 34, 2}, 0},
 	{"unsignedCompare", []uint64{1 << 63, 1}, []uint64{0, 1, 0, 1, 1, 0}, 0},
 	{"bigConsts", nil, []uint64{2047, 18446744073709549568, 2048, 18446744073709549567, 2147481600, 2147483647, 18446744071562067968, 2147483648, 4294967295, 1311768467463790320, 9223372036854775807, 9223372036854775808, 18446744073709551615, 9223372036854777856}, 0},
@@ -115,6 +119,8 @@ var tests = []*testT{
 	{"narrowShr", []uint64{200}, []uint64{72}, 0},
 	{"bigLiteral", []uint64{1}, []uint64{30001, 19088743}, 0},
 	{"printBig", []uint64{3000000000}, []uint64{3000000000}, 0},
+	{"foldWrap", nil, []uint64{1, 1, 1, 1}, 0},
+	{"literalDividend", []uint64{2}, []uint64{3, 1}, 0},
 }
 
 // Tests for the known bugs in bug.go.  These are run only when asked
@@ -135,6 +141,18 @@ var trapTests = []*testT{
 	{"heapOverflow", []uint64{1}, []uint64{1}, 0},
 }
 
+// Tests in error.go of programs that must fail to compile.  Each test
+// passes if compiling it panics with a message containing 'message'.
+type errorTestT struct {
+	name    string
+	message string
+}
+
+var errorTests = []*errorTestT{
+	{"divZeroConst", "error.go:12:10: division by zero"},
+	{"remZeroConst", "error.go:18:10: division by zero"},
+}
+
 var gdbServer = flag.Bool("gdb", false, "Run GDB server.")
 var testCase = flag.String("test", "", "Test to run.")
 var writeObjectFile = flag.Bool("objectfile", false, "Write object file.")
@@ -149,34 +167,63 @@ func main() {
 				break
 			}
 		}
-		if theTest == nil {
-			fmt.Printf("Test '%s' not found.\n", *testCase)
+		var theErrorTest *errorTestT
+		for _, test := range errorTests {
+			if test.name == *testCase {
+				theErrorTest = test
+				break
+			}
+		}
+		if theTest != nil {
+			fmt.Printf("%s\n", runTest(theTest, true))
+		} else if theErrorTest != nil {
+			fmt.Printf("%s\n", runErrorTest(theErrorTest))
 		} else {
-			result := runTest(theTest, true)
-			fmt.Printf("%s\n", result)
+			fmt.Printf("Test '%s' not found.\n", *testCase)
 		}
 	} else {
 		successes := ""
-		allTests := slices.Concat(tests, trapTests)
-		results := make([]string, len(allTests))
-		for i, test := range allTests {
-			result := runTest(test, false)
+		failures := []string{}
+		record := func(name string, result string) {
 			if result == "success" {
-				successes += " " + test.name
+				successes += " " + name
 			} else {
-				results[i] = result
+				failures = append(failures, fmt.Sprintf("%s: %s", name, result))
 			}
+		}
+		for _, test := range slices.Concat(tests, trapTests) {
+			record(test.name, runTest(test, false))
+		}
+		for _, test := range errorTests {
+			record(test.name, runErrorTest(test))
 		}
 		fmt.Printf("\n")
 		if successes != "" {
 			fmt.Printf("Passed:%s\n", successes)
 		}
-		for i, test := range allTests {
-			if results[i] != "" {
-				fmt.Printf("%s: %s\n", test.name, results[i])
-			}
+		for _, failure := range failures {
+			fmt.Printf("%s\n", failure)
 		}
 	}
+}
+
+// Compiling must panic with the test's message.
+func runErrorTest(test *errorTestT) (result string) {
+	defer func() {
+		err := recover()
+		if err == nil {
+			return
+		}
+		message := fmt.Sprint(err)
+		if strings.Contains(message, test.message) {
+			result = "success"
+		} else {
+			result = fmt.Sprintf("compile error '%s' instead of '%s'.", message, test.message)
+		}
+	}()
+	fmt.Printf("\nRunning test '%s'\n", test.name)
+	compiler.CompileModule("tests", test.name, "")
+	return "compiled without error."
 }
 
 func runTest(test *testT, panic bool) (result string) {

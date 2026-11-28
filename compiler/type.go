@@ -116,6 +116,12 @@ func (atomic *atomicTypeT) sizeBytes() int         { return atomic.size }
 func (atomic *atomicTypeT) Underlying() types.Type { return atomic }
 func (atomic *atomicTypeT) String() string         { return atomic.name }
 
+// For cps.IntegerTypeT.  Bool is atomic too, but its literals are not
+// integers, so they are never wrapped.
+func (atomic *atomicTypeT) IntegerSize() (int, bool) {
+	return atomic.size, isSignedType(atomic)
+}
+
 var theBoolType = &atomicTypeT{boolType, "bool", 1}
 var theInt8Type = &atomicTypeT{int8Type, "int8", 1}
 var theUint8Type = &atomicTypeT{uint8Type, "uint8", 1}

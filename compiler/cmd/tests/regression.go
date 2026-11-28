@@ -107,3 +107,48 @@ func printBig(x int) int {
 	print(x)
 	return 0
 }
+
+// Constant folding has to wrap a narrow result to its type.  200 + 100
+// folded to 300 as a uint8, so 300 < 50 folded to false.  -uint8(1)
+// folded to -1, 200 << 1 to 400, and int8 127 + 1 to 128.
+// -> 1 1 1 1
+func foldWrap() int {
+	var a uint8 = 200
+	a = a + 100 // 44
+	if a < 50 {
+		print(1)
+	} else {
+		print(0)
+	}
+	var b uint8 = 1
+	b = -b // 255
+	if 254 < b {
+		print(1)
+	} else {
+		print(0)
+	}
+	var c uint8 = 200
+	c = c << 1 // 144
+	if c < 200 {
+		print(1)
+	} else {
+		print(0)
+	}
+	var d int8 = 127
+	d = d + 1 // -128
+	if d < 0 {
+		print(1)
+	} else {
+		print(0)
+	}
+	return 0
+}
+
+// A literal first operand is moved second, which is only correct for
+// operators that commute.  7 / x became x / 7, and 7 % x became x % 7.
+// x = 2 -> 3 1
+func literalDividend(x int) int {
+	print(7 / x)
+	print(7 % x)
+	return 0
+}
