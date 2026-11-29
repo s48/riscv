@@ -27,7 +27,7 @@ var tests = []*testT{
 	{"nested", []uint64{5, 4}, []uint64{610, 611}, 0},
 	{"calls", []uint64{3, 4}, []uint64{25}, 0},
 	{"recursive", []uint64{5}, []uint64{120, 720}, 0},
-	{"manyCalls", []uint64{7, 3}, []uint64{2, 1, 73, 204, 642, 720}, 0},
+	{"manyCalls", []uint64{7, 3}, []uint64{2, 1, 73, 140, 597, 720}, 0},
 	{"pressure", []uint64{5, 4}, []uint64{199, 204}, 0},
 	{"cells", []uint64{5, 4}, []uint64{24}, 0},
 	{"array", []uint64{1}, []uint64{20}, 0},
@@ -166,6 +166,7 @@ var tests = []*testT{
 	{"namedTypes", []uint64{5}, []uint64{6, 8, 10}, 0},
 	{"zeroSizeObjects", []uint64{5}, []uint64{12}, 0},
 	{"nilValues", []uint64{5}, []uint64{30, 0, 1, 5, 2, 3, 2, 0, 4, 5, 6, 6, 7}, 0},
+	{"exportedProcs", []uint64{5}, []uint64{10, 18, 15, 15}, 0},
 }
 
 // Tests for the known bugs in bug.go.  These are run only when asked

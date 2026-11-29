@@ -593,8 +593,9 @@ func newInt(v int) *int {
 	return &x
 }
 
-func sum8(a int, b int, c int, d int, e int, f int, g int, h int) int {
-	return a + 2*b + 3*c + 4*d + 5*e + 6*f + 7*g + 8*h
+// Seven arguments and the closure fill a0-a7.
+func sum7(a int, b int, c int, d int, e int, f int, g int) int {
+	return a + 2*b + 3*c + 4*d + 5*e + 6*f + 7*g
 }
 
 // Multiple results, many arguments, constant arguments, calls in a loop,
@@ -609,8 +610,8 @@ func manyCalls(x int, y int) int {
 		total += q*10 + r
 	}
 	print(total)
-	print(sum8(1, 2, 3, 4, 5, 6, 7, 8))
-	print(sum8(x, y, q, r, total, x, y, fact(4)))
+	print(sum7(1, 2, 3, 4, 5, 6, 7))
+	print(sum7(x, y, q, r, total, x, fact(4)))
 	print(fact(fact(3)))
 	return 0
 }

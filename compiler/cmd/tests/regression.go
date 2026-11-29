@@ -1062,3 +1062,31 @@ func nilValues(n int) int {
 	}
 	return 0
 }
+
+// Exported procedures are compiled separately, even when called once.
+func Twice(x int) int {
+	return 2 * x
+}
+
+func Thrice(x int) int {
+	return 3 * x
+}
+
+type exportedT struct {
+	val int
+}
+
+func (e *exportedT) Scaled(scale func(int) int) int {
+	return scale(e.val)
+}
+
+func exportedProcs(n int) int {
+	print(Twice(n))
+	f := Thrice
+	print(f(n + 1))
+	e := exportedT{val: n}
+	print(e.Scaled(Thrice))
+	g := e.Scaled
+	print(g(f))
+	return 0
+}

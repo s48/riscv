@@ -27,7 +27,7 @@ func (primop *codePointerPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, 
 	return nil, uses(intOut) // the procedure is not in a register
 }
 func (primop *codePointerPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {
-	insts.loadCodeAddress(cps.CalledLambda(call), 0, call.Outputs[0])
+	insts.loadCodeAddress(knownProc(call), 0, call.Outputs[0])
 }
 
 // methodValue(m, x) makes the method value x.m, whose closure is
@@ -36,8 +36,10 @@ func (primop *codePointerPrimopT) generate(insts *riscvInstsT, call *cps.CallNod
 // receiver in a0, where a procedure value's closure goes, and the
 // arguments after it, so the entry point only has to replace the
 // closure with the receiver.  It is just before the method's code,
-// which it falls into.  Every method has one; see isMethod.  The closure is written while x is still needed,
-// so the output is in a different register.
+// which it falls into.  Every method has one, so that a method value can
+// be made without knowing whether its method has one.  The closure is
+// written while x is still needed, so the output is in a different
+// register.
 type methodValuePrimopT struct{ cps.MethodValuePrimopT }
 
 const methodValueSize = 16
@@ -48,7 +50,7 @@ func (primop *methodValuePrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, 
 func (primop *methodValuePrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {
 	closure := call.Outputs[0]
 	insts.allocate(closure, methodValueSize)
-	insts.loadCodeAddress(cps.CalledLambda(call), -methodEntrySize*4, rTemp)
+	insts.loadCodeAddress(knownProc(call), -methodEntrySize*4, rTemp)
 	insts.store(rTemp, closure, 0)
 	insts.store(call.Inputs[1], closure, 8)
 }
@@ -62,15 +64,3 @@ func methodEntry() []uint32 {
 }
 
 const methodEntrySize = 1 // the instructions in methodEntry()
-
-// Whether 'proc' is a method, which the front end marks.  All methods
-// have method-value entry points, so that a method value can be made
-// without knowing whether its method has one.  Methods are bound by the
-// 'letrec' of the package's procedures, unless they have been inlined.
-func isMethod(proc *cps.CallNodeT) bool {
-	binder := proc.Parent()
-	if binder == nil || binder.Primop.Name() != "letrec" {
-		return false
-	}
-	return binder.Outputs[proc.Index()].HasFlag("method")
-}

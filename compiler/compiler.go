@@ -7,6 +7,7 @@ import (
 	"encoding/binary"
 	"flag"
 	"fmt"
+	"go/token"
 	"math/big"
 	"strings"
 
@@ -62,8 +63,12 @@ func CompileModule(
 		}
 	}
 
+	funcVars, funcVals = inlinePackageProcs(funcVars, funcVals)
 	entryPoint := funcVals[0]
-	putFuncsInLetrec(entryPoint, funcVars[1:], funcVals[1:])
+	packageProcs = map[*cps.VariableT]*cps.CallNodeT{}
+	for i, vart := range funcVars {
+		packageProcs[vart] = funcVals[i]
+	}
 
 	// Returns from entryPoint become terminate-with-value syscalls.
 	syscall := cps.LookupPrimop("syscall")
@@ -77,42 +82,45 @@ func CompileModule(
 		cps.AttachInput(call, 1, cps.MakeLiteral(big.NewInt(93), theUint64Type))
 	}
 
-	procs := cps.ConvertClosures(entryPoint, closureTypesT{})
-	cps.CheckNode(entryPoint)
-
-	if debug.Contains("preregister") {
-		fmt.Printf("Before register allocation ================")
-		cps.PpCps(entryPoint)
-	}
-	allocation := cps.AllocateRegisters(procs, intRegisters)
-	if debug.Contains("register") {
-		fmt.Printf("After registers allocation ================")
-		cps.PpCps(entryPoint)
-	}
-
-	// The entry point comes first.  Its code starts at memoryStart.
-	generator := makeCodeGenerator(allocation)
+	// Each package procedure is compiled separately.  The entry point
+	// comes first.  Its code starts at memoryStart.
+	generator := makeCodeGenerator()
 	codeBlocks := []*cps.CodeBlockT[instT]{}
 	blockOffsets := []int{}                 // block offsets are relative to their procedure
 	procOffsets := map[*cps.CallNodeT]int{} // in instructions
 	instCount := 0
 	// Methods have the method-value entry point just before their code.
 	entryBlocks := map[int]bool{} // the first blocks of methods
-	for _, proc := range procs {
-		if isMethod(proc) {
-			entryBlocks[len(codeBlocks)] = true
-			instCount += methodEntrySize
+	for i, val := range funcVals {
+		vart := funcVars[i]
+		cps.ConvertPackageProc(val, vart, closureTypesT{})
+		procs := cps.ConvertClosures(val, closureTypesT{})
+		cps.CheckNode(val)
+		if debug.Contains("preregister") {
+			fmt.Printf("%s before register allocation ================", vart.Name)
+			cps.PpCps(val)
 		}
-		procOffsets[proc] = instCount
-		generator.setProc(proc, proc == entryPoint)
-		for _, block := range cps.Assemble(proc, generator) {
-			cps.Push(&codeBlocks, block)
-			cps.Push(&blockOffsets, instCount+block.Offset())
+		generator.allocation = cps.AllocateRegisters(procs, intRegisters)
+		if debug.Contains("register") {
+			fmt.Printf("%s after register allocation ================", vart.Name)
+			cps.PpCps(val)
 		}
-		instCount = blockOffsets[len(blockOffsets)-1]
-		last := codeBlocks[len(codeBlocks)-1]
-		for _, insts := range last.Instructions {
-			instCount += len(insts)
+		for _, proc := range procs {
+			if proc == val && vart.HasFlag("method") {
+				entryBlocks[len(codeBlocks)] = true
+				instCount += methodEntrySize
+			}
+			procOffsets[proc] = instCount
+			generator.setProc(proc, proc == entryPoint)
+			for _, block := range cps.Assemble(proc, generator) {
+				cps.Push(&codeBlocks, block)
+				cps.Push(&blockOffsets, instCount+block.Offset())
+			}
+			instCount = blockOffsets[len(blockOffsets)-1]
+			last := codeBlocks[len(codeBlocks)-1]
+			for _, insts := range last.Instructions {
+				instCount += len(insts)
+			}
 		}
 	}
 
@@ -284,10 +292,12 @@ func CompileModule(
 	cpu.Pc = memoryStart
 	cpu.CopyToMemory(memoryStart, code)
 
-	// The inputs are passed in a0-a7.
-	inputs := make([]int, len(entryPoint.Outputs)-1)
+	// The inputs are passed in a1-a7, after the closure in a0.  The
+	// entry point's outputs are its continuation, its closure, and its
+	// inputs.
+	inputs := make([]int, len(entryPoint.Outputs)-2)
 	for i := range inputs {
-		inputs[i] = 10 + i
+		inputs[i] = 11 + i
 	}
 	return cpu, inputs, instCount
 }
@@ -320,44 +330,73 @@ func heapPrelude() []uint32 {
 	return insts.instructions
 }
 
-func putFuncsInLetrec(
-	entryPoint *cps.CallNodeT,
+// The package's procedures that are compiled, by variable, so that
+// calls to them and their code addresses can be found.  Package
+// procedures are not bound by 'let' or 'letrec'.
+var packageProcs map[*cps.VariableT]*cps.CallNodeT
+
+// The procedure that 'call' calls, or whose code it refers to, if it is
+// known: one bound by 'let' or 'letrec', or a package procedure.
+func knownProc(call *cps.CallNodeT) *cps.CallNodeT {
+	proc := cps.CalledLambda(call)
+	if proc != nil {
+		return proc
+	}
+	ref, isRef := call.Inputs[0].(*cps.ReferenceNodeT)
+	if !isRef {
+		return nil
+	}
+	return packageProcs[ref.Variable]
+}
+
+// Each package procedure is compiled separately, except that an
+// unexported one, which can only be referred to from this package, is
+// erased if it is not referred to and inlined if it is called once.
+// The entry point, the first procedure, is always kept, exported or
+// not, as the tests' entry points are not.  Returns the procedures that
+// are kept.
+func inlinePackageProcs(
 	funcVars []*cps.VariableT,
 	funcVals []*cps.CallNodeT,
-) {
+) ([]*cps.VariableT, []*cps.CallNodeT) {
 	vars := []*cps.VariableT{}
-	vals := []cps.NodeT{}
+	vals := []*cps.CallNodeT{}
 	inlined := false
 	for i, vart := range funcVars {
 		val := funcVals[i]
-		switch len(vart.Refs) {
-		case 0:
-			cps.Erase(val)
-		case 1:
-			ref := vart.Refs[0]
-			if ref.Parent().Primop.Name() == "procCall" && ref.Index() == 0 {
-				cps.InlineProcedure(ref.Parent(), val)
-				inlined = true
-				break
+		if 0 < i && !token.IsExported(vart.Name) {
+			if len(vart.Refs) == 0 {
+				cps.Erase(val)
+				continue
 			}
-			// The procedure is used as a value.
-			fallthrough
-		default:
-			delete(vart.Flags, "package")
-			vars = append(vars, vart)
-			vals = append(vals, val)
+			if len(vart.Refs) == 1 {
+				ref := vart.Refs[0]
+				call := ref.Parent()
+				if call.Primop.Name() == "procCall" && ref.Index() == 0 && topProc(call) != val {
+					cps.InlineProcedure(call, val)
+					inlined = true
+					continue
+				}
+			}
 		}
-	}
-
-	if 0 < len(vars) {
-		letrec := cps.MakeCall(cps.LookupPrimop("letrec"), vars, vals...)
-		cps.AttachNext(letrec, cps.DetachNext(entryPoint.Next[0]))
-		cps.AttachNext(entryPoint, letrec)
+		vars = append(vars, vart)
+		vals = append(vals, val)
 	}
 	// Inlining leaves a 'let' binding the procedure's variables.
-	if inlined || 0 < len(vars) {
-		front.SimplifyTopLevel(entryPoint)
+	if inlined {
+		for _, val := range vals {
+			front.SimplifyTopLevel(val)
+		}
 	}
+	return vars, vals
+}
+
+// The top-level procedure that 'node' is in.
+func topProc(node cps.NodeT) cps.NodeT {
+	for node.Parent() != nil {
+		node = node.Parent()
+	}
+	return node
 }
 
 //----------------------------------------------------------------

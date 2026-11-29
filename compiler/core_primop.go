@@ -32,8 +32,9 @@ type codeGeneratorT struct {
 	data       [][]byte        // read-only data, in the order first used
 }
 
-func makeCodeGenerator(allocation *cps.RegAllocationT) *codeGeneratorT {
-	return &codeGeneratorT{allocation: allocation, routines: map[string]bool{}}
+// The allocation is set for each package procedure as it is compiled.
+func makeCodeGenerator() *codeGeneratorT {
+	return &codeGeneratorT{routines: map[string]bool{}}
 }
 
 // The frame has the spill slots, if there are any, one more for use by
@@ -195,7 +196,7 @@ type procCallPrimopT struct{ cps.ProcCallPrimopT }
 func (primop *procCallPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
 	inputs := make(regUsesT, len(call.Inputs))
 	first := 1 // the first input in a register
-	if cps.CalledLambda(call) == nil {
+	if knownProc(call) == nil {
 		first = 0
 	}
 	for i := range inputs[first:] {
@@ -242,7 +243,7 @@ func (primop *procCallPrimopT) ClobberedRegisters(call *cps.CallNodeT) []cps.Reg
 // procedures has been laid out.  A procedure value's closure, in a0,
 // has its code pointer first.
 func (primop *procCallPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {
-	proc := cps.CalledLambda(call)
+	proc := knownProc(call)
 	if proc == nil {
 		insts.load(reg(10), 0, rTemp)             // ld t0, 0(a0)
 		insts.iFormat(0, rTemp, 0, rReturn, 0x67) // jalr ra, 0(t0)
