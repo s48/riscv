@@ -574,6 +574,76 @@ func keyedLiterals(n int) int {
 	return 0
 }
 
+type counterT struct {
+	n    int
+	step int8
+}
+
+func (c counterT) value() int { return c.n }
+
+func (c *counterT) add(k int) { c.n += k * int(c.step) }
+
+// Changes only its copy of the receiver.
+func (c counterT) bumped() counterT {
+	c.n++
+	return c
+}
+
+func (counterT) kind() int { return 7 }
+
+func (p point) value() int { return int(p.x) + int(p.y) }
+
+type wrappedT struct {
+	tag int
+	counterT
+}
+
+type sharedT struct {
+	*counterT
+}
+
+func (c counterT) plus(k int) int { return c.n + k }
+
+func noisy(k int) int {
+	print(k)
+	return k
+}
+
+func makeCounter(k int) counterT {
+	return counterT{n: k, step: 1}
+}
+
+// A receiver that is a call is evaluated before the arguments.
+func methodOrder(n int) int {
+	print(makeCounter(noisy(n)).plus(noisy(n + 1)))
+	print(makeCounter(noisy(n + 2)).plus(noisy(n + 3)))
+	return 0
+}
+
+// Methods with value and pointer receivers, called on values and on
+// pointers, through embedded structs and embedded pointers, with an
+// unnamed receiver, and with the same name on different types.
+func methodCalls(n int) int {
+	c := counterT{n: n, step: 2}
+	c.add(1)
+	c.add(2)
+	b := c.bumped()
+	print(c.value() + b.value() + c.kind())
+	pc := &c
+	pc.add(1)
+	print(pc.value() + pc.bumped().value())
+	w := wrappedT{tag: 100, counterT: counterT{step: 1}}
+	w.add(n)
+	w.counterT.add(1)
+	print(w.value() + w.tag)
+	sh := sharedT{&c}
+	sh.add(-1)
+	print(c.value() + sh.value())
+	p := point{x: 3, y: int64(n)}
+	print(p.value())
+	return 0
+}
+
 type myInt int
 
 type intTriple = [3]int

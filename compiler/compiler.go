@@ -38,7 +38,8 @@ func CompileModule(
 	var entryVar *cps.VariableT
 	for vart, decl := range frontEnd.Funcs {
 		def := frontEnd.TypesInfo.Defs[decl.Name]
-		if def.Pkg() == entryPackage.TypesPackage && def.Name() == entryPointName {
+		// Methods can have the same name as the entry point.
+		if decl.Recv == nil && def.Pkg() == entryPackage.TypesPackage && def.Name() == entryPointName {
 			entryVar = vart
 			break
 		}

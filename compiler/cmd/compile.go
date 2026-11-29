@@ -149,6 +149,8 @@ var tests = []*testT{
 	{"structFields", []uint64{5}, []uint64{114, 28, 5, 56, 111}, 0},
 	{"structLiterals", []uint64{5}, []uint64{12, 6, 9, 9, 9, 4, 18}, 0},
 	{"keyedLiterals", []uint64{5}, []uint64{12, 18, 15, 15}, 0},
+	{"methodCalls", []uint64{5}, []uint64{30, 27, 106, 22, 8}, 0},
+	{"methodOrder", []uint64{5}, []uint64{5, 6, 11, 7, 8, 15}, 0},
 	{"namedTypes", []uint64{5}, []uint64{6, 8, 10}, 0},
 	{"zeroSizeObjects", []uint64{5}, []uint64{12}, 0},
 }
