@@ -978,3 +978,87 @@ func zeroSizeObjects(n int) int {
 	print(a[0] + zeroSizeArg(e, t[0]) + len(s) + cap(s))
 	return 0
 }
+
+type nilNodeT struct {
+	next *nilNodeT
+	val  int
+}
+
+// The sum of the values in the list that starts at 'n'.
+func nilListSum(n *nilNodeT) int {
+	sum := 0
+	for n != nil {
+		sum += n.val
+		n = n.next
+	}
+	return sum
+}
+
+func nilOrRest(s []int) []int {
+	if nil == s {
+		return nil
+	}
+	return s[1:]
+}
+
+// nil pointers, slices, and procedures, in comparisons, assignments,
+// arguments, results, literals, and switch cases.
+func nilValues(n int) int {
+	a := nilNodeT{val: n}
+	b := nilNodeT{next: &a, val: 2 * n}
+	c := nilNodeT{&b, 3 * n}
+	print(nilListSum(&c))
+	print(nilListSum(nil))
+	var p *int
+	if p == nil {
+		print(1)
+	}
+	x := n
+	p = &x
+	if p != nil {
+		print(*p)
+	}
+	p = nil
+	switch p {
+	case nil:
+		print(2)
+	default:
+		print(-1)
+	}
+	var s []int
+	if s == nil {
+		print(3)
+	}
+	s = []int{n, n + 1, n + 2}
+	t := nilOrRest(s)
+	if t != nil {
+		print(len(t))
+	}
+	u := nilOrRest(nil)
+	if u == nil {
+		print(len(u))
+	}
+	// A capacity-zero slice of an array is not nil.
+	e := s[3:]
+	if e != nil {
+		print(4)
+	}
+	var f func(int) int
+	if f == nil {
+		print(5)
+	}
+	f = func(y int) int { return y + n }
+	if f != nil {
+		print(f(1))
+	}
+	f = nil
+	isNil := f == nil
+	if isNil {
+		print(6)
+	}
+	ps := []*int{nil, &x}
+	if ps[0] == nil && ps[1] != nil {
+		print(7)
+	}
+	return 0
+}
