@@ -29,6 +29,7 @@ var pvPtr *int
 var pvNil *int = nil
 var pvFunc = pvDouble
 var pvInitDone int
+var pvInitOrder int
 
 type pvPointT struct {
 	x int
@@ -50,6 +51,17 @@ func pvDivmod(x int, y int) (int, int) {
 
 func init() {
 	pvInitDone = pvLater * 10
+	pvInitOrder = pvInitOrder*10 + 2
+}
+
+// A package can have several init functions, even in one file.
+func init() {
+	pvInitOrder = pvInitOrder*10 + 3
+}
+
+func initOrder() int {
+	print(pvInitOrder)
+	return 0
 }
 
 func pvBump(p *int, k int) {

@@ -173,6 +173,7 @@ var tests = []*testT{
 // package.
 var varTests = []*testT{
 	{"addressOfPackageVar", nil, []uint64{0}, 0},
+	{"initOrder", nil, []uint64{123}, 0},
 	{"packageVars", []uint64{5}, []uint64{0, 7, uint64(-3 & 0xFFFFFFFFFFFFFFFF), 1, 22, 32, 80, 8, 11, 14, 25, 1, 2, 40, 10, 0, 100}, 0},
 }
 
