@@ -77,6 +77,9 @@ func CompileModule(
 		cps.AttachInput(call, 1, cps.MakeLiteral(big.NewInt(93), theUint64Type))
 	}
 
+	cps.ConvertClosures(entryPoint, closureTypesT{})
+	cps.CheckNode(entryPoint)
+
 	if debug.Contains("preregister") {
 		fmt.Printf("Before register allocation ================")
 		cps.PpCps(entryPoint)

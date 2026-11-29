@@ -644,6 +644,63 @@ func methodCalls(n int) int {
 	return 0
 }
 
+// A closure reading a parameter and a local.
+func closureRead(n int) int {
+	m := n * 2
+	f := func(x int) int { return x + n + m }
+	print(f(1) + f(2))
+	return 0
+}
+
+// A closure that assigns a variable it shares, which is then a cell.
+func closureAssign(n int) int {
+	total := 0
+	add := func(x int) { total += x * n }
+	add(1)
+	add(2)
+	print(total)
+	return 0
+}
+
+// A closure sharing an array, and one sharing a narrow value and a
+// struct.
+func closureAggregate(n int) int {
+	a := [3]int{n, 2 * n, 3 * n}
+	get := func(i int) int { return a[i] }
+	a[1] = 100
+	print(get(0) + get(1) + get(2))
+	b := int8(-n)
+	p := point{x: 1, y: int64(n)}
+	sum := func(k int) int { return int(b) + int(p.y) + k }
+	p.y = 7
+	print(sum(1) + sum(2))
+	return 0
+}
+
+// A closure made inside a closure, and one that calls another.
+func closureNested(n int) int {
+	outer := func(x int) int {
+		inner := func(y int) int { return x*y + n }
+		return inner(1) + inner(2)
+	}
+	print(outer(3) + outer(4))
+	twice := func(x int) int { return outer(x) * 2 }
+	print(twice(1) + twice(2))
+	return 0
+}
+
+// A closure called from a closure inside another one, which needs the
+// first closure's struct only to make the inner one's.
+func closureDeep(n int) int {
+	g := func(x int) int { return x + n }
+	h := func(y int) int {
+		k := func(z int) int { return g(z) * y }
+		return k(1) + k(2)
+	}
+	print(h(3) + h(4))
+	return 0
+}
+
 type myInt int
 
 type intTriple = [3]int

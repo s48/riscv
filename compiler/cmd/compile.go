@@ -151,6 +151,11 @@ var tests = []*testT{
 	{"keyedLiterals", []uint64{5}, []uint64{12, 18, 15, 15}, 0},
 	{"methodCalls", []uint64{5}, []uint64{30, 27, 106, 22, 8}, 0},
 	{"methodOrder", []uint64{5}, []uint64{5, 6, 11, 7, 8, 15}, 0},
+	{"closureRead", []uint64{5}, []uint64{33}, 0},
+	{"closureAssign", []uint64{5}, []uint64{15}, 0},
+	{"closureAggregate", []uint64{5}, []uint64{120, 7}, 0},
+	{"closureNested", []uint64{5}, []uint64{41, 58}, 0},
+	{"closureDeep", []uint64{5}, []uint64{91}, 0},
 	{"namedTypes", []uint64{5}, []uint64{6, 8, 10}, 0},
 	{"zeroSizeObjects", []uint64{5}, []uint64{12}, 0},
 }

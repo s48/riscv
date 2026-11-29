@@ -106,6 +106,8 @@ func convertNewType(rawGoType types.Type) nativeTypeT {
 		return convertNamed(goType)
 	case *types.Struct:
 		return &nativeStructT{fields: convertFields(goType)}
+	case *types.Signature:
+		return theProcType
 	default:
 		panicf("Can't convert Go type: '%s' with type %T", goType, goType)
 	}
@@ -179,6 +181,7 @@ const (
 	sliceType
 	structType
 	tupleType // only used for return values
+	procType
 )
 
 type nativeTypeT interface {
@@ -395,3 +398,37 @@ func (tuple *nativeTupleT) kind() nativeTypeKindT  { return tupleType }
 func (tuple *nativeTupleT) sizeBytes() int         { return 0 }
 func (tuple *nativeTupleT) Underlying() types.Type { return tuple }
 func (tuple *nativeTupleT) String() string         { return "tuple" }
+
+// The type of a variable bound to a procedure.  All calls are to known
+// procedures, so such a variable only names the procedure called, and
+// is not a value that is stored or in a register.  With first-class
+// procedures it will be a pointer to the procedure's closure.
+type nativeProcT struct{}
+
+var theProcType = &nativeProcT{}
+
+func (proc *nativeProcT) kind() nativeTypeKindT  { return procType }
+func (proc *nativeProcT) sizeBytes() int         { return 0 }
+func (proc *nativeProcT) Underlying() types.Type { return proc }
+func (proc *nativeProcT) String() string         { return "proc" }
+
+// The types for closure conversion; see transform/cps/closure.go.
+type closureTypesT struct{}
+
+func (closureTypesT) StructType(fieldTypes []types.Type) types.Type {
+	fields := make([]structFieldT, len(fieldTypes))
+	for i, typ := range fieldTypes {
+		fields[i] = structFieldT{name: fmt.Sprintf("f%d", i), typ: typ.(nativeTypeT)}
+	}
+	return &nativeStructT{fields: fields}
+}
+
+func (closureTypesT) PointerType(contents types.Type) types.Type {
+	return &nativePointerT{contents.(nativeTypeT)}
+}
+
+func (closureTypesT) IsAggregate(typ types.Type) bool { return isAggregate(typ.(nativeTypeT)) }
+
+func (closureTypesT) IntType() types.Type { return theInt64Type }
+
+func (closureTypesT) SizeBytes(typ types.Type) int { return typ.(nativeTypeT).sizeBytes() }
