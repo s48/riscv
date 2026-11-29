@@ -569,3 +569,18 @@ func unsignedCompare(x uint, y uint) int {
 	print(r)
 	return 0
 }
+
+// byte and rune are aliases for uint8 and int32.
+func byteRune(n int) int {
+	b := byte(n + 251)
+	print(int(b))
+	var c byte = 200
+	c += byte(n) * 20
+	print(int(c))
+	r := rune(n - 10)
+	print(int(r))
+	s := []byte{1, 2, byte(n)}
+	var u uint8 = s[2]
+	print(int(u + s[0]))
+	return 0
+}
