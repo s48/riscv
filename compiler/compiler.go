@@ -77,14 +77,14 @@ func CompileModule(
 		cps.AttachInput(call, 1, cps.MakeLiteral(big.NewInt(93), theUint64Type))
 	}
 
-	cps.ConvertClosures(entryPoint, closureTypesT{})
+	procs := cps.ConvertClosures(entryPoint, closureTypesT{})
 	cps.CheckNode(entryPoint)
 
 	if debug.Contains("preregister") {
 		fmt.Printf("Before register allocation ================")
 		cps.PpCps(entryPoint)
 	}
-	allocation := cps.AllocateRegisters(entryPoint, intRegisters)
+	allocation := cps.AllocateRegisters(procs, intRegisters)
 	if debug.Contains("register") {
 		fmt.Printf("After registers allocation ================")
 		cps.PpCps(entryPoint)
@@ -96,7 +96,13 @@ func CompileModule(
 	blockOffsets := []int{}                 // block offsets are relative to their procedure
 	procOffsets := map[*cps.CallNodeT]int{} // in instructions
 	instCount := 0
-	for _, proc := range cps.FindProcs(entryPoint) {
+	// Methods have the method-value entry point just before their code.
+	entryBlocks := map[int]bool{} // the first blocks of methods
+	for _, proc := range procs {
+		if isMethod(proc) {
+			entryBlocks[len(codeBlocks)] = true
+			instCount += methodEntrySize
+		}
 		procOffsets[proc] = instCount
 		generator.setProc(proc, proc == entryPoint)
 		for _, block := range cps.Assemble(proc, generator) {
@@ -182,6 +188,19 @@ func CompileModule(
 	}
 
 	for k, block := range codeBlocks {
+		if entryBlocks[k] {
+			i := (blockOffsets[k] - methodEntrySize) * 4
+			if *printListing {
+				fmt.Printf("%s method entry:\n", block)
+			}
+			for _, bits := range methodEntry() {
+				binary.LittleEndian.PutUint32(code[i:], bits)
+				if *printListing {
+					fmt.Printf("  %s\n", emulator.Disassemble(uint64(i), bits, labels))
+				}
+				i += 4
+			}
+		}
 		if *printListing {
 			fmt.Printf("%s:\n", block)
 		}
@@ -205,6 +224,10 @@ func CompileModule(
 					// the data's address.
 					inst.bits, addiBits = dataAddress(inst.bits, insts[j+1].bits,
 						dataOffsets[string(inst.data)]-i)
+				} else if inst.codeOf != nil {
+					// Likewise for an address in a procedure's code.
+					inst.bits, addiBits = dataAddress(inst.bits, insts[j+1].bits,
+						procOffsets[inst.codeOf]*4+inst.codeOffset-i)
 				} else if addiBits != 0 {
 					inst.bits, addiBits = addiBits, 0
 				}
@@ -311,8 +334,14 @@ func putFuncsInLetrec(
 		case 0:
 			cps.Erase(val)
 		case 1:
-			cps.InlineProcedure(vart.Refs[0].Parent(), val)
-			inlined = true
+			ref := vart.Refs[0]
+			if ref.Parent().Primop.Name() == "procCall" && ref.Index() == 0 {
+				cps.InlineProcedure(ref.Parent(), val)
+				inlined = true
+				break
+			}
+			// The procedure is used as a value.
+			fallthrough
 		default:
 			delete(vart.Flags, "package")
 			vars = append(vars, vart)

@@ -399,16 +399,17 @@ func (tuple *nativeTupleT) sizeBytes() int         { return 0 }
 func (tuple *nativeTupleT) Underlying() types.Type { return tuple }
 func (tuple *nativeTupleT) String() string         { return "tuple" }
 
-// The type of a variable bound to a procedure.  All calls are to known
-// procedures, so such a variable only names the procedure called, and
-// is not a value that is stored or in a register.  With first-class
-// procedures it will be a pointer to the procedure's closure.
+// A procedure value, which is a pointer to the procedure's closure,
+// whose first field is the procedure's code pointer.  A variable bound
+// to a procedure that is only called has this type too, but it only
+// names the procedure called, and is not a value that is stored or in
+// a register.
 type nativeProcT struct{}
 
 var theProcType = &nativeProcT{}
 
 func (proc *nativeProcT) kind() nativeTypeKindT  { return procType }
-func (proc *nativeProcT) sizeBytes() int         { return 0 }
+func (proc *nativeProcT) sizeBytes() int         { return 8 }
 func (proc *nativeProcT) Underlying() types.Type { return proc }
 func (proc *nativeProcT) String() string         { return "proc" }
 
@@ -432,3 +433,7 @@ func (closureTypesT) IsAggregate(typ types.Type) bool { return isAggregate(typ.(
 func (closureTypesT) IntType() types.Type { return theInt64Type }
 
 func (closureTypesT) SizeBytes(typ types.Type) int { return typ.(nativeTypeT).sizeBytes() }
+
+func (closureTypesT) ProcType() types.Type { return theProcType }
+
+func (closureTypesT) CodeType() types.Type { return theUint64Type }

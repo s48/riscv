@@ -18,6 +18,9 @@ type riscvInstsT struct {
 	routine      string         // library routine called by the last instruction
 	data         []byte         // read-only data whose address is loaded
 	dataAt       int            // index of the 'auipc' that loads it
+	codeOf       *cps.CallNodeT // procedure whose code address is loaded
+	codeOffset   int            // bytes from the start of its code
+	codeAt       int            // index of the 'auipc' that loads it
 }
 
 // funct7:7 rs2:5 rs1:5 funct3:3 rd:5 op:7
@@ -181,6 +184,25 @@ func (insts *riscvInstsT) loadDataAddress(data []byte, dest any) {
 	}
 	insts.data = data
 	insts.dataAt = len(insts.instructions)
+	insts.auipc(0, dest)
+	insts.addImm(dest, dest, 0)
+}
+
+// Load the address 'offset' bytes from the start of the code of 'proc'
+// into 'dest'.  This is for code pointers, which procedure values'
+// closures hold: codePointer loads a procedure's address, and
+// methodValue loads the address of a method's method-value entry
+// point, which is just before the method's code.  The code is not laid
+// out yet, so the address is loaded PC-relative by an 'auipc' and an
+// 'addi', whose offsets are filled in when it is.  Only one address can
+// be loaded per call, as the instructions record only one.
+func (insts *riscvInstsT) loadCodeAddress(proc *cps.CallNodeT, offset int, dest any) {
+	if insts.codeOf != nil {
+		panic("loadCodeAddress used twice in one call")
+	}
+	insts.codeOf = proc
+	insts.codeOffset = offset
+	insts.codeAt = len(insts.instructions)
 	insts.auipc(0, dest)
 	insts.addImm(dest, dest, 0)
 }

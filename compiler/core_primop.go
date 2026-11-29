@@ -19,6 +19,9 @@ type instT struct {
 	callTo  *cps.CallNodeT // procedure for a 'jal' that has to be filled in
 	routine string         // library routine for a 'jal' that has to be filled in
 	data    []byte         // read-only data for an 'auipc', 'addi' pair to fill in
+	codeOf  *cps.CallNodeT // procedure for an 'auipc', 'addi' pair to fill in
+	// the offset in bytes from the start of codeOf's code
+	codeOffset int
 }
 
 type codeGeneratorT struct {
@@ -85,6 +88,10 @@ func (generator *codeGeneratorT) GenerateCall(call *cps.CallNodeT) ([]instT, int
 	if insts.data != nil {
 		result[insts.dataAt].data = insts.data
 		cps.Push(&generator.data, insts.data)
+	}
+	if insts.codeOf != nil {
+		result[insts.codeAt].codeOf = insts.codeOf
+		result[insts.codeAt].codeOffset = insts.codeOffset
 	}
 	return result, len(result)
 }
@@ -181,10 +188,18 @@ func (primop *procLambdaPrimopT) generate(insts *riscvInstsT, call *cps.CallNode
 
 type procCallPrimopT struct{ cps.ProcCallPrimopT }
 
+// A known procedure needs no register, as its code is jumped to
+// directly, and the arguments, the first of which may be its closure,
+// go in a0-a7.  Otherwise the procedure is a procedure value, a pointer
+// to its closure, which is passed in a0, before the arguments.
 func (primop *procCallPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
 	inputs := make(regUsesT, len(call.Inputs))
-	for i := range inputs[1:] { // no register needed for the procedure
-		inputs[i+1] = argSpec(i, cps.EarlyRegUse)
+	first := 1 // the first input in a register
+	if cps.CalledLambda(call) == nil {
+		first = 0
+	}
+	for i := range inputs[first:] {
+		inputs[first+i] = argSpec(i, cps.EarlyRegUse)
 	}
 	outputs := make(regUsesT, len(call.Outputs))
 	for i := range outputs {
@@ -222,11 +237,19 @@ func (primop *procCallPrimopT) ClobberedRegisters(call *cps.CallNodeT) []cps.Reg
 	return callerSaved
 }
 
-// The arguments have already been moved to a0-a7.  The offset in the 'jal'
-// is filled in once the code for all procedures has been laid out.
+// The arguments have already been moved to a0-a7.  The offset in the
+// 'jal' to a known procedure is filled in once the code for all
+// procedures has been laid out.  A procedure value's closure, in a0,
+// has its code pointer first.
 func (primop *procCallPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {
+	proc := cps.CalledLambda(call)
+	if proc == nil {
+		insts.load(reg(10), 0, rTemp)             // ld t0, 0(a0)
+		insts.iFormat(0, rTemp, 0, rReturn, 0x67) // jalr ra, 0(t0)
+		return
+	}
 	insts.jFormat(0, rReturn, 0x6f)
-	insts.callTo = cps.CalledLambda(call)
+	insts.callTo = proc
 }
 
 type jumpLambdaPrimopT struct{ cps.JumpLambdaPrimopT }

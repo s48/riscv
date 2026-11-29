@@ -156,6 +156,11 @@ var tests = []*testT{
 	{"closureAggregate", []uint64{5}, []uint64{120, 7}, 0},
 	{"closureNested", []uint64{5}, []uint64{41, 58}, 0},
 	{"closureDeep", []uint64{5}, []uint64{91}, 0},
+	{"procValues", []uint64{5}, []uint64{625, 11, 25, 95, 15}, 0},
+	{"closureValues", []uint64{5}, []uint64{9, 10, 10, 10, 25}, 0},
+	{"closureValueFree", []uint64{5}, []uint64{55, 30}, 0},
+	{"methodValues", []uint64{5}, []uint64{16, 7, 33, 31, 14}, 0},
+	{"methodValuesStored", []uint64{5}, []uint64{18, 200, 12, 107, 116}, 0},
 	{"namedTypes", []uint64{5}, []uint64{6, 8, 10}, 0},
 	{"zeroSizeObjects", []uint64{5}, []uint64{12}, 0},
 }

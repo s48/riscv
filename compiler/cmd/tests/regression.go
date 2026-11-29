@@ -701,6 +701,130 @@ func closureDeep(n int) int {
 	return 0
 }
 
+func twice(f func(int) int, x int) int { return f(f(x)) }
+
+// Procedures with no free variables as values: a package procedure,
+// which is also called directly, and func literals, one of them
+// assigned to a variable.  The last func literal is only called.
+func procValues(n int) int {
+	print(twice(square, n))
+	print(twice(func(x int) int { return x + 3 }, n))
+	print(square(n))
+	f := square
+	if n < 10 {
+		f = func(x int) int { return -x }
+	}
+	print(f(n) + 100)
+	print(func(x int) int { return x * 3 }(n))
+	return 0
+}
+
+func adder(k int) func(int) int { return func(x int) int { return x + k } }
+
+type opT struct {
+	scale int
+	apply func(int) int
+}
+
+// Closures as values: returned from a procedure, passed to one, called
+// directly as well, and stored in a struct in a slice.
+func closureValues(n int) int {
+	add2 := adder(2)
+	addN := adder(n)
+	print(add2(1) + addN(1))
+	total := 0
+	inc := func(x int) int {
+		total += x
+		return total
+	}
+	print(twice(inc, n))
+	print(total)
+	print(inc(0))
+	ops := []opT{{1, add2}, {2, inc}}
+	sum := 0
+	for _, op := range ops {
+		sum += op.scale * op.apply(1)
+	}
+	print(sum)
+	return 0
+}
+
+// A closure that is a free variable of another closure, which both
+// calls it and passes it as a value.
+func closureValueFree(n int) int {
+	g := func(x int) int { return x * n }
+	h := func(y int) int { return twice(g, y) + g(1) }
+	print(h(2))
+	print(h(1))
+	return 0
+}
+
+// Method values, which bind the receiver when they are made, and
+// method expressions, including promoted methods and value methods of
+// pointer types.
+func methodValues(n int) int {
+	c := counterT{n: n, step: 2}
+	get := c.value
+	add := c.add
+	add(3)
+	print(get() + c.value())
+	w := wrappedT{tag: 1, counterT: counterT{n: n, step: 1}}
+	wadd := w.add
+	wadd(2)
+	print(w.value())
+	value := counterT.value
+	padd := (*counterT).add
+	pvalue := (*counterT).value
+	wvalue := wrappedT.value
+	padd(&c, 1)
+	print(value(c) + pvalue(&c) + wvalue(w))
+	print(twice(c.plus, n))
+	print(counterT.plus(c, 1))
+	return 0
+}
+
+func applyAll(fs []func(int) int, x int) int {
+	sum := 0
+	for _, f := range fs {
+		sum += f(x)
+	}
+	return sum
+}
+
+func callAll(fs []func(int), x int) {
+	for _, f := range fs {
+		f(x)
+	}
+}
+
+// Called twice, so it is not inlined and 'f' stays a value.
+func applyCounter(f func(*counterT) int, c *counterT) int { return f(c) }
+
+func applyWrapped(f func(*wrappedT) int, w *wrappedT) int { return f(w) }
+
+// Method values and method expressions that stay values, so that they
+// are called through their closures: method values with value and
+// pointer receivers, promoted ones, and method expressions, all of
+// which have forwarders when they are values, one of them used twice.
+func methodValuesStored(n int) int {
+	c := counterT{n: n, step: 1}
+	w := wrappedT{tag: 2, counterT: counterT{n: 10, step: 1}}
+	fs := []func(int) int{c.plus, w.plus, square}
+	c.n = 100
+	print(applyAll(fs, 1))
+	print(applyCounter((*counterT).value, &c) + applyCounter((*counterT).value, &c))
+	print(applyWrapped((*wrappedT).value, &w) + applyWrapped(func(w *wrappedT) int { return w.tag }, &w))
+	gs := []func(counterT) int{counterT.value, counterT.kind}
+	total := 0
+	for _, g := range gs {
+		total += g(c)
+	}
+	print(total)
+	callAll([]func(int){c.add, w.add}, 3)
+	print(c.n + w.n)
+	return 0
+}
+
 type myInt int
 
 type intTriple = [3]int
