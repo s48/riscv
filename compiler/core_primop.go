@@ -261,7 +261,31 @@ func (primop *jumpLambdaPrimopT) generate(insts *riscvInstsT, call *cps.CallNode
 
 type jumpPrimopT struct{ cps.JumpPrimopT }
 
+// if(x), for a bool 'x' that is not the result of a comparison, such as
+// one returned by a procedure.  A comparison whose result is only tested
+// by an 'if' is combined with it, becoming if< or if=.  This branches on
+// whether x is nonzero.
 type ifPrimopT struct{ cps.IfPrimopT }
+
+func (primop *ifPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
+	return uses(intIn), nil
+}
+
+func (primop *ifPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {}
+
+func (ifPrimopT) jumpSize(call *cps.CallNodeT, offset int, offsets []int) int {
+	return branchJumpSize(call, offset, offsets)
+}
+
+func (ifPrimopT) generateJump(
+	insts *riscvInstsT,
+	call *cps.CallNodeT,
+	offset int,
+	offsets []int,
+	jumpSize int,
+) {
+	branch(insts, call.Inputs[0], r0, offset, offsets, 0x1, 0x0) // bne, beq
+}
 
 type letPrimopT struct{ cps.LetPrimopT }
 type letrecPrimopT struct{ cps.LetrecPrimopT }
@@ -411,10 +435,37 @@ func (primop *cellSetPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) 
 	insts.store(call.Inputs[1], call.Inputs[0], 0)
 }
 
+// A comparison whose result is only tested by an 'if' is combined with
+// it, becoming if< or if=.  Otherwise the result is a bool value, 1 or 0.
 type compPrimopT struct{ cps.CompPrimopT }
 
 func (primop *compPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
-	return uses(intIn, intIn), nil
+	return uses(intIn, intIn), uses(intOut)
+}
+
+// Each first instruction reads both inputs before writing the output,
+// so the output can be in the same register as either of them.
+func (primop *compPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {
+	x, y, out := call.Inputs[0], call.Inputs[1], call.Outputs[0]
+	switch primop.Name() {
+	case "<", ">=":
+		funct3 := uint32(0x3) // sltu
+		if isSignedType(nodeType(x)) {
+			funct3 = 0x2 // slt
+		}
+		insts.rFormat(0, y, x, funct3, out, 0x33)
+		if primop.Name() == ">=" {
+			insts.iFormat(1, out, 0x4, out, 0x13) // xori out, out, 1
+		}
+	case "==":
+		insts.rFormat(0x20, y, x, 0, out, 0x33) // sub
+		insts.iFormat(1, out, 0x3, out, 0x13)   // sltiu out, out, 1: out == 0
+	case "!=":
+		insts.rFormat(0x20, y, x, 0, out, 0x33)   // sub
+		insts.rFormat(0, out, r0, 0x3, out, 0x33) // sltu out, zero, out: out != 0
+	default:
+		panicf("unknown comparison %s", primop.Name())
+	}
 }
 
 type ifLtPrimopT struct{ cps.IfLtPrimopT }
@@ -482,8 +533,22 @@ func branchGenerateJump(
 	imm3Forward uint32,
 	imm3Reverse uint32,
 ) {
-	x := call.Inputs[0]
-	y := call.Inputs[1]
+	branch(insts, call.Inputs[0], call.Inputs[1], offset, offsets, imm3Forward, imm3Reverse)
+}
+
+// Branches to the first of 'offsets' if the comparison of x and y that
+// imm3Forward selects is true, and to the second if it is not.  An
+// offset of 0 is the next instruction, which needs no branch or jump.
+// imm3Reverse is the opposite comparison.
+func branch(
+	insts *riscvInstsT,
+	x any,
+	y any,
+	offset int,
+	offsets []int,
+	imm3Forward uint32,
+	imm3Reverse uint32,
+) {
 	if offsets[0] == 0 {
 		insts.bFormat((offsets[1]-offset)*4, y, x, imm3Reverse, 0x63)
 	} else {

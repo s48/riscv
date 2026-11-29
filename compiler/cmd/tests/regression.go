@@ -825,6 +825,119 @@ func methodValuesStored(n int) int {
 	return 0
 }
 
+// Recursive local procedures, which Go writes as a variable that is
+// assigned a func literal that refers to the variable: one that calls
+// itself, two that call each other, and one that also has a free
+// variable.
+func localRecursion(n int) int {
+	var fact func(int) int
+	fact = func(x int) int {
+		if x <= 1 {
+			return 1
+		}
+		return x * fact(x-1)
+	}
+	print(fact(n))
+	// Counting down from x to 0, alternating between them, the number
+	// of steps 'down' takes.
+	var up, down func(int) int
+	up = func(x int) int {
+		if x == 0 {
+			return 0
+		}
+		return down(x - 1)
+	}
+	down = func(x int) int {
+		if x == 0 {
+			return 0
+		}
+		return 1 + up(x-1)
+	}
+	print(up(n) + 10*down(n))
+	var sumTo func(int) int
+	sumTo = func(x int) int {
+		if x == 0 {
+			return 0
+		}
+		return x*n + sumTo(x-1)
+	}
+	print(sumTo(n))
+	return 0
+}
+
+type flagsT struct {
+	on  bool
+	val int
+}
+
+func isPositive(x int) bool { return 0 < x }
+
+func countTrue(a bool, b bool) int {
+	count := 0
+	if a {
+		count++
+	}
+	if b {
+		count++
+	}
+	return count
+}
+
+// Comparisons as values, signed and unsigned.  Each true one adds its
+// power of two.
+func compareAll(x int, y int, u uint8, v uint8) int {
+	bs := [...]bool{x < y, x >= y, x == y, x != y, u < v, u >= v}
+	sum := 0
+	weight := 1
+	for _, b := range bs {
+		if b {
+			sum += weight
+		}
+		weight *= 2
+	}
+	return sum
+}
+
+// Bools that are not the results of comparisons: procedure results,
+// negated ones, a struct field, an assigned variable, arguments, and
+// the results of recursive local procedures.  Also comparisons whose
+// results are values.
+func boolValues(n int) int {
+	if isPositive(n) {
+		print(1)
+	} else {
+		print(0)
+	}
+	if !isPositive(n - 10) {
+		print(2)
+	}
+	f := flagsT{on: isPositive(n), val: n}
+	if f.on {
+		print(f.val)
+	}
+	b := isPositive(n - 5)
+	if n < 10 {
+		b = !b
+	}
+	if b {
+		print(3)
+	} else {
+		print(4)
+	}
+	var isEven, isOdd func(int) bool
+	isEven = func(x int) bool { return x == 0 || isOdd(x-1) }
+	isOdd = func(x int) bool { return x != 0 && isEven(x-1) }
+	if isEven(n) {
+		print(6)
+	} else {
+		print(7)
+	}
+	print(countTrue(isPositive(n), isOdd(n)))
+	print(compareAll(n-6, 2, uint8(n+250), 1))
+	print(compareAll(3, 3, 7, 7))
+	return 0
+}
+
 type myInt int
 
 type intTriple = [3]int
