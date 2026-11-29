@@ -161,7 +161,7 @@ func (primop *slicePrimopT) ToCps(
 // Makes the slice 'result' with the given fields.  Fields that are
 // constants go in its template.
 func buildSlice(result *cps.VariableT, data, length, capacity cps.NodeT, calls *cps.CallsT) {
-	buildAggregate(result, convertType(result.Type), []cps.NodeT{data, length, capacity}, calls)
+	buildAggregate(result, convertType(result.Type), [][]int{{0}, {1}, {2}}, []cps.NodeT{data, length, capacity}, calls)
 }
 
 // checkSliceBounds(low, high, max, capacity) traps unless

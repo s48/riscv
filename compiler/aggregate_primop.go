@@ -20,6 +20,7 @@ import (
 func init() {
 	addPrimop(&arrayIndexPrimopT{})
 	addPrimop(&fieldPointerPrimopT{})
+	addPrimop(&aggregatePartPrimopT{})
 	addPrimop(&newPrimopT{})
 	addPrimop(&makeLiteralPrimopT{})
 	addPrimop(&initializePrimopT{})
@@ -97,8 +98,33 @@ func (primop *fieldPointerPrimopT) generate(insts *riscvInstsT, call *cps.CallNo
 		panicf("fieldPointer of %v, which is not a struct", call.Inputs[0])
 	}
 	offset, _ := fieldOffset(record, valueAsInt(call.Inputs[1]))
-	base := call.Inputs[0]
-	out := call.Outputs[0]
+	insts.addOffset(call.Inputs[0], offset, call.Outputs[0])
+}
+
+type aggregatePartPrimopT struct{}
+
+func (primop *aggregatePartPrimopT) Name() string                 { return "aggregatePart" }
+func (primop *aggregatePartPrimopT) SideEffects() bool            { return false }
+func (primop *aggregatePartPrimopT) Simplify(call *cps.CallNodeT) { cps.DefaultSimplify(call) }
+func (primop *aggregatePartPrimopT) PointerIntoInput(call *cps.CallNodeT, i int) bool {
+	return i == 0
+}
+func (primop *aggregatePartPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
+	return uses(intIn, nil), uses(intOut)
+}
+
+// aggregatePart(aggregate, offset) returns the aggregate stored in place
+// at byte 'offset' in 'aggregate', such as a nested array in a
+// composite literal.  The offset is a literal.  As the part is an
+// aggregate, its value is its address.
+func (primop *aggregatePartPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {
+	insts.addOffset(call.Inputs[0], valueAsInt(call.Inputs[1]), call.Outputs[0])
+}
+
+// out = base + offset, using rTemp if the offset does not fit in an
+// immediate.  Nothing is done if the offset is zero and 'out' is
+// 'base'.
+func (insts *riscvInstsT) addOffset(base any, offset int, out any) {
 	if signedLen(offset) <= 12 {
 		if offset != 0 || regNumber(base) != regNumber(out) {
 			insts.addImm(base, out, offset)
@@ -273,19 +299,28 @@ func (primop *defaultValuePrimopT) ToCps(
 	calls.AppendCall(call)
 }
 
-// makeLiteral(x0, x1, ...) makes a composite literal, of the output's
-// type, whose contents are the inputs.  It is a macro primop.  ToCps
-// makes a template, the literal's bytes with every input that is a
-// constant in place and zeros elsewhere, and puts it in the output's
-// "template" flag.  It then allocates the literal with 'new', copies
-// the template into it with 'copyTemplate', and stores each input that
-// is not a constant with 'initialize'.  initialize's simplifier moves
-// values that become constants into the template, so which values are
-// copied is only settled once simplification is done.
+// makeLiteral(k, i1, ..., ik, x, ...) makes a composite literal of
+// the output's type.  The arguments contain the non-zero initial
+// values within the literal.  Each value 'x' is preceded by the
+// nested indexes giving its location in the literal.
 //
-// Arrays and slices are made.  A slice literal's data is an array
-// literal.  Keyed elements are not handled, and nested literals are
-// made separately and copied into place.
+// This a macro primop that constructs the CPS nodes required to
+// construct the actual value at runtime.
+//
+// ToCps makes a template, the literal's bytes with every input that
+// is a constant in place and zeros elsewhere, and puts it in the
+// output's "template" flag.  It then allocates the literal with
+// 'new', copies the template into it with 'copyTemplate', and stores
+// each other input with 'initialize', or, for an aggregate, copies it
+// into place with 'aggregatePart' and 'copyAggregate'.  initialize's
+// simplifier moves values that become constants into the template, so
+// which values are stored is only settled once simplification is
+// done.
+//
+// Arrays, slices, and structs are made.  A slice literal's data is an
+// array literal, whose length is one more than the largest first index.
+// The front end makes nested array and struct literals in place, as
+// values with longer paths.
 type makeLiteralPrimopT struct{}
 
 func (primop *makeLiteralPrimopT) Name() string                 { return "makeLiteral" }
@@ -302,40 +337,79 @@ func (primop *makeLiteralPrimopT) ToCps(
 	calls *cps.CallsT) {
 
 	result := resultVars[0]
+	paths := [][]int{}
+	values := []cps.NodeT{}
+	for i := 0; i < len(args); {
+		k := valueAsInt(args[i])
+		path := make([]int, k)
+		for j, index := range args[i+1 : i+1+k] {
+			path[j] = valueAsInt(index)
+		}
+		paths = append(paths, path)
+		values = append(values, args[i+1+k])
+		i += k + 2
+	}
 	switch typ := convertType(result.Type).(type) {
 	case *nativeArrayT:
-		if typ.length < len(args) {
-			panicf("makeLiteral has %d inputs for %s", len(args), typ)
-		}
-		buildAggregate(result, typ, args, calls)
+		buildAggregate(result, typ, paths, values, calls)
+	case *nativeStructT:
+		buildAggregate(result, typ, paths, values, calls)
 	case *nativeSliceT:
+		length := 0
+		for _, path := range paths {
+			length = max(length, path[0]+1)
+		}
 		elemType := result.Type.Underlying().(*types.Slice).Elem()
-		arrayType := types.NewArray(elemType, int64(len(args)))
+		arrayType := types.NewArray(elemType, int64(length))
 		array := cps.MakeVariable("v", arrayType)
-		buildAggregate(array, convertType(arrayType), args, calls)
+		buildAggregate(array, convertType(arrayType), paths, values, calls)
 		data := cps.MakeVariable("v", types.NewPointer(arrayType))
 		calls.BuildVarCall("aggregateToPointer", data, array)
-		length := cps.MakeLiteral(int64(len(args)), types.Typ[types.Int])
-		buildSlice(result, cps.MakeReferenceNode(data), length, cps.CopyNodeTree(length), calls)
+		lengthNode := cps.MakeLiteral(int64(length), types.Typ[types.Int])
+		buildSlice(result, cps.MakeReferenceNode(data), lengthNode, cps.CopyNodeTree(lengthNode), calls)
 	default:
 		panicf("makeLiteral of unsupported type %s", typ)
 	}
 }
 
-// Makes the aggregate 'result', of native type 'typ', with field i set to
-// fields[i].  Fields that are constants go in the template.
-func buildAggregate(result *cps.VariableT, typ nativeTypeT, fields []cps.NodeT, calls *cps.CallsT) {
+// Makes the aggregate 'result', with values[j] in the field at
+// paths[j], a path of field indexes into nested aggregates.  Fields
+// that are not given are zero.
+func buildAggregate(
+	result *cps.VariableT,
+	typ nativeTypeT,
+	paths [][]int,
+	values []cps.NodeT,
+	calls *cps.CallsT) {
+
 	// Padded to a whole number of doublewords, as allocated.
 	template := make([]byte, (typ.sizeBytes()+7)&^7)
+	fieldTypes := map[int]nativeTypeT{}
 	calls.BuildVarCall("new", result)
 	calls.BuildNoOutputCall("copyTemplate", result)
-	for i, field := range fields {
-		offset, fieldType := fieldOffset(typ, i)
-		if !putInTemplate(template, offset, fieldType, field) {
-			calls.BuildNoOutputCall("initialize", result, offset, field)
+	for j, value := range values {
+		offset := 0
+		fieldType := typ
+		for _, index := range paths[j] {
+			if numFields(fieldType) <= index {
+				panicf("makeLiteral index %d is out of range for %s", index, fieldType)
+			}
+			fieldStart, nextType := fieldOffset(fieldType, index)
+			offset += fieldStart
+			fieldType = nextType
+		}
+		if isAggregate(fieldType) {
+			partType := value.(*cps.ReferenceNodeT).Variable.Type
+			part := cps.MakeVariable("v", partType)
+			calls.BuildVarCall("aggregatePart", part, result, offset)
+			calls.BuildNoOutputCall("copyAggregate", part, value)
+		} else if !putInTemplate(template, offset, fieldType, value) {
+			fieldTypes[offset] = fieldType
+			calls.BuildNoOutputCall("initialize", result, offset, value)
 		}
 	}
 	result.Flags[templateFlag] = template
+	result.Flags[fieldTypesFlag] = fieldTypes
 }
 
 // The offset and type of an aggregate's i'th field.  An array's fields
@@ -358,25 +432,18 @@ func fieldOffset(typ nativeTypeT, i int) (int, nativeTypeT) {
 	return 0, nil
 }
 
-// The type of the field at 'offset' in an aggregate of type 'typ'.
-func fieldTypeAt(typ nativeTypeT, offset int) nativeTypeT {
+// The number of fields fieldOffset accepts.
+func numFields(typ nativeTypeT) int {
 	switch typ := typ.(type) {
 	case *nativeArrayT:
-		return typ.contents
+		return typ.length
 	case *nativeSliceT:
-		_, fieldType := fieldOffset(typ, offset/8)
-		return fieldType
+		return 3
 	case *nativeStructT:
-		// Fields of size zero share their offset with the next field.
-		for i := range typ.numFields() {
-			field := typ.field(i)
-			if field.offset == offset && 0 < field.typ.sizeBytes() {
-				return field.typ
-			}
-		}
+		return typ.numFields()
 	}
-	panicf("%s has no field at offset %d", typ, offset)
-	return nil
+	panicf("%s has no fields", typ)
+	return 0
 }
 
 // The flag on a composite literal's variable that holds its template.
@@ -384,6 +451,16 @@ func fieldTypeAt(typ nativeTypeT, offset int) nativeTypeT {
 // variable copies its flags, and so two variables may share one.
 // Adding a value makes a new template.
 const templateFlag = "template"
+
+// The flag on a composite literal's variable that maps the offset of
+// each value stored by 'initialize' to the type of the field there.
+// A constant value may have a larger type than its field.
+const fieldTypesFlag = "fieldTypes"
+
+func initializeFieldType(call *cps.CallNodeT) nativeTypeT {
+	vart := call.Inputs[0].(*cps.ReferenceNodeT).Variable
+	return vart.Flags[fieldTypesFlag].(map[int]nativeTypeT)[valueAsInt(call.Inputs[1])]
+}
 
 func literalTemplate(node cps.NodeT) []byte {
 	ref, isRef := node.(*cps.ReferenceNodeT)
@@ -422,9 +499,9 @@ func putInTemplate(template []byte, offset int, typ nativeTypeT, value cps.NodeT
 // composite literal 'aggregate' into it.  The template is in the
 // read-only data after the code.  Only the doublewords that are not
 // zero need to be copied, as the aggregate starts out as zeros.  A
-// few are copied by straight-line code, and more by the copyDoublewords
-// library routine.  Either way the aggregate is in a0 and the
-// template's address is put in a1.
+// few near the start are copied by straight-line code, and others by
+// the copyDoublewords library routine.  Either way the aggregate is in
+// a0 and the template's address is put in a1.
 type copyTemplatePrimopT struct{}
 
 func (primop *copyTemplatePrimopT) Name() string                 { return "copyTemplate" }
@@ -446,8 +523,10 @@ func templateCopies(call *cps.CallNodeT) []int {
 	return offsets
 }
 
-func copyTemplateIsInline(call *cps.CallNodeT) bool {
-	return len(templateCopies(call)) <= maxInlineCopies
+// Whether the copies are done by straight-line code.  The offsets are
+// immediates there, so the last one has to fit in 12 bits.
+func copiesAreInline(copies []int) bool {
+	return len(copies) <= maxInlineCopies && signedLen(copies[len(copies)-1]) <= 12
 }
 
 func (primop *copyTemplatePrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
@@ -462,7 +541,7 @@ func (primop *copyTemplatePrimopT) ClobberedRegisters(call *cps.CallNodeT) []cps
 	if len(copies) == 0 {
 		return nil
 	}
-	if len(copies) <= maxInlineCopies {
+	if copiesAreInline(copies) {
 		// a0 is not changed, but the register allocator requires fixed
 		// inputs' registers to be clobbered; see checkFixedRegisters in
 		// transform/cps/reg_alloc.go.
@@ -479,7 +558,7 @@ func (primop *copyTemplatePrimopT) generate(insts *riscvInstsT, call *cps.CallNo
 	template := literalTemplate(call.Inputs[0])
 	dest, src := reg(10), reg(11)
 	insts.loadDataAddress(template, src)
-	if len(copies) <= maxInlineCopies {
+	if copiesAreInline(copies) {
 		for _, offset := range copies {
 			insts.load(src, offset, rTemp)
 			insts.store(rTemp, dest, offset)
@@ -490,11 +569,10 @@ func (primop *copyTemplatePrimopT) generate(insts *riscvInstsT, call *cps.CallNo
 	insts.callRoutine("copyDoublewords")
 }
 
-// initialize(aggregate, offset, value) stores 'value' at byte 'offset'
-// in the newly made composite literal 'aggregate'.  The offset is a
-// literal.  A value that is itself an aggregate is copied into place.
-// A value that is a constant goes in the literal's template instead,
-// and the call is removed.
+// initialize(aggregate, offset, value) stores 'value', which is not an
+// aggregate, at byte 'offset' in the newly made composite literal
+// 'aggregate'.  The offset is a literal.  A value that is a constant
+// goes in the literal's template instead, and the call is removed.
 type initializePrimopT struct{}
 
 func (primop *initializePrimopT) Name() string      { return "initialize" }
@@ -503,12 +581,11 @@ func (primop *initializePrimopT) SideEffects() bool { return true }
 func (primop *initializePrimopT) Simplify(call *cps.CallNodeT) {
 	ref := call.Inputs[0].(*cps.ReferenceNodeT)
 	template := literalTemplate(ref)
-	if template != nil {
+	value := call.Inputs[2]
+	if template != nil && cps.IsLiteralNode(value) {
 		template = slices.Clone(template)
 		offset := valueAsInt(call.Inputs[1])
-		value := call.Inputs[2]
-		fieldType := fieldTypeAt(nodeAggregateType(ref), offset)
-		if putInTemplate(template, offset, fieldType, value) {
+		if putInTemplate(template, offset, initializeFieldType(call), value) {
 			ref.Variable.Flags[templateFlag] = template
 			cps.RemoveCall(call)
 			return
@@ -517,38 +594,24 @@ func (primop *initializePrimopT) Simplify(call *cps.CallNodeT) {
 	cps.DefaultSimplify(call)
 }
 
-// A value that is an aggregate is copied, but any other value is stored,
-// and so kept if it is a pointer.
+// The value is stored, and so kept if it is a pointer.
 func (primop *initializePrimopT) InputKept(call *cps.CallNodeT, i int) bool {
-	return i == 2 && !isAggregate(nodeType(call.Inputs[2]))
+	return i == 2
 }
 
 func (primop *initializePrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
 	return uses(intIn, nil, intIn), nil
 }
 
+// The store is the size of the field, as a constant value may have a
+// larger type.
 func (primop *initializePrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {
 	address := any(call.Inputs[0])
 	offset := valueAsInt(call.Inputs[1])
-	value := call.Inputs[2]
-	typ := nodeType(value)
-	size := typ.sizeBytes()
-	if !isAggregate(typ) {
-		if 12 < signedLen(offset) {
-			insts.loadImmediate(offset, rTemp)
-			insts.rFormat(0, rTemp, address, 0, rTemp, 0x33) // add
-			address, offset = rTemp, 0
-		}
-		insts.storeSized(value, address, offset, size)
-		return
+	if 12 < signedLen(offset) {
+		insts.loadImmediate(offset, rTemp)
+		insts.rFormat(0, rTemp, address, 0, rTemp, 0x33) // add
+		address, offset = rTemp, 0
 	}
-	// rTemp holds the pieces, so the offsets have to fit.
-	piece := alignment(typ)
-	if maxInlineCopies < size/piece || 12 < signedLen(offset+size) {
-		panicf("initialize of %s at offset %d is not supported", typ, offset)
-	}
-	for at := 0; at < size; at += piece {
-		insts.loadSized(value, at, rTemp, piece, false)
-		insts.storeSized(rTemp, address, offset+at, piece)
-	}
+	insts.storeSized(call.Inputs[2], address, offset, initializeFieldType(call).sizeBytes())
 }

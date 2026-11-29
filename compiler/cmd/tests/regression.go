@@ -515,6 +515,65 @@ func structFields(n int) int {
 	return 0
 }
 
+func pointSum(p point) int {
+	return int(p.x) + int(p.y) + int(p.z[0]) + int(p.z[1])
+}
+
+// Struct literals, positional and keyed, with nested literals (some
+// with the type left out, and one too large to copy with straight-line
+// code) made in place, constant and computed fields, aggregate values
+// copied into place, and fields at offsets too large for an
+// immediate.  pointSum is called more
+// than once, so it is not inlined.
+func structLiterals(n int) int {
+	p := point{-1, int64(n), [2]int16{3, int16(n)}}
+	print(pointSum(p))
+	q := point{y: 6}
+	print(pointSum(q) + int(q.x))
+	ps := []point{{x: 2}, {z: [2]int16{1: int16(n)}}, p}
+	print(len(ps) + pointSum(ps[0]) + pointSum(ps[1]) + int(ps[2].x))
+	type pair struct {
+		a point
+		b []int
+	}
+	pr := pair{b: []int{n, 2}}
+	print(len(pr.b) + pr.b[0] + pr.b[1] + pointSum(pr.a))
+	o := outer{inner: inner{a: -4}, last: int32(n)}
+	o2 := outer{last: 8}
+	print(int(o.a) + int(o.last) + int(o2.last) + o.big[299])
+	o3 := outer{big: [300]int{5: n, 299: 2}, inner: inner{b: -3}}
+	print(o3.big[5] + o3.big[299] + int(o3.b) + o3.big[0])
+	// Aggregate values that are not literals are copied into place.
+	var arr [300]int
+	arr[7] = n
+	o4 := outer{big: arr, last: 1}
+	arr[7] = 0
+	type farT struct {
+		pad [300]int
+		p   point
+	}
+	far := farT{p: p}
+	p.y = 0
+	print(o4.big[7] + int(o4.last) + pointSum(far.p))
+	return 0
+}
+
+// Keyed array and slice literals, including constant-expression keys,
+// elements without keys after keyed ones, and lengths set by the
+// largest index.
+func keyedLiterals(n int) int {
+	const k = 2
+	a := [5]int{1: n, k + 1: 7}
+	print(a[0] + a[1] + a[2] + a[3] + a[4])
+	b := [...]int{2: n, 9}
+	print(len(b) + b[2] + b[3])
+	c := [...]int{5: 1, 2, 0: n}
+	print(len(c) + c[0] + c[5] + c[6])
+	s := []int{4: n}
+	print(len(s) + cap(s) + s[4] + s[0])
+	return 0
+}
+
 type myInt int
 
 type intTriple = [3]int

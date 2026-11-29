@@ -128,7 +128,7 @@ var tests = []*testT{
 	{"arrayLiteral", []uint64{1}, []uint64{20}, 0},
 	{"arrayLiteralNarrow", []uint64{1}, []uint64{uint64(-126 & 0xFFFFFFFFFFFFFFFF), 65535}, 0},
 	{"arrayLiteralBig", []uint64{1}, []uint64{3 + 258*3}, 0},
-	{"arrayLiteralNested", []uint64{1}, []uint64{uint64(-2 & 0xFFFFFFFFFFFFFFFF)}, 0},
+	{"arrayLiteralNested", []uint64{1}, []uint64{uint64(-2 & 0xFFFFFFFFFFFFFFFF)}, 56},
 	{"arrayLiteralFolded", []uint64{5}, []uint64{15}, 0},
 	{"arrayLiteralCopies", []uint64{5}, []uint64{10, 8, 6, 4}, 0},
 	{"emptyLastJump", []uint64{12}, []uint64{12}, 0},
@@ -147,6 +147,8 @@ var tests = []*testT{
 	{"arrayNarrowConstStore", []uint64{5}, []uint64{uint64(-3 & 0xFFFFFFFFFFFFFFFF)}, 0},
 	{"structValues", []uint64{5}, []uint64{7}, 0},
 	{"structFields", []uint64{5}, []uint64{114, 28, 5, 56, 111}, 0},
+	{"structLiterals", []uint64{5}, []uint64{12, 6, 9, 9, 9, 4, 18}, 0},
+	{"keyedLiterals", []uint64{5}, []uint64{12, 18, 15, 15}, 0},
 	{"namedTypes", []uint64{5}, []uint64{6, 8, 10}, 0},
 	{"zeroSizeObjects", []uint64{5}, []uint64{12}, 0},
 }
