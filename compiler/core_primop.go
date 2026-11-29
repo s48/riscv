@@ -21,7 +21,10 @@ type instT struct {
 	data    []byte         // a template for an 'auipc', 'addi' pair to fill in
 	// a package variable for an 'auipc', 'addi' pair to fill in
 	variable *cps.VariableT
-	codeOf   *cps.CallNodeT // procedure for an 'auipc', 'addi' pair to fill in
+	// a string literal for an 'auipc', 'addi' pair to fill in
+	isString    bool
+	stringValue string
+	codeOf      *cps.CallNodeT // procedure for an 'auipc', 'addi' pair to fill in
 	// the offset in bytes from the start of codeOf's code
 	codeOffset int
 }
@@ -32,6 +35,7 @@ type codeGeneratorT struct {
 	usesHeap   bool            // some call allocates, so the heap prelude is needed
 	routines   map[string]bool // library routines that are called
 	data       [][]byte        // templates, in the order first used
+	strings    []string        // string literals, in the order first used
 }
 
 // The allocation is set for each package procedure as it is compiled.
@@ -94,6 +98,11 @@ func (generator *codeGeneratorT) GenerateCall(call *cps.CallNodeT) ([]instT, int
 	}
 	if insts.variable != nil {
 		result[insts.variableAt].variable = insts.variable
+	}
+	for _, load := range insts.stringLoads {
+		result[load.at].isString = true
+		result[load.at].stringValue = load.value
+		cps.Push(&generator.strings, load.value)
 	}
 	if insts.codeOf != nil {
 		result[insts.codeAt].codeOf = insts.codeOf
@@ -446,7 +455,22 @@ func (primop *cellSetPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) 
 type compPrimopT struct{ cps.CompPrimopT }
 
 func (primop *compPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
+	if isStringCompare(call) {
+		panicf("a string comparison whose value is used, other than by an 'if', is not supported")
+	}
 	return uses(intIn, intIn), uses(intOut)
+}
+
+// Whether 'call' compares strings.  The strings are compared by the
+// compareStrings library routine, whose result if= and if< test.  A
+// comparison used as a value would need more than that.
+func isStringCompare(call *cps.CallNodeT) bool {
+	return nodeType(call.Inputs[0]).kind() == stringType
+}
+
+// For if= and if< that compare strings.
+func stringCompareUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
+	return uses(argSpec(0, cps.EarlyRegUse), argSpec(1, cps.EarlyRegUse)), nil
 }
 
 // Each first instruction reads both inputs before writing the output,
@@ -477,10 +501,24 @@ func (primop *compPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {
 type ifLtPrimopT struct{ cps.IfLtPrimopT }
 
 func (primop *ifLtPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
+	if isStringCompare(call) {
+		return stringCompareUsage(call)
+	}
 	return uses(intIn, intIn), nil
 }
 
-func (primop *ifLtPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {}
+func (primop *ifLtPrimopT) ClobberedRegisters(call *cps.CallNodeT) []cps.RegisterT {
+	if isStringCompare(call) {
+		return compareStringsClobbers()
+	}
+	return nil
+}
+
+func (primop *ifLtPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {
+	if isStringCompare(call) {
+		insts.callRoutine("compareStrings")
+	}
+}
 
 func (ifLtPrimopT) jumpSize(call *cps.CallNodeT, offset int, offsets []int) int {
 	return branchJumpSize(call, offset, offsets)
@@ -493,7 +531,9 @@ func (ifLtPrimopT) generateJump(
 	offsets []int,
 	jumpSize int,
 ) {
-	if isSignedType(nodeType(call.Inputs[0])) {
+	if isStringCompare(call) {
+		branch(insts, reg(10), r0, offset, offsets, 0x4, 0x5) // blt, bge: a0 < 0
+	} else if isSignedType(nodeType(call.Inputs[0])) {
 		branchGenerateJump(insts, call, offset, offsets, jumpSize, 0x4, 0x5) // blt, bge
 	} else {
 		branchGenerateJump(insts, call, offset, offsets, jumpSize, 0x6, 0x7) // bltu, bgeu
@@ -503,10 +543,24 @@ func (ifLtPrimopT) generateJump(
 type ifEqPrimopT struct{ cps.IfEqPrimopT }
 
 func (primop *ifEqPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
+	if isStringCompare(call) {
+		return stringCompareUsage(call)
+	}
 	return uses(intIn, intIn), nil
 }
 
-func (primop *ifEqPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {}
+func (primop *ifEqPrimopT) ClobberedRegisters(call *cps.CallNodeT) []cps.RegisterT {
+	if isStringCompare(call) {
+		return compareStringsClobbers()
+	}
+	return nil
+}
+
+func (primop *ifEqPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {
+	if isStringCompare(call) {
+		insts.callRoutine("compareStrings")
+	}
+}
 
 func (ifEqPrimopT) jumpSize(call *cps.CallNodeT, offset int, offsets []int) int {
 	return branchJumpSize(call, offset, offsets)
@@ -519,6 +573,10 @@ func (ifEqPrimopT) generateJump(
 	offsets []int,
 	jumpSize int,
 ) {
+	if isStringCompare(call) {
+		branch(insts, reg(10), r0, offset, offsets, 0x0, 0x1) // beq, bne: a0 == 0
+		return
+	}
 	branchGenerateJump(insts, call, offset, offsets, jumpSize, 0x0, 0x1)
 }
 
@@ -684,7 +742,13 @@ func parallelMove(insts *riscvInstsT, moves []cps.RegMoveT) {
 
 // A narrow literal is wrapped to its type's size, as constant folding
 // does not (uint8 200 + 100 folds to 300).
+// A string literal's value is the address of its record.
 func (insts *riscvInstsT) loadConstant(literal cps.NodeT, to cps.RegisterT) {
+	constantValue := literal.(*cps.LiteralNodeT).Constant()
+	if constantValue.Kind() == constant.String {
+		insts.loadStringAddress(constant.StringVal(constantValue), to)
+		return
+	}
 	value := valueAsInt(literal)
 	typ, isNative := literal.(*cps.LiteralNodeT).Type.(nativeTypeT)
 	if isNative && typ.sizeBytes() < 8 {

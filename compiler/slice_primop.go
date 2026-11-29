@@ -27,6 +27,21 @@ func init() {
 	addPrimop(&slicePointerPrimopT{})
 	addPrimop(&makePrimopT{})
 	addPrimop(&newArrayPrimopT{})
+	addPrimop(&stringConversionPrimopT{"bytesToString"})
+	addPrimop(&stringConversionPrimopT{"stringToBytes"})
+	addPrimop(&copyByteCountPrimopT{})
+}
+
+// The size of the elements of the slice or string 'node'.
+func nodeElementSize(node cps.NodeT) int {
+	switch typ := nodeType(node).(type) {
+	case *nativeSliceT:
+		return typ.contents.sizeBytes()
+	case *nativeStringT:
+		return 1
+	}
+	panicf("%v is not a slice or a string", node)
+	return 0
 }
 
 func nodeSliceType(node cps.NodeT) *nativeSliceT {
@@ -57,7 +72,8 @@ func (insts *riscvInstsT) trap() {
 
 //----------------------------------------------------------------
 // len(s) and cap(s).  Those of arrays are constants, which the front
-// end uses instead.
+// end uses instead, as it does for constant strings.  len also works
+// for strings.
 
 type lenPrimopT struct{ cps.LenPrimopT }
 
@@ -66,7 +82,7 @@ func (primop *lenPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT
 	return uses(intIn), uses(intOut)
 }
 func (primop *lenPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {
-	nodeSliceType(call.Inputs[0])
+	nodeElementSize(call.Inputs[0])
 	insts.load(call.Inputs[0], sliceLength, call.Outputs[0])
 }
 
@@ -87,7 +103,8 @@ func (primop *capPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {
 //----------------------------------------------------------------
 // sliceIndex(s, index) returns the address of s[index], trapping if
 // the index is not less than the length.  The address is into the
-// slice's data, not into the slice, so the slice is not kept.
+// slice's data, not into the slice, so the slice is not kept.  's' may
+// be a string, whose bytes are only read.
 
 type sliceIndexPrimopT struct{ cps.SliceIndexPrimopT }
 
@@ -103,12 +120,13 @@ func (primop *sliceIndexPrimopT) generate(insts *riscvInstsT, call *cps.CallNode
 	insts.branch(6, index, rTemp, 8) // bltu: skip the ebreak if index < length
 	insts.trap()
 	insts.load(slice, sliceData, out)
-	insts.addScaledIndex(out, index, nodeSliceType(slice).contents.sizeBytes(), out)
+	insts.addScaledIndex(out, index, nodeElementSize(slice), out)
 }
 
 //----------------------------------------------------------------
-// slice(x, low, high, max) is x[low:high:max], where x is an array or a
-// slice.  The front end fills in any bounds that are missing.  It is a
+// slice(x, low, high, max) is x[low:high:max], where x is an array, a
+// slice, or a string.  The front end fills in any bounds that are
+// missing, and a string's 'max' is its length.  It is a
 // macro primop: ToCps checks the bounds with checkSliceBounds, finds the
 // new data pointer with slicePointer, and makes the new slice with
 // buildSlice.
@@ -139,15 +157,33 @@ func (primop *slicePrimopT) ToCps(
 		capacityVar := cps.MakeVariable("v", intType)
 		calls.BuildVarCall("cap", capacityVar, cps.CopyNodeTree(x))
 		capacity = cps.MakeReferenceNode(capacityVar)
+	case *types.Basic:
+		if xType.Info()&types.IsString == 0 {
+			panicf("slice of unsupported type %s", xType)
+		}
+		capacityVar := cps.MakeVariable("v", intType)
+		calls.BuildVarCall("len", capacityVar, cps.CopyNodeTree(x))
+		capacity = cps.MakeReferenceNode(capacityVar)
 	default:
 		panicf("slice of unsupported type %s", xType)
 	}
 	calls.BuildNoOutputCall("checkSliceBounds",
 		cps.CopyNodeTree(low), cps.CopyNodeTree(high), cps.CopyNodeTree(max), capacity)
-	elemType := result.Type.Underlying().(*types.Slice).Elem()
+	var elemType types.Type = types.Typ[types.Byte] // for a string
+	resultSlice, isSlice := result.Type.Underlying().(*types.Slice)
+	if isSlice {
+		elemType = resultSlice.Elem()
+	}
 	data := cps.MakeVariable("v", types.NewPointer(elemType))
 	calls.BuildVarCall("slicePointer", data, x, cps.CopyNodeTree(low))
 	length := cps.MakeVariable("v", intType)
+	if !isSlice {
+		// A string has no capacity, so 'max' is not used.
+		calls.BuildVarCall("-", length, high, low)
+		cps.Erase(max)
+		buildString(result, cps.MakeReferenceNode(data), cps.MakeReferenceNode(length), calls)
+		return
+	}
 	calls.BuildVarCall("-", length, high, cps.CopyNodeTree(low))
 	newCapacity := cps.MakeVariable("v", intType)
 	calls.BuildVarCall("-", newCapacity, max, low)
@@ -162,6 +198,11 @@ func (primop *slicePrimopT) ToCps(
 // constants go in its template.
 func buildSlice(result *cps.VariableT, data, length, capacity cps.NodeT, calls *cps.CallsT) {
 	buildAggregate(result, convertType(result.Type), [][]int{{0}, {1}, {2}}, []cps.NodeT{data, length, capacity}, calls)
+}
+
+// Makes the string 'result' with the given data pointer and length.
+func buildString(result *cps.VariableT, data, length cps.NodeT, calls *cps.CallsT) {
+	buildAggregate(result, theStringType, [][]int{{0}, {1}}, []cps.NodeT{data, length}, calls)
 }
 
 // checkSliceBounds(low, high, max, capacity) traps unless
@@ -184,7 +225,7 @@ func (primop *checkSliceBoundsPrimopT) generate(insts *riscvInstsT, call *cps.Ca
 }
 
 // slicePointer(x, low) returns the address of x[low], where x is an
-// array or a slice, without checking 'low', which checkSliceBounds has
+// array, a slice, or a string, without checking 'low', which checkSliceBounds has
 // done.  'low' may be the length.  For an array the address is into the
 // array, but for a slice it is into the slice's data, not the slice.
 type slicePointerPrimopT struct{}
@@ -212,6 +253,9 @@ func (primop *slicePointerPrimopT) generate(insts *riscvInstsT, call *cps.CallNo
 	case *nativeSliceT:
 		insts.load(x, sliceData, out)
 		insts.addScaledIndex(out, low, typ.contents.sizeBytes(), out)
+	case *nativeStringT:
+		insts.load(x, sliceData, out)
+		insts.addScaledIndex(out, low, 1, out)
 	default:
 		panicf("slicePointer of %s", typ)
 	}
@@ -291,4 +335,67 @@ func (primop *newArrayPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT)
 	insts.addImm(size, size, 7)
 	insts.iFormat(-8, size, 7, size, 0x13) // andi: round up to a multiple of 8
 	insts.allocateDynamic(out, size)
+}
+
+//----------------------------------------------------------------
+// bytesToString(b) is string(b), for a []byte 'b', and stringToBytes(s)
+// is []byte(s).  Both copy the bytes into a new array, as strings are
+// never changed and slices can be.  These are macro primops: ToCps
+// allocates the array with newArray, copies the bytes with
+// copyByteCount, and makes the result with buildString or buildSlice.
+
+type stringConversionPrimopT struct{ name string }
+
+func (primop *stringConversionPrimopT) Name() string                 { return primop.name }
+func (primop *stringConversionPrimopT) SideEffects() bool            { return false }
+func (primop *stringConversionPrimopT) Simplify(call *cps.CallNodeT) {}
+func (primop *stringConversionPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
+	return nil, nil
+}
+func (primop *stringConversionPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {}
+
+func (primop *stringConversionPrimopT) ToCps(
+	args []cps.NodeT,
+	resultVars []*cps.VariableT,
+	calls *cps.CallsT) {
+
+	value := args[0]
+	result := resultVars[0]
+	intType := types.Typ[types.Int]
+	pointerType := types.NewPointer(types.Typ[types.Byte])
+	length := cps.MakeVariable("v", intType)
+	calls.BuildVarCall("len", length, value)
+	data := cps.MakeVariable("v", pointerType)
+	calls.BuildVarCall("newArray", data, cps.MakeReferenceNode(length))
+	source := cps.MakeVariable("v", pointerType)
+	calls.BuildVarCall("slicePointer", source, cps.CopyNodeTree(value), cps.MakeLiteral(int64(0), intType))
+	calls.BuildNoOutputCall("copyByteCount",
+		cps.MakeReferenceNode(data), cps.MakeReferenceNode(source), cps.MakeReferenceNode(length))
+	if primop.name == "bytesToString" {
+		buildString(result, cps.MakeReferenceNode(data), cps.MakeReferenceNode(length), calls)
+	} else {
+		buildSlice(result,
+			cps.MakeReferenceNode(data),
+			cps.MakeReferenceNode(length),
+			cps.MakeReferenceNode(length),
+			calls)
+	}
+}
+
+// copyByteCount(dest, source, count) copies 'count' bytes from 'source'
+// to 'dest' with the copyBytes library routine, if 'count' is not zero.
+type copyByteCountPrimopT struct{}
+
+func (primop *copyByteCountPrimopT) Name() string                 { return "copyByteCount" }
+func (primop *copyByteCountPrimopT) SideEffects() bool            { return true }
+func (primop *copyByteCountPrimopT) Simplify(call *cps.CallNodeT) { cps.DefaultSimplify(call) }
+func (primop *copyByteCountPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
+	return uses(argSpec(0, cps.EarlyRegUse), argSpec(1, cps.EarlyRegUse), argSpec(2, cps.EarlyRegUse)), nil
+}
+func (primop *copyByteCountPrimopT) ClobberedRegisters(call *cps.CallNodeT) []cps.RegisterT {
+	return copyRoutineClobbers()
+}
+func (primop *copyByteCountPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {
+	insts.branch(0, reg(12), r0, 8) // beq: skip the call if the count is zero
+	insts.callRoutine("copyBytes")
 }

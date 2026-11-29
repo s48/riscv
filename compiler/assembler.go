@@ -20,9 +20,12 @@ type riscvInstsT struct {
 	dataAt       int            // index of the 'auipc' that loads it
 	variable     *cps.VariableT // package variable whose address is loaded
 	variableAt   int            // index of the 'auipc' that loads it
-	codeOf       *cps.CallNodeT // procedure whose code address is loaded
-	codeOffset   int            // bytes from the start of its code
-	codeAt       int            // index of the 'auipc' that loads it
+	// String literals whose addresses are loaded.  There can be more
+	// than one, as constants are loaded by register moves.
+	stringLoads []stringLoadT
+	codeOf      *cps.CallNodeT // procedure whose code address is loaded
+	codeOffset  int            // bytes from the start of its code
+	codeAt      int            // index of the 'auipc' that loads it
 }
 
 // funct7:7 rs2:5 rs1:5 funct3:3 rd:5 op:7
@@ -200,6 +203,20 @@ func (insts *riscvInstsT) loadVariableAddress(vart *cps.VariableT, dest any) {
 	}
 	insts.variable = vart
 	insts.variableAt = len(insts.instructions)
+	insts.auipc(0, dest)
+	insts.addImm(dest, dest, 0)
+}
+
+type stringLoadT struct {
+	at    int // index of the 'auipc' that loads it
+	value string
+}
+
+// Load the address of the record of the string literal 'value', which
+// is in the data section after the code, with its bytes.  As for
+// loadDataAddress, the offsets are filled in when the code is laid out.
+func (insts *riscvInstsT) loadStringAddress(value string, dest any) {
+	insts.stringLoads = append(insts.stringLoads, stringLoadT{len(insts.instructions), value})
 	insts.auipc(0, dest)
 	insts.addImm(dest, dest, 0)
 }

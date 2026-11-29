@@ -399,7 +399,7 @@ func buildAggregate(
 			fieldType = nextType
 		}
 		if isAggregate(fieldType) {
-			partType := value.(*cps.ReferenceNodeT).Variable.Type
+			partType := goNodeType(value) // a string may be a literal
 			part := cps.MakeVariable("v", partType)
 			calls.BuildVarCall("aggregatePart", part, result, offset)
 			calls.BuildNoOutputCall("copyAggregate", part, value)
@@ -413,10 +413,15 @@ func buildAggregate(
 }
 
 // The offset and type of an aggregate's i'th field.  An array's fields
-// are its elements, and a slice's are its data pointer, length, and
-// capacity.
+// are its elements, a slice's are its data pointer, length, and
+// capacity, and a string's are its data pointer and length.
 func fieldOffset(typ nativeTypeT, i int) (int, nativeTypeT) {
 	switch typ := typ.(type) {
+	case *nativeStringT:
+		if i == 0 {
+			return sliceData, &nativePointerT{theUint8Type}
+		}
+		return sliceLength, theInt64Type
 	case *nativeArrayT:
 		return i * typ.contents.sizeBytes(), typ.contents
 	case *nativeSliceT:
@@ -439,6 +444,8 @@ func numFields(typ nativeTypeT) int {
 		return typ.length
 	case *nativeSliceT:
 		return 3
+	case *nativeStringT:
+		return 2
 	case *nativeStructT:
 		return typ.numFields()
 	}

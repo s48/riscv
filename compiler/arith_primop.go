@@ -69,6 +69,9 @@ func (primop *binopPrimopT) Name() string                 { return primop.name }
 func (primop *binopPrimopT) SideEffects() bool            { return false }
 func (primop *binopPrimopT) Simplify(call *cps.CallNodeT) { cps.SimplifyArithBinop(call) }
 func (primop *binopPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
+	if nodeType(call.Inputs[0]).kind() == stringType {
+		panicf("string concatenation is not supported")
+	}
 	return uses(intIn, intIn), uses(intOut)
 }
 

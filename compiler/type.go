@@ -36,19 +36,21 @@ func convertTypes(call *cps.CallNodeT) {
 }
 
 var basicTypes = map[types.BasicKind]nativeTypeT{
-	types.Bool:        theBoolType,
-	types.UntypedBool: theBoolType,
-	types.UntypedInt:  theInt64Type,
-	types.Int8:        theInt8Type,
-	types.Uint8:       theUint8Type,
-	types.Int16:       theInt16Type,
-	types.Uint16:      theUint16Type,
-	types.Int32:       theInt32Type,
-	types.Uint32:      theUint32Type,
-	types.Int:         theInt64Type,
-	types.Int64:       theInt64Type,
-	types.Uint:        theUint64Type,
-	types.Uint64:      theUint64Type,
+	types.Bool:          theBoolType,
+	types.UntypedBool:   theBoolType,
+	types.UntypedInt:    theInt64Type,
+	types.Int8:          theInt8Type,
+	types.Uint8:         theUint8Type,
+	types.Int16:         theInt16Type,
+	types.Uint16:        theUint16Type,
+	types.Int32:         theInt32Type,
+	types.Uint32:        theUint32Type,
+	types.Int:           theInt64Type,
+	types.Int64:         theInt64Type,
+	types.Uint:          theUint64Type,
+	types.Uint64:        theUint64Type,
+	types.String:        theStringType,
+	types.UntypedString: theStringType,
 }
 
 // The Go types that have been converted, keyed by type identity, so
@@ -148,7 +150,7 @@ func convertFields(goStruct *types.Struct) []structFieldT {
 // to their data.
 func isAggregate(typ nativeTypeT) bool {
 	kind := typ.kind()
-	return kind == arrayType || kind == sliceType || kind == structType
+	return kind == arrayType || kind == sliceType || kind == structType || kind == stringType
 }
 
 // The alignment of a value's data.
@@ -156,7 +158,7 @@ func alignment(typ nativeTypeT) int {
 	switch typ := typ.(type) {
 	case *nativeArrayT:
 		return alignment(typ.contents)
-	case *nativeSliceT:
+	case *nativeSliceT, *nativeStringT:
 		return 8
 	case *nativeStructT:
 		return typ.alignment()
@@ -179,6 +181,7 @@ const (
 	pointerType
 	arrayType
 	sliceType
+	stringType
 	structType
 	tupleType // only used for return values
 	procType
@@ -299,6 +302,21 @@ func (slice *nativeSliceT) Underlying() types.Type { return slice }
 func (slice *nativeSliceT) String() string {
 	return fmt.Sprintf("slice(%s)", slice.contents)
 }
+
+// A string is an aggregate, a record of a pointer to its bytes and its
+// length, which are at the same offsets as a slice's data pointer and
+// length, so that len, indexing, and slicing work the same way for
+// both.  Strings are never changed, so a string's bytes can be shared,
+// as they are by slicing, and a literal's bytes and record are static
+// data (see loadStringAddress).
+type nativeStringT struct{}
+
+var theStringType = &nativeStringT{}
+
+func (str *nativeStringT) kind() nativeTypeKindT  { return stringType }
+func (str *nativeStringT) sizeBytes() int         { return 16 }
+func (str *nativeStringT) Underlying() types.Type { return str }
+func (str *nativeStringT) String() string         { return "string" }
 
 // A struct's fields are laid out in order, each at the next offset that
 // is a multiple of its alignment.  The struct's alignment is the largest

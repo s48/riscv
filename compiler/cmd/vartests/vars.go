@@ -108,3 +108,16 @@ func packageVars(n int) int {
 	print(pvArray[0])
 	return 0
 }
+
+var pvName = "pkg"
+var pvSub = pvName[1:]
+
+func stringVars() int {
+	print(len(pvName))
+	print(int(pvName[2]))
+	print(len(pvSub))
+	pvName = "x"
+	print(len(pvName))
+	print(len(pvSub))
+	return 0
+}

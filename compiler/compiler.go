@@ -7,6 +7,7 @@ import (
 	"encoding/binary"
 	"flag"
 	"fmt"
+	"go/constant"
 	"go/token"
 	"math/big"
 	"strings"
@@ -165,9 +166,13 @@ func CompileModule(
 
 	// The data section, which is writable, goes after the code, on a
 	// page of its own, as it is a separate segment.  It holds the
-	// aggregate templates and then the package variables, each
-	// doubleword aligned.  Identical templates are put in only once.
-	// The package variables start with their static values, or zero.
+	// aggregate templates, then the string literals, and then the
+	// package variables, each doubleword aligned.  Identical templates
+	// and strings are put in only once.  A string literal is its record,
+	// whose data pointer points to the bytes that follow it.  The
+	// package variables start with their static values, or zero.
+	// Addresses in the data are absolute.
+	memoryStart := uint64(emulator.MemoryStart)
 	codeEnd := instCount * 4
 	dataStart := (codeEnd + 0xFFF) &^ 0xFFF
 	dataEnd := dataStart
@@ -182,13 +187,42 @@ func CompileModule(
 		}
 	}
 	packageVars := frontEnd.PackageVars()
+	stringOffsets := map[string]int{} // in bytes, of the records
+	stringData := []string{}          // in the order laid out
+	stringRecord := func(value string) []byte {
+		record := make([]byte, 16)
+		if value != "" {
+			address := memoryStart + uint64(stringOffsets[value]+16)
+			binary.LittleEndian.PutUint64(record, address)
+		}
+		binary.LittleEndian.PutUint64(record[8:], uint64(len(value)))
+		return record
+	}
+	addString := func(value string) {
+		_, found := stringOffsets[value]
+		if !found {
+			stringOffsets[value] = dataEnd
+			cps.Push(&stringData, value)
+			dataEnd += 16 + (len(value)+7)&^7
+		}
+	}
+	for _, value := range generator.strings {
+		addString(value)
+	}
+	for _, packageVar := range packageVars {
+		if packageVar.Value != nil && packageVar.Value.Constant().Kind() == constant.String {
+			addString(constant.StringVal(packageVar.Value.Constant()))
+		}
+	}
 	varOffsets := map[*cps.VariableT]int{} // in bytes
 	varData := map[*cps.VariableT][]byte{}
 	for _, packageVar := range packageVars {
 		vart := packageVar.Var
 		nativeType := convertType(vart.Type)
 		bytes := make([]byte, nativeType.sizeBytes())
-		if packageVar.Value != nil && !putInTemplate(bytes, 0, nativeType, packageVar.Value) {
+		if nativeType == theStringType && packageVar.Value != nil {
+			bytes = stringRecord(constant.StringVal(packageVar.Value.Constant()))
+		} else if packageVar.Value != nil && !putInTemplate(bytes, 0, nativeType, packageVar.Value) {
 			panicf("can't put the value of package variable %s in the data", vart.Name)
 		}
 		varOffsets[vart] = dataEnd
@@ -214,6 +248,9 @@ func CompileModule(
 	}
 	for i, data := range dataBlocks {
 		labels[uint64(dataOffsets[string(data)])] = fmt.Sprintf("data%d", i)
+	}
+	for i, value := range stringData {
+		labels[uint64(stringOffsets[value])] = fmt.Sprintf("string%d", i)
 	}
 	for _, packageVar := range packageVars {
 		labels[uint64(varOffsets[packageVar.Var])] = packageVar.Var.Name
@@ -274,6 +311,10 @@ func CompileModule(
 					// And for a package variable's address.
 					inst.bits, addiBits = dataAddress(inst.bits, insts[j+1].bits,
 						varOffsets[inst.variable]-i)
+				} else if inst.isString {
+					// And for a string literal's record.
+					inst.bits, addiBits = dataAddress(inst.bits, insts[j+1].bits,
+						stringOffsets[inst.stringValue]-i)
 				} else if addiBits != 0 {
 					inst.bits, addiBits = addiBits, 0
 				}
@@ -322,11 +363,13 @@ func CompileModule(
 	for _, data := range dataBlocks {
 		listData(dataOffsets[string(data)], data)
 	}
+	for _, value := range stringData {
+		listData(stringOffsets[value], append(stringRecord(value), value...))
+	}
 	for _, packageVar := range packageVars {
 		listData(varOffsets[packageVar.Var], varData[packageVar.Var])
 	}
 
-	memoryStart := uint64(emulator.MemoryStart)
 	if objectFileName != "" {
 		emulator.WriteElfProgramData(code[:codeEnd], memoryStart,
 			code[dataStart:], memoryStart+uint64(dataStart),

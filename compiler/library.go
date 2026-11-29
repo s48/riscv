@@ -27,6 +27,7 @@ type libraryRoutineT struct {
 var libraryRoutines = []libraryRoutineT{
 	{"copyBytes", func(insts *riscvInstsT) { generateCopyLoop(insts, 1) }},
 	{"copyDoublewords", func(insts *riscvInstsT) { generateCopyLoop(insts, 8) }},
+	{"compareStrings", generateCompareStrings},
 }
 
 // Call a library routine.  The offset is filled in when the code is
@@ -51,4 +52,41 @@ func generateCopyLoop(insts *riscvInstsT, piece int) {
 	insts.addImm(count, count, -1)
 	insts.branch(1, count, r0, -20)        // bne: loop while count != 0
 	insts.iFormat(0, rReturn, 0, r0, 0x67) // jalr zero, 0(ra)
+}
+
+// compareStrings compares the strings whose records are in a0 and a1,
+// byte by byte, unsigned, and leaves -1, 0, or 1 in a0 as the first is
+// less than, equal to, or greater than the second.  a0-a5 are changed.
+func compareStringsClobbers() []cps.RegisterT {
+	return []cps.RegisterT{rReturn, reg(10), reg(11), reg(12), reg(13), reg(14), reg(15)}
+}
+
+func generateCompareStrings(insts *riscvInstsT) {
+	x, y := reg(10), reg(11)
+	xLength, yLength, count, yByte := reg(12), reg(13), reg(14), reg(15)
+	xByte := rTemp
+	insts.load(x, sliceLength, xLength)
+	insts.load(y, sliceLength, yLength)
+	insts.load(x, sliceData, x)
+	insts.load(y, sliceData, y)
+	insts.addImm(xLength, count, 0)      // mv: count is the shorter length
+	insts.branch(7, yLength, xLength, 8) // bgeu: skip if y is at least as long
+	insts.addImm(yLength, count, 0)
+	// loop:
+	insts.branch(0, count, r0, 40) // beq: compare the lengths if no bytes are left
+	insts.loadSized(x, 0, xByte, 1, false)
+	insts.loadSized(y, 0, yByte, 1, false)
+	insts.branch(1, xByte, yByte, 20) // bne: compare the bytes if they differ
+	insts.addImm(x, x, 1)
+	insts.addImm(y, y, 1)
+	insts.addImm(count, count, -1)
+	insts.jFormat(-28, r0, 0x6f) // j loop
+	// The bytes differ: compare them as the lengths are compared.
+	insts.addImm(xByte, xLength, 0)
+	insts.addImm(yByte, yLength, 0)
+	// Compare the lengths: (y < x) - (x < y).
+	insts.rFormat(0, yLength, xLength, 3, rTemp, 0x33) // sltu: x < y
+	insts.rFormat(0, xLength, yLength, 3, yByte, 0x33) // sltu: y < x
+	insts.rFormat(0x20, rTemp, yByte, 0, x, 0x33)      // sub
+	insts.iFormat(0, rReturn, 0, r0, 0x67)             // jalr zero, 0(ra)
 }

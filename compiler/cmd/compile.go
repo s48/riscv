@@ -167,6 +167,9 @@ var tests = []*testT{
 	{"zeroSizeObjects", []uint64{5}, []uint64{12}, 0},
 	{"nilValues", []uint64{5}, []uint64{30, 0, 1, 5, 2, 3, 2, 0, 4, 5, 6, 6, 7}, 0},
 	{"exportedProcs", []uint64{5}, []uint64{10, 18, 15, 15}, 0},
+
+	// strings.go
+	{"stringBasics", []uint64{5}, []uint64{5, 101, 111, 3, 108, 0, 0, 6, 104, 106, 101, 5, 0, 1, 2, 3, 4, 5, 6, 7, 6, 5, 8}, 0},
 }
 
 // Tests in vartests/vars.go of package variables, which are in their own
@@ -174,6 +177,7 @@ var tests = []*testT{
 var varTests = []*testT{
 	{"addressOfPackageVar", nil, []uint64{0}, 0},
 	{"initOrder", nil, []uint64{123}, 0},
+	{"stringVars", nil, []uint64{3, 103, 2, 1, 2}, 0},
 	{"packageVars", []uint64{5}, []uint64{0, 7, uint64(-3 & 0xFFFFFFFFFFFFFFFF), 1, 22, 32, 80, 8, 11, 14, 25, 1, 2, 40, 10, 0, 100}, 0},
 }
 
@@ -207,6 +211,8 @@ type errorTestT struct {
 var errorTests = []*errorTestT{
 	{"divZeroConst", "error.go:12:10: division by zero"},
 	{"remZeroConst", "error.go:18:10: division by zero"},
+	{"stringCompareValue", "a string comparison whose value is used"},
+	{"stringConcat", "string concatenation is not supported"},
 }
 
 var gdbServer = flag.Bool("gdb", false, "Run GDB server.")
