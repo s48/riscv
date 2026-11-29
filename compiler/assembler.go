@@ -16,8 +16,10 @@ type riscvInstsT struct {
 	callTo       *cps.CallNodeT // procedure called by the last instruction
 	usesHeap     bool           // set by makeCell, so the heap prelude is needed
 	routine      string         // library routine called by the last instruction
-	data         []byte         // read-only data whose address is loaded
+	data         []byte         // a template whose address is loaded
 	dataAt       int            // index of the 'auipc' that loads it
+	variable     *cps.VariableT // package variable whose address is loaded
+	variableAt   int            // index of the 'auipc' that loads it
 	codeOf       *cps.CallNodeT // procedure whose code address is loaded
 	codeOffset   int            // bytes from the start of its code
 	codeAt       int            // index of the 'auipc' that loads it
@@ -175,15 +177,29 @@ func (insts *riscvInstsT) auipc(imm20 uint32, rd any) {
 	insts.uFormat(imm20, regNumber(rd), 0x17)
 }
 
-// Load the address of 'data', which is put in the read-only data after
-// the code.  The offsets are filled in when the code is laid out.
-// Only one address can be loaded per call.
+// Load the address of 'data', a template, which is put in the data
+// section after the code.  The offsets are filled in when the code is
+// laid out.  Only one address can be loaded per call.
 func (insts *riscvInstsT) loadDataAddress(data []byte, dest any) {
 	if insts.data != nil {
 		panic("loadDataAddress used twice in one call")
 	}
 	insts.data = data
 	insts.dataAt = len(insts.instructions)
+	insts.auipc(0, dest)
+	insts.addImm(dest, dest, 0)
+}
+
+// Load the address of the package variable 'vart', which is in the data
+// section after the code.  As for loadDataAddress, the offsets are
+// filled in when the code is laid out, and only one address can be
+// loaded per call.
+func (insts *riscvInstsT) loadVariableAddress(vart *cps.VariableT, dest any) {
+	if insts.variable != nil {
+		panic("loadVariableAddress used twice in one call")
+	}
+	insts.variable = vart
+	insts.variableAt = len(insts.instructions)
 	insts.auipc(0, dest)
 	insts.addImm(dest, dest, 0)
 }

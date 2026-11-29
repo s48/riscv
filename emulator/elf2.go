@@ -296,6 +296,22 @@ func WriteElfProgram(
 	lines []LineRecord,
 	filename string,
 ) {
+	WriteElfProgramData(code, address, nil, 0, startAddress, lines, filename)
+}
+
+// WriteElfProgramData is WriteElfProgram with a second PT_LOAD segment,
+// which is writable, holding 'data' and loaded at dataAddress, if
+// 'data' is not empty.  dataAddress must be page aligned, as segments'
+// file offsets are.
+func WriteElfProgramData(
+	code []uint8,
+	address uint64,
+	data []uint8,
+	dataAddress uint64,
+	startAddress uint64,
+	lines []LineRecord,
+	filename string,
+) {
 	if lines != nil && len(lines) != len(code)/4 {
 		panic(fmt.Sprintf("WriteElfProgram: %d lines for %d bytes of code"+
 			" (want %d, one per instruction)", len(lines), len(code), len(code)/4))
@@ -309,6 +325,20 @@ func WriteElfProgram(
 		Data:   code,
 	}
 	file := &File{EntryPoint: startAddress, Progs: []*Prog{prog}}
+	if 0 < len(data) {
+		if dataAddress%progAlign != 0 {
+			panic(fmt.Sprintf("WriteElfProgramData: data address 0x%x is not page aligned",
+				dataAddress))
+		}
+		file.Progs = append(file.Progs, &Prog{
+			Type:   elf.PT_LOAD,
+			Flags:  elf.PF_W | elf.PF_R,
+			Vaddr:  dataAddress,
+			Filesz: uint64(len(data)),
+			Memsz:  uint64(len(data)),
+			Data:   data,
+		})
+	}
 	addDwarfLineInfo(file, address, lines)
 	WriteElf(file, filename)
 }

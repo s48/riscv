@@ -13,6 +13,7 @@ import (
 func init() {
 	addPrimop(&codePointerPrimopT{})
 	addPrimop(&methodValuePrimopT{})
+	addPrimop(&packageAddressPrimopT{})
 }
 
 // codePointer(proc) is the address of the code of 'proc', a variable
@@ -64,3 +65,18 @@ func methodEntry() []uint32 {
 }
 
 const methodEntrySize = 1 // the instructions in methodEntry()
+
+// packageAddress(x) is the address of the package variable 'x', which is
+// in the data section.  For an aggregate this is its value.
+type packageAddressPrimopT struct{}
+
+func (primop *packageAddressPrimopT) Name() string                 { return "packageAddress" }
+func (primop *packageAddressPrimopT) SideEffects() bool            { return false }
+func (primop *packageAddressPrimopT) Simplify(call *cps.CallNodeT) { cps.DefaultSimplify(call) }
+func (primop *packageAddressPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
+	return nil, uses(intOut) // the variable is not in a register
+}
+func (primop *packageAddressPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {
+	vart := call.Inputs[0].(*cps.ReferenceNodeT).Variable
+	insts.loadVariableAddress(vart, call.Outputs[0])
+}

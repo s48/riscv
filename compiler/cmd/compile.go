@@ -169,6 +169,13 @@ var tests = []*testT{
 	{"exportedProcs", []uint64{5}, []uint64{10, 18, 15, 15}, 0},
 }
 
+// Tests in vartests/vars.go of package variables, which are in their own
+// package.
+var varTests = []*testT{
+	{"addressOfPackageVar", nil, []uint64{0}, 0},
+	{"packageVars", []uint64{5}, []uint64{0, 7, uint64(-3 & 0xFFFFFFFFFFFFFFFF), 1, 22, 32, 80, 8, 11, 14, 25, 1, 2, 40, 10, 0, 100}, 0},
+}
+
 // Tests for the known bugs in bug.go.  These are run only when asked
 // for by name with -test.  When a bug is fixed, its test moves to
 // regression.go and its entry to the table above.
@@ -199,7 +206,6 @@ type errorTestT struct {
 var errorTests = []*errorTestT{
 	{"divZeroConst", "error.go:12:10: division by zero"},
 	{"remZeroConst", "error.go:18:10: division by zero"},
-	{"addressOfPackageVar", "taking the address of *ast.Ident is not supported at"},
 }
 
 var gdbServer = flag.Bool("gdb", false, "Run GDB server.")
@@ -210,7 +216,7 @@ func main() {
 	flag.Parse()
 	if *testCase != "" {
 		var theTest *testT
-		for _, test := range slices.Concat(tests, trapTests, bugTests) {
+		for _, test := range slices.Concat(tests, trapTests, varTests, bugTests) {
 			if test.name == *testCase {
 				theTest = test
 				break
@@ -240,7 +246,7 @@ func main() {
 				failures = append(failures, fmt.Sprintf("%s: %s", name, result))
 			}
 		}
-		for _, test := range slices.Concat(tests, trapTests) {
+		for _, test := range slices.Concat(tests, trapTests, varTests) {
 			record(test.name, runTest(test, false))
 		}
 		for _, test := range errorTests {
@@ -288,7 +294,11 @@ func runTest(test *testT, panic bool) (result string) {
 		objectFile = test.name + ".o"
 	}
 	fmt.Printf("\nRunning test '%s'\n", test.name)
-	cpu, inputs, instCount := compiler.CompileModule("tests", test.name, objectFile)
+	dir := "tests"
+	if slices.Contains(varTests, test) {
+		dir = "vartests"
+	}
+	cpu, inputs, instCount := compiler.CompileModule(dir, test.name, objectFile)
 	for i, input := range test.inputs {
 		if inputs[i] != 0 {
 			cpu.Registers[inputs[i]] = input

@@ -18,8 +18,10 @@ type instT struct {
 	pos     token.Pos
 	callTo  *cps.CallNodeT // procedure for a 'jal' that has to be filled in
 	routine string         // library routine for a 'jal' that has to be filled in
-	data    []byte         // read-only data for an 'auipc', 'addi' pair to fill in
-	codeOf  *cps.CallNodeT // procedure for an 'auipc', 'addi' pair to fill in
+	data    []byte         // a template for an 'auipc', 'addi' pair to fill in
+	// a package variable for an 'auipc', 'addi' pair to fill in
+	variable *cps.VariableT
+	codeOf   *cps.CallNodeT // procedure for an 'auipc', 'addi' pair to fill in
 	// the offset in bytes from the start of codeOf's code
 	codeOffset int
 }
@@ -29,7 +31,7 @@ type codeGeneratorT struct {
 	frame      *frameT         // for the procedure being generated
 	usesHeap   bool            // some call allocates, so the heap prelude is needed
 	routines   map[string]bool // library routines that are called
-	data       [][]byte        // read-only data, in the order first used
+	data       [][]byte        // templates, in the order first used
 }
 
 // The allocation is set for each package procedure as it is compiled.
@@ -89,6 +91,9 @@ func (generator *codeGeneratorT) GenerateCall(call *cps.CallNodeT) ([]instT, int
 	if insts.data != nil {
 		result[insts.dataAt].data = insts.data
 		cps.Push(&generator.data, insts.data)
+	}
+	if insts.variable != nil {
+		result[insts.variableAt].variable = insts.variable
 	}
 	if insts.codeOf != nil {
 		result[insts.codeAt].codeOf = insts.codeOf

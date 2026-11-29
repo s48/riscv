@@ -49,7 +49,18 @@ func CompileModule(
 		panicf("entry point '%s' not found", entryPointName)
 	}
 
-	funcVars, funcVals := frontEnd.ConvertFuncs(entryVar, debug.Contains("convert"))
+	roots := []*cps.VariableT{entryVar}
+	initVar := frontEnd.MakeInitProc()
+	if initVar != nil {
+		roots = append(roots, initVar)
+	}
+	funcVars, funcVals := frontEnd.ConvertFuncs(roots, debug.Contains("convert"))
+	if initVar != nil {
+		// The entry point calls the package initialization procedure
+		// first.
+		call := cps.MakeCall(cps.LookupPrimop("procCall"), nil, cps.MakeReferenceNode(initVar))
+		cps.InsertCallParent(funcVals[0].Next[0], call)
+	}
 
 	for lambda := range cps.Lambdas {
 		convertTypes(lambda)
@@ -152,11 +163,16 @@ func CompileModule(
 		}
 	}
 
-	// The read-only data goes after the code, doubleword aligned.
-	// Identical data is put in only once.
+	// The data section, which is writable, goes after the code, on a
+	// page of its own, as it is a separate segment.  It holds the
+	// aggregate templates and then the package variables, each
+	// doubleword aligned.  Identical templates are put in only once.
+	// The package variables start with their static values, or zero.
+	codeEnd := instCount * 4
+	dataStart := (codeEnd + 0xFFF) &^ 0xFFF
+	dataEnd := dataStart
 	dataOffsets := map[string]int{} // in bytes
 	dataBlocks := [][]byte{}
-	dataEnd := (instCount*4 + 7) &^ 7
 	for _, data := range generator.data {
 		_, found := dataOffsets[string(data)]
 		if !found {
@@ -165,12 +181,27 @@ func CompileModule(
 			dataEnd += (len(data) + 7) &^ 7
 		}
 	}
-	if len(dataBlocks) == 0 {
-		dataEnd = instCount * 4
+	packageVars := frontEnd.PackageVars()
+	varOffsets := map[*cps.VariableT]int{} // in bytes
+	varData := map[*cps.VariableT][]byte{}
+	for _, packageVar := range packageVars {
+		vart := packageVar.Var
+		nativeType := convertType(vart.Type)
+		bytes := make([]byte, nativeType.sizeBytes())
+		if packageVar.Value != nil && !putInTemplate(bytes, 0, nativeType, packageVar.Value) {
+			panicf("can't put the value of package variable %s in the data", vart.Name)
+		}
+		varOffsets[vart] = dataEnd
+		varData[vart] = bytes
+		dataEnd += (len(bytes) + 7) &^ 7
+	}
+	if dataEnd == dataStart {
+		dataStart = codeEnd
+		dataEnd = codeEnd
 	}
 
 	code := make([]byte, dataEnd)
-	lineData := make([]emulator.LineRecord, dataEnd/4)
+	lineData := make([]emulator.LineRecord, codeEnd/4)
 	labels := map[uint64]string{}
 	if 0 < len(prelude) {
 		labels[0] = "prelude"
@@ -183,6 +214,9 @@ func CompileModule(
 	}
 	for i, data := range dataBlocks {
 		labels[uint64(dataOffsets[string(data)])] = fmt.Sprintf("data%d", i)
+	}
+	for _, packageVar := range packageVars {
+		labels[uint64(varOffsets[packageVar.Var])] = packageVar.Var.Name
 	}
 
 	if 0 < len(prelude) && *printListing {
@@ -236,6 +270,10 @@ func CompileModule(
 					// Likewise for an address in a procedure's code.
 					inst.bits, addiBits = dataAddress(inst.bits, insts[j+1].bits,
 						procOffsets[inst.codeOf]*4+inst.codeOffset-i)
+				} else if inst.variable != nil {
+					// And for a package variable's address.
+					inst.bits, addiBits = dataAddress(inst.bits, insts[j+1].bits,
+						varOffsets[inst.variable]-i)
 				} else if addiBits != 0 {
 					inst.bits, addiBits = addiBits, 0
 				}
@@ -269,8 +307,7 @@ func CompileModule(
 		}
 	}
 
-	for _, data := range dataBlocks {
-		offset := dataOffsets[string(data)]
+	listData := func(offset int, data []byte) {
 		copy(code[offset:], data)
 		if *printListing {
 			fmt.Printf("%s:\n", labels[uint64(offset)])
@@ -282,10 +319,18 @@ func CompileModule(
 			}
 		}
 	}
+	for _, data := range dataBlocks {
+		listData(dataOffsets[string(data)], data)
+	}
+	for _, packageVar := range packageVars {
+		listData(varOffsets[packageVar.Var], varData[packageVar.Var])
+	}
 
 	memoryStart := uint64(emulator.MemoryStart)
 	if objectFileName != "" {
-		emulator.WriteElfProgram(code, memoryStart, memoryStart, lineData, objectFileName)
+		emulator.WriteElfProgramData(code[:codeEnd], memoryStart,
+			code[dataStart:], memoryStart+uint64(dataStart),
+			memoryStart, lineData, objectFileName)
 	}
 
 	cpu := emulator.NewCpu()
