@@ -12,8 +12,8 @@ import (
 
 // Writing relocatable ELF objects (ET_REL) for a linker, and loading the
 // executable that it makes.  An object has a .text section and a .data
-// section, any number of sections that are not loaded, such as debug
-// info, a symbol table, and the relocations for each section.
+// section, any number of other sections, such as debug info, a symbol
+// table, and the relocations for each section.
 
 // An object's contents.  Symbol and relocation offsets are in bytes from
 // the start of their sections.
@@ -24,13 +24,18 @@ type ObjectT struct {
 	TextRelocs  []*RelocT
 	DataRelocs  []*RelocT
 	DataAligned int // the alignment of the .data section, in bytes
-	// Sections that are not loaded, such as debug info.
+	// Other sections, such as debug info and .init_array.
 	Sections []*ObjectSectionT
 }
 
-// A section that is not loaded, and its relocations.
+// Another section and its relocations.  Type, Flags, and Align default
+// to a section of data that is not loaded, such as debug info, with no
+// alignment.
 type ObjectSectionT struct {
 	Name   string
+	Type   elf.SectionType // SHT_PROGBITS if zero
+	Flags  elf.SectionFlag
+	Align  int // in bytes
 	Data   []byte
 	Relocs []*RelocT
 }
@@ -91,8 +96,13 @@ func WriteElfObject(object *ObjectT, filename string) error {
 			data: object.Data, addralign: max(8, object.DataAligned), relocs: object.DataRelocs},
 	}
 	for _, section := range object.Sections {
-		sections = append(sections, &sectionT{name: section.Name, shType: elf.SHT_PROGBITS,
-			data: section.Data, addralign: 1, relocs: section.Relocs})
+		shType := section.Type
+		if shType == 0 {
+			shType = elf.SHT_PROGBITS
+		}
+		sections = append(sections, &sectionT{name: section.Name, shType: shType,
+			flags: section.Flags, data: section.Data, addralign: max(1, section.Align),
+			relocs: section.Relocs})
 	}
 	contentCount := len(sections) // the null section and those with contents
 	symtabIndex := len(sections)

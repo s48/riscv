@@ -191,6 +191,7 @@ var varTests = []*testT{
 // compiled separately and linked.
 var multiTests = []*testT{
 	{"crossCalls", []uint64{5}, []uint64{10, 10, 21, 22, 9, 6, 9, 6, 385}, 0},
+	{"importedInit", nil, []uint64{8, 9, 123}, 0},
 }
 
 // Tests for the known bugs in bug.go.  These are run only when asked
@@ -226,8 +227,6 @@ var errorTests = []*errorTestT{
 	{"tests", "remZeroConst", "error.go:18:10: division by zero"},
 	{"tests", "stringCompareValue", "a string comparison whose value is used"},
 	{"tests", "stringConcat", "string concatenation is not supported"},
-	{"multitests/initerror", "importedInit",
-		"initializing the imported package example.com/multi/initlib is not supported yet"},
 }
 
 var gdbServer = flag.Bool("gdb", false, "Run GDB server.")

@@ -240,6 +240,29 @@ func (module *moduleT) addSymbols() {
 	}
 }
 
+// Adds the package's entry in the .init_array section, a pointer to its
+// initialization procedure, if it has one.  The runtime calls the entries
+// in order before the entry point.  The linker sorts the sections by the
+// priority in their names, which is the package's import height, so a
+// package is initialized after the packages that it imports.
+func (module *moduleT) addInitArray() {
+	if module.initProc == nil {
+		return
+	}
+	cps.Push(&module.object.Sections, &emulator.ObjectSectionT{
+		Name:  fmt.Sprintf(".init_array.%05d", module.importHeight),
+		Type:  elf.SHT_INIT_ARRAY,
+		Flags: elf.SHF_ALLOC | elf.SHF_WRITE,
+		Align: 8,
+		Data:  make([]byte, 8),
+		Relocs: []*emulator.RelocT{{
+			Type:   elf.R_RISCV_64,
+			Symbol: ".text",
+			Addend: int64(module.procOffsets[module.initProc] * 4),
+		}},
+	})
+}
+
 // The symbol of a package procedure or variable, which is named by its
 // package's import path, as package names are not unique, and its name,
 // or, for a method, its type's name and its name.  Every object that
@@ -351,8 +374,10 @@ func link(objects []*emulator.ObjectT, entry string, executableName string) *emu
 }
 
 // The code starts at the emulator's MemoryStart, and the data on the
-// page after it, as it is a separate segment.  The thread object, and the
-// heap after it, are in the emulator's block at MemoryStart+0x50000.
+// page after it, as it is a separate segment.  The packages' .init_array
+// entries follow the data, sorted by their priorities.  The thread
+// object, and the heap after it, are in the emulator's block at
+// MemoryStart+0x50000.
 const linkerScript = `
 ENTRY(_start)
 SECTIONS
@@ -361,41 +386,87 @@ SECTIONS
 	.text : { *(.text) }
 	. = ALIGN(0x1000);
 	.data : { *(.data) }
+	.init_array : ALIGN(8) {
+		__init_array_start = .;
+		KEEP(*(SORT_BY_INIT_PRIORITY(.init_array.*)))
+		KEEP(*(.init_array))
+		__init_array_end = .;
+	}
 	__thread = 0x80050000;
 }
 `
 
 // The runtime: _start initializes the thread object and the heap, which
-// is the rest of the thread object's 64KB block, calls the entry point,
-// the symbol 'entry', and exits with the value that it returns, in a0.
-// Before the call it uses only rThread and rTemp, so the entry point's
-// arguments in a1-a7 are untouched.  The library routines follow it.
+// is the rest of the thread object's 64KB block, calls the packages'
+// initialization procedures, in .init_array, calls the entry point, the
+// symbol 'entry', and exits with the value that it returns, in a0.  The
+// entry point's arguments, in a1-a7, are saved on the stack while the
+// initialization procedures run, which are ordinary procedures, so s1
+// and s2, which hold the place in .init_array, are preserved by them.
+// Each is passed zero as its closure.  The library routines follow
+// _start.
 func runtimeObject(entry string) *emulator.ObjectT {
 	insts := &riscvInstsT{}
-	insts.auipc(0, rThread) // rThread = __thread
-	insts.addImm(rThread, rThread, 0)
+	object := &emulator.ObjectT{
+		Symbols: []*emulator.ObjectSymbolT{
+			{Name: "_start", Section: emulator.TextSection, Global: true, Type: elf.STT_FUNC},
+			{Name: entry, Section: emulator.UndefinedSection, Global: true},
+		},
+	}
+	// Load the address of the symbol 'name', which the linker defines.
+	loadAddress := func(name string, dest any) {
+		at := len(insts.instructions) * 4
+		label := ".L" + name
+		cps.Push(&object.Symbols, &emulator.ObjectSymbolT{
+			Name: label, Section: emulator.TextSection, Value: uint64(at), Type: elf.STT_NOTYPE})
+		cps.Push(&object.Symbols, &emulator.ObjectSymbolT{
+			Name: name, Section: emulator.UndefinedSection, Global: true})
+		cps.Push(&object.TextRelocs, &emulator.RelocT{
+			Offset: uint64(at), Type: elf.R_RISCV_PCREL_HI20, Symbol: name})
+		cps.Push(&object.TextRelocs, &emulator.RelocT{
+			Offset: uint64(at + 4), Type: elf.R_RISCV_PCREL_LO12_I, Symbol: label})
+		insts.auipc(0, dest)
+		insts.addImm(dest, dest, 0)
+	}
+	loadAddress("__thread", rThread)
 	insts.addImm(rThread, rTemp, threadSize) // the heap starts after the thread object
 	insts.store(rTemp, rThread, threadHeapPointer)
 	insts.lui(0x10, rTemp)                           // 64KB
 	insts.rFormat(0, rThread, rTemp, 0, rTemp, 0x33) // add
 	insts.store(rTemp, rThread, threadHeapLimit)
-	callAt := len(insts.instructions) * 4
+
+	// The entry point's arguments, in a frame that keeps the stack
+	// aligned.
+	argCount := numArgRegs - 1
+	frameSize := (argCount*8 + 15) &^ 15
+	insts.addImm(rStack, rStack, -frameSize)
+	for i := range argCount {
+		insts.store(reg(11+i), rStack, i*8)
+	}
+	next, end := reg(9), reg(18) // s1, s2
+	loadAddress("__init_array_start", next)
+	loadAddress("__init_array_end", end)
+	loop := len(insts.instructions)
+	const loopSize = 6
+	insts.branch(0, next, end, loopSize*4) // beq: done
+	insts.load(next, 0, rTemp)
+	insts.addImm(r0, reg(10), 0)              // a0 = 0, the closure
+	insts.iFormat(0, rTemp, 0, rReturn, 0x67) // jalr ra, 0(t0)
+	insts.addImm(next, next, 8)
+	insts.jFormat((loop-len(insts.instructions))*4, r0, 0x6f) // j loop
+	if len(insts.instructions)-loop != loopSize {
+		panic("the runtime's initialization loop is the wrong size")
+	}
+	for i := range argCount {
+		insts.load(rStack, i*8, reg(11+i))
+	}
+	insts.addImm(rStack, rStack, frameSize)
+
+	cps.Push(&object.TextRelocs, &emulator.RelocT{
+		Offset: uint64(len(insts.instructions) * 4), Type: elf.R_RISCV_JAL, Symbol: entry})
 	insts.jFormat(0, rReturn, 0x6f)       // jal ra, entry
 	insts.iFormat(93, r0, 0, rArg7, 0x13) // li a7, 93: exit with the value in a0
 	insts.iFormat(0, r0, 0, r0, 0x73)     // ecall
-	object := &emulator.ObjectT{
-		Symbols: []*emulator.ObjectSymbolT{
-			{Name: "_start", Section: emulator.TextSection, Global: true, Type: elf.STT_FUNC},
-			{Name: ".Lthread", Section: emulator.TextSection, Type: elf.STT_NOTYPE},
-			{Name: "__thread", Section: emulator.UndefinedSection, Global: true},
-			{Name: entry, Section: emulator.UndefinedSection, Global: true},
-		},
-		TextRelocs: []*emulator.RelocT{
-			{Offset: 0, Type: elf.R_RISCV_PCREL_HI20, Symbol: "__thread"},
-			{Offset: 4, Type: elf.R_RISCV_PCREL_LO12_I, Symbol: ".Lthread"},
-			{Offset: uint64(callAt), Type: elf.R_RISCV_JAL, Symbol: entry},
-		},
-	}
 	for _, routine := range libraryRoutines {
 		cps.Push(&object.Symbols, &emulator.ObjectSymbolT{
 			Name:    routineSymbol(routine.name),

@@ -11,6 +11,7 @@ import (
 	"go/constant"
 	"go/token"
 	"go/types"
+	"slices"
 	"strings"
 
 	"github.com/s48/riscv/emulator"
@@ -36,6 +37,11 @@ type moduleT struct {
 	funcVars   []*cps.VariableT
 	funcVals   []*cps.CallNodeT
 	entryPoint *cps.CallNodeT // nil for a package that is not the main one
+	// The package's initialization procedure, if it needs one, and its
+	// height in the import graph, which orders the packages' initialization
+	// (see addInitArray).
+	initProc     *cps.CallNodeT
+	importHeight int
 
 	generator    *codeGeneratorT
 	codeBlocks   []*cps.CodeBlockT[instT]
@@ -75,12 +81,18 @@ func CompileModule(
 	executableName string,
 ) (*emulator.CpuT, []int, int) {
 	main := compilePackage(sourceDir, entryPointName)
-	objects := []*emulator.ObjectT{main.object}
+	modules := []*moduleT{main}
 	// The imported packages, which are compiled separately, each with
 	// all of its procedures.
 	for _, pkg := range main.frontEnd.Packages[1:] {
-		imported := compilePackage(pkg.BuildPackage.Dir, "")
-		objects = append(objects, imported.object)
+		modules = append(modules, compilePackage(pkg.BuildPackage.Dir, ""))
+	}
+	// In order of import path, so that packages of the same import
+	// height are initialized in that order, as Go does.
+	slices.SortFunc(modules, func(x, y *moduleT) int { return strings.Compare(x.packagePath, y.packagePath) })
+	objects := []*emulator.ObjectT{}
+	for _, module := range modules {
+		objects = append(objects, module.object)
 	}
 	entry := main.procSymbol(main.funcVars[0], main.entryPoint)
 	cpu := link(objects, entry, executableName)
@@ -121,6 +133,7 @@ func compilePackage(sourceDir string, entryPointName string) *moduleT {
 	module.writeText()
 	module.writeData()
 	module.addSymbols()
+	module.addInitArray()
 	return module
 }
 
@@ -138,30 +151,20 @@ func (module *moduleT) convert(sourceDir string, entryPointName string) {
 	resetTypeCache()
 
 	frontEnd.ProcessDecls()
-	var entryVar, initVar *cps.VariableT
+	var entryVar *cps.VariableT
 	var roots []*cps.VariableT
 	if entryPointName == "" {
 		roots = frontEnd.CompiledFuncs()
-		// Nothing runs an imported package's initialization until
-		// packages are initialized through .init_array.
-		if frontEnd.MakeInitProc() != nil {
-			panicf("initializing the imported package %s is not supported yet", module.packagePath)
-		}
 	} else {
 		entryVar = module.findEntryPoint(entryPointName)
 		roots = []*cps.VariableT{entryVar}
-		initVar = frontEnd.MakeInitProc()
-		if initVar != nil {
-			roots = append(roots, initVar)
-		}
+	}
+	// The runtime calls the initialization procedure, through .init_array.
+	initVar := frontEnd.MakeInitProc()
+	if initVar != nil {
+		roots = append(roots, initVar)
 	}
 	funcVars, funcVals := frontEnd.ConvertFuncs(roots, module.debug.Contains("convert"))
-	if initVar != nil {
-		// The entry point calls the package initialization procedure
-		// first.
-		call := cps.MakeCall(cps.LookupPrimop("procCall"), nil, cps.MakeReferenceNode(initVar))
-		cps.InsertCallParent(funcVals[0].Next[0], call)
-	}
 
 	for lambda := range cps.Lambdas {
 		convertTypes(lambda)
@@ -175,10 +178,16 @@ func (module *moduleT) convert(sourceDir string, entryPointName string) {
 		}
 	}
 
-	module.funcVars, module.funcVals = inlinePackageProcs(funcVars, funcVals, entryVar)
+	module.funcVars, module.funcVals = inlinePackageProcs(funcVars, funcVals, entryVar, initVar)
 	if entryVar != nil {
 		module.entryPoint = module.funcVals[0]
 	}
+	for i, vart := range module.funcVars {
+		if vart == initVar {
+			module.initProc = module.funcVals[i]
+		}
+	}
+	module.importHeight = frontEnd.ImportHeight()
 	packageProcs = map[*cps.VariableT]*cps.CallNodeT{}
 	for i, vart := range module.funcVars {
 		packageProcs[vart] = module.funcVals[i]
@@ -376,20 +385,21 @@ func isExternalProc(vart *cps.VariableT) bool {
 // Each package procedure is compiled separately, except that an
 // unexported one, which can only be referred to from this package, is
 // erased if it is not referred to and inlined if it is called once.
-// The entry point, 'entryVar', if there is one, is always kept, exported
-// or not, as the tests' entry points are not.  Returns the procedures that
-// are kept.
+// The procedures in 'keep', which are the entry point, if there is one,
+// and the initialization procedure, are always kept, as they are called
+// from the runtime, and the tests' entry points are not exported.
+// Returns the procedures that are kept.
 func inlinePackageProcs(
 	funcVars []*cps.VariableT,
 	funcVals []*cps.CallNodeT,
-	entryVar *cps.VariableT,
+	keep ...*cps.VariableT,
 ) ([]*cps.VariableT, []*cps.CallNodeT) {
 	vars := []*cps.VariableT{}
 	vals := []*cps.CallNodeT{}
 	inlined := false
 	for i, vart := range funcVars {
 		val := funcVals[i]
-		if vart != entryVar && !token.IsExported(vart.Name) {
+		if !slices.Contains(keep, vart) && !token.IsExported(vart.Name) {
 			if len(vart.Refs) == 0 {
 				cps.Erase(val)
 				continue
