@@ -4,11 +4,8 @@
 package compiler
 
 import (
-	"debug/elf"
-	"encoding/binary"
 	"flag"
 	"fmt"
-	"go/constant"
 	"go/token"
 	"go/types"
 	"slices"
@@ -47,26 +44,10 @@ type moduleT struct {
 	codeBlocks   []*cps.CodeBlockT[instT]
 	blockOffsets []int                  // in instructions
 	procOffsets  map[*cps.CallNodeT]int // in instructions
-	entryBlocks  map[int]bool           // the first blocks of methods
+	entryBlocks  util.SetT[int]         // the first blocks of methods
 	instCount    int
 
-	// The data section.
-	dataSize      int
-	dataBlocks    [][]byte // templates
-	dataOffsets   map[string]int
-	stringData    []string // string literals, in the order laid out
-	stringOffsets map[string]int
-	packageVars   []front.PackageVarT
-	varOffsets    map[*cps.VariableT]int
-	varData       map[*cps.VariableT][]byte
-
-	// The output, the source line of each instruction, and the symbols in
-	// other objects that it refers to.
-	lines      []emulator.LineRecord
-	externals  map[string]bool
-	object     *emulator.ObjectT
-	labels     map[uint64]string // for the listing, by offset in .text
-	dataLabels map[uint64]string // likewise in .data
+	object *emulator.ObjectT // the output
 }
 
 // Compiles the package in 'sourceDir', whose entry point is the function
@@ -94,7 +75,7 @@ func CompileModule(
 	for _, module := range modules {
 		objects = append(objects, module.object)
 	}
-	entry := main.procSymbol(main.funcVars[0], main.entryPoint)
+	entry := procSymbol(main.packagePath, main.funcVars[0], main.entryPoint)
 	cpu := link(objects, entry, executableName)
 
 	// The inputs are passed in a1-a7, after the closure in a0.  The
@@ -113,27 +94,14 @@ func CompileModule(
 // of the package's functions, which other packages may call.
 func compilePackage(sourceDir string, entryPointName string) *moduleT {
 	module := &moduleT{
-		debug:         parseDebugPhases(),
-		generator:     makeCodeGenerator(),
-		procOffsets:   map[*cps.CallNodeT]int{},
-		entryBlocks:   map[int]bool{},
-		dataOffsets:   map[string]int{},
-		stringOffsets: map[string]int{},
-		varOffsets:    map[*cps.VariableT]int{},
-		varData:       map[*cps.VariableT][]byte{},
-		externals:     map[string]bool{},
-		object:        &emulator.ObjectT{DataAligned: 8},
-		labels:        map[uint64]string{},
-		dataLabels:    map[uint64]string{},
+		debug:       parseDebugPhases(),
+		generator:   makeCodeGenerator(),
+		procOffsets: map[*cps.CallNodeT]int{},
+		entryBlocks: util.NewSet[int](),
 	}
 	module.convert(sourceDir, entryPointName)
 	module.generateProcs()
-	module.layOutData()
-	module.makeLabels()
-	module.writeText()
-	module.writeData()
-	module.addSymbols()
-	module.addInitArray()
+	module.object = buildObject(module)
 	return module
 }
 
@@ -236,7 +204,7 @@ func (module *moduleT) generateProcs() {
 		}
 		for _, proc := range procs {
 			if proc == val && vart.HasFlag("method") {
-				module.entryBlocks[len(module.codeBlocks)] = true
+				module.entryBlocks.Add(len(module.codeBlocks))
 				module.instCount += methodEntrySize
 			}
 			module.procOffsets[proc] = module.instCount
@@ -251,91 +219,6 @@ func (module *moduleT) generateProcs() {
 				module.instCount += len(insts)
 			}
 		}
-	}
-}
-
-// The data section holds the aggregate templates, then the string
-// literals, and then the package variables, each doubleword aligned.
-// Identical templates and strings are put in only once.  A string
-// literal is its record, whose data pointer points to the bytes that
-// follow it.  The package variables start with their static values, or
-// zero.  Addresses in the data are relocated by the linker.
-func (module *moduleT) layOutData() {
-	for _, data := range module.generator.data {
-		_, found := module.dataOffsets[string(data)]
-		if !found {
-			module.dataOffsets[string(data)] = module.dataSize
-			cps.Push(&module.dataBlocks, data)
-			module.dataSize += (len(data) + 7) &^ 7
-		}
-	}
-	module.packageVars = module.frontEnd.PackageVars()
-	for _, value := range module.generator.strings {
-		module.addString(value)
-	}
-	for _, packageVar := range module.packageVars {
-		if packageVar.Value != nil && packageVar.Value.Constant().Kind() == constant.String {
-			module.addString(constant.StringVal(packageVar.Value.Constant()))
-		}
-	}
-	for _, packageVar := range module.packageVars {
-		vart := packageVar.Var
-		nativeType := convertType(vart.Type)
-		bytes := make([]byte, nativeType.sizeBytes())
-		if nativeType == theStringType && packageVar.Value != nil {
-			value := constant.StringVal(packageVar.Value.Constant())
-			bytes = module.stringRecord(value, module.dataSize)
-		} else if packageVar.Value != nil && !putInTemplate(bytes, 0, nativeType, packageVar.Value) {
-			panicf("can't put the value of package variable %s in the data", vart.Name)
-		}
-		module.varOffsets[vart] = module.dataSize
-		module.varData[vart] = bytes
-		module.dataSize += (len(bytes) + 7) &^ 7
-	}
-}
-
-// Adds the string literal 'value', with its record and bytes, if it is
-// not already in the data.
-func (module *moduleT) addString(value string) {
-	_, found := module.stringOffsets[value]
-	if !found {
-		module.stringOffsets[value] = module.dataSize
-		cps.Push(&module.stringData, value)
-		module.dataSize += 16 + (len(value)+7)&^7
-	}
-}
-
-// A record for the string literal 'value' that goes at offset 'at' in the
-// data.  Its data pointer, to the bytes that follow the literal's own
-// record, is relocated.
-func (module *moduleT) stringRecord(value string, at int) []byte {
-	record := make([]byte, 16)
-	if value != "" {
-		cps.Push(&module.object.DataRelocs, &emulator.RelocT{
-			Offset: uint64(at),
-			Type:   elf.R_RISCV_64,
-			Symbol: ".data",
-			Addend: int64(module.stringOffsets[value] + 16),
-		})
-	}
-	binary.LittleEndian.PutUint64(record[8:], uint64(len(value)))
-	return record
-}
-
-// The labels for the listing.
-func (module *moduleT) makeLabels() {
-	labels := module.labels
-	for i, block := range module.codeBlocks {
-		labels[uint64(module.blockOffsets[i])*4] = block.String()
-	}
-	for i, data := range module.dataBlocks {
-		module.dataLabels[uint64(module.dataOffsets[string(data)])] = fmt.Sprintf("data%d", i)
-	}
-	for i, value := range module.stringData {
-		module.dataLabels[uint64(module.stringOffsets[value])] = fmt.Sprintf("string%d", i)
-	}
-	for _, packageVar := range module.packageVars {
-		module.dataLabels[uint64(module.varOffsets[packageVar.Var])] = packageVar.Var.Name
 	}
 }
 
