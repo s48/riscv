@@ -39,8 +39,8 @@ import (
 var linker = flag.String("ld", "riscv64-unknown-elf-ld", "GNU ld for RISC-V.")
 var objectDir = flag.String("objdir", "", "Keep the objects and the linker script in this directory.")
 
-// Puts the module's code, from its code blocks, method entry points, and
-// library routines, in the object's .text, listing it if asked.
+// Puts the module's code, from its code blocks and method entry points,
+// in the object's .text, listing it if asked.
 func (module *moduleT) writeText() {
 	module.object.Text = make([]byte, module.instCount*4)
 	for k, block := range module.codeBlocks {
@@ -55,9 +55,6 @@ func (module *moduleT) writeText() {
 		for _, insts := range block.Instructions {
 			at = module.writeInsts(insts, at)
 		}
-	}
-	for k, routine := range module.routines {
-		module.writeWords(routine.name, module.routineOffsets[routine.name]*4, module.routineCode[k])
 	}
 }
 
@@ -95,11 +92,6 @@ func (module *moduleT) writeInsts(insts []instT, at int) int {
 				Type:   elf.R_RISCV_CALL_PLT,
 				Symbol: module.external(inst.callTo.symbol),
 			})
-		}
-		if inst.routine != "" {
-			jal := &riscvInstsT{}
-			jal.jFormat(module.routineOffsets[inst.routine]*4-at, rReturn, 0x6f)
-			inst.bits = jal.instructions[0]
 		}
 		symbol, target, isAddress := module.addressTarget(inst)
 		if isAddress && symbol != "" {
@@ -207,10 +199,8 @@ func (module *moduleT) putData(at int, data []byte) {
 	}
 }
 
-// Adds symbols for the package procedures and variables, undefined ones
-// for those in other objects that are referred to, and local ones for
-// the library routines, which make listings of the object easier to
-// read.
+// Adds symbols for the package procedures and variables, and undefined
+// ones for those in other objects that are referred to.
 func (module *moduleT) addSymbols() {
 	object := module.object
 	for i, val := range module.funcVals {
@@ -239,14 +229,6 @@ func (module *moduleT) addSymbols() {
 			Size:    uint64(len(module.varData[vart])),
 			Global:  token.IsExported(vart.Name),
 			Type:    elf.STT_OBJECT,
-		})
-	}
-	for name, offset := range module.routineOffsets {
-		cps.Push(&object.Symbols, &emulator.ObjectSymbolT{
-			Name:    name,
-			Section: emulator.TextSection,
-			Value:   uint64(offset * 4),
-			Type:    elf.STT_FUNC,
 		})
 	}
 }
@@ -380,7 +362,7 @@ SECTIONS
 // is the rest of the thread object's 64KB block, calls the entry point,
 // the symbol 'entry', and exits with the value that it returns, in a0.
 // Before the call it uses only rThread and rTemp, so the entry point's
-// arguments in a1-a7 are untouched.
+// arguments in a1-a7 are untouched.  The library routines follow it.
 func runtimeObject(entry string) *emulator.ObjectT {
 	insts := &riscvInstsT{}
 	insts.auipc(0, rThread) // rThread = __thread
@@ -394,12 +376,7 @@ func runtimeObject(entry string) *emulator.ObjectT {
 	insts.jFormat(0, rReturn, 0x6f)       // jal ra, entry
 	insts.iFormat(93, r0, 0, rArg7, 0x13) // li a7, 93: exit with the value in a0
 	insts.iFormat(0, r0, 0, r0, 0x73)     // ecall
-	text := make([]byte, len(insts.instructions)*4)
-	for i, bits := range insts.instructions {
-		binary.LittleEndian.PutUint32(text[i*4:], bits)
-	}
-	return &emulator.ObjectT{
-		Text: text,
+	object := &emulator.ObjectT{
 		Symbols: []*emulator.ObjectSymbolT{
 			{Name: "_start", Section: emulator.TextSection, Global: true, Type: elf.STT_FUNC},
 			{Name: ".Lthread", Section: emulator.TextSection, Type: elf.STT_NOTYPE},
@@ -412,6 +389,21 @@ func runtimeObject(entry string) *emulator.ObjectT {
 			{Offset: uint64(callAt), Type: elf.R_RISCV_JAL, Symbol: entry},
 		},
 	}
+	for _, routine := range libraryRoutines {
+		cps.Push(&object.Symbols, &emulator.ObjectSymbolT{
+			Name:    routineSymbol(routine.name),
+			Section: emulator.TextSection,
+			Value:   uint64(len(insts.instructions) * 4),
+			Global:  true,
+			Type:    elf.STT_FUNC,
+		})
+		routine.generate(insts)
+	}
+	object.Text = make([]byte, len(insts.instructions)*4)
+	for i, bits := range insts.instructions {
+		binary.LittleEndian.PutUint32(object.Text[i*4:], bits)
+	}
+	return object
 }
 
 // Returns 'auipc' and 'addi', which put an address in a register, with

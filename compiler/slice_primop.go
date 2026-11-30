@@ -396,6 +396,6 @@ func (primop *copyByteCountPrimopT) ClobberedRegisters(call *cps.CallNodeT) []cp
 	return copyRoutineClobbers()
 }
 func (primop *copyByteCountPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {
-	insts.branch(0, reg(12), r0, 8) // beq: skip the call if the count is zero
+	insts.branch(0, reg(12), r0, 4+routineCallSize*4) // beq: skip the call if the count is zero
 	insts.callRoutine("copyBytes")
 }

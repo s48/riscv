@@ -7,34 +7,49 @@ import (
 	"github.com/s48/transform/cps"
 )
 
-// Library routines are added to the end of the code when they are
-// called, much as the heap prelude is added to the start.  Until
-// there are separate object files and linking, this is how code that
-// needs a loop, which a primop's straight-line code can't have, is
-// shared.
+// Library routines are code that primops call, such as code that needs
+// a loop, which a primop's straight-line code can't have.  Those here,
+// written in assembly, are in the runtime object (see runtimeObject),
+// with global symbols, and are called as procedures in other objects
+// are, by an auipc and a jalr that the linker fills in.  Routines
+// written in Go will be in a package whose path is runtimePackage, so
+// that all of the routines' symbols are named the same way.
 //
 // They do not use the standard calling convention.  Like a system
 // call, each has its arguments in fixed registers and changes only
-// the registers that it lists, plus rTemp.  They are called with
-// 'jal ra', so ra is changed as well.
+// the registers that it lists, plus rTemp.  The call changes ra as
+// well.
 
 type libraryRoutineT struct {
 	name     string
 	generate func(insts *riscvInstsT)
 }
 
-// In the order in which they appear in the code.
+// In the order in which they appear in the runtime object.
 var libraryRoutines = []libraryRoutineT{
 	{"copyBytes", func(insts *riscvInstsT) { generateCopyLoop(insts, 1) }},
 	{"copyDoublewords", func(insts *riscvInstsT) { generateCopyLoop(insts, 8) }},
 	{"compareStrings", generateCompareStrings},
 }
 
-// Call a library routine.  The offset is filled in when the code is
-// laid out.
+// The import path of the package that the library routines are in, as
+// far as their symbols are concerned.
+const runtimePackage = "github.com/s48/riscv/compiler/runtime"
+
+func routineSymbol(name string) string {
+	return pathToPrefix(runtimePackage) + "." + name
+}
+
+// The number of instructions in a call to a library routine.
+const routineCallSize = 2
+
+// Call a library routine, with an auipc and a jalr whose offsets the
+// linker fills in.
 func (insts *riscvInstsT) callRoutine(name string) {
-	insts.jFormat(0, rReturn, 0x6f) // jal ra, <name>
-	insts.routine = name
+	insts.callAt = len(insts.instructions)
+	insts.callTo = &codeTargetT{symbol: routineSymbol(name)}
+	insts.auipc(0, rReturn)
+	insts.iFormat(0, rReturn, 0, rReturn, 0x67) // jalr ra, 0(ra)
 }
 
 // The copy routines copy a2 pieces, each 'piece' bytes, from a1 to a0.

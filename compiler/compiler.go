@@ -44,12 +44,6 @@ type moduleT struct {
 	entryBlocks  map[int]bool           // the first blocks of methods
 	instCount    int
 
-	// The library routines that are called, their code, and their
-	// offsets in instructions.
-	routines       []libraryRoutineT
-	routineCode    [][]uint32
-	routineOffsets map[string]int
-
 	// The data section.
 	dataSize      int
 	dataBlocks    [][]byte // templates
@@ -105,23 +99,21 @@ func CompileModule(
 // of the package's functions, which other packages may call.
 func compilePackage(sourceDir string, entryPointName string) *moduleT {
 	module := &moduleT{
-		debug:          parseDebugPhases(),
-		generator:      makeCodeGenerator(),
-		procOffsets:    map[*cps.CallNodeT]int{},
-		entryBlocks:    map[int]bool{},
-		routineOffsets: map[string]int{},
-		dataOffsets:    map[string]int{},
-		stringOffsets:  map[string]int{},
-		varOffsets:     map[*cps.VariableT]int{},
-		varData:        map[*cps.VariableT][]byte{},
-		externals:      map[string]bool{},
-		object:         &emulator.ObjectT{DataAligned: 8},
-		labels:         map[uint64]string{},
-		dataLabels:     map[uint64]string{},
+		debug:         parseDebugPhases(),
+		generator:     makeCodeGenerator(),
+		procOffsets:   map[*cps.CallNodeT]int{},
+		entryBlocks:   map[int]bool{},
+		dataOffsets:   map[string]int{},
+		stringOffsets: map[string]int{},
+		varOffsets:    map[*cps.VariableT]int{},
+		varData:       map[*cps.VariableT][]byte{},
+		externals:     map[string]bool{},
+		object:        &emulator.ObjectT{DataAligned: 8},
+		labels:        map[uint64]string{},
+		dataLabels:    map[uint64]string{},
 	}
 	module.convert(sourceDir, entryPointName)
 	module.generateProcs()
-	module.addRoutines()
 	module.layOutData()
 	module.makeLabels()
 	module.writeText()
@@ -251,20 +243,6 @@ func (module *moduleT) generateProcs() {
 	}
 }
 
-// The library routines that are called go at the end of the code.
-func (module *moduleT) addRoutines() {
-	for _, routine := range libraryRoutines {
-		if module.generator.routines[routine.name] {
-			module.routineOffsets[routine.name] = module.instCount
-			insts := &riscvInstsT{}
-			routine.generate(insts)
-			cps.Push(&module.routines, routine)
-			cps.Push(&module.routineCode, insts.instructions)
-			module.instCount += len(insts.instructions)
-		}
-	}
-}
-
 // The data section holds the aggregate templates, then the string
 // literals, and then the package variables, each doubleword aligned.
 // Identical templates and strings are put in only once.  A string
@@ -338,9 +316,6 @@ func (module *moduleT) makeLabels() {
 	labels := module.labels
 	for i, block := range module.codeBlocks {
 		labels[uint64(module.blockOffsets[i])*4] = block.String()
-	}
-	for name, offset := range module.routineOffsets {
-		labels[uint64(offset)*4] = name
 	}
 	for i, data := range module.dataBlocks {
 		module.dataLabels[uint64(module.dataOffsets[string(data)])] = fmt.Sprintf("data%d", i)

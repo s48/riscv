@@ -16,7 +16,6 @@ type riscvInstsT struct {
 	callTo       *codeTargetT // procedure called by the instruction at callAt
 	callAt       int
 	usesHeap     bool           // set by makeCell, so the heap prelude is needed
-	routine      string         // library routine called by the last instruction
 	data         []byte         // a template whose address is loaded
 	dataAt       int            // index of the 'auipc' that loads it
 	variable     *cps.VariableT // package variable whose address is loaded

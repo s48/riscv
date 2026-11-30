@@ -14,11 +14,10 @@ import (
 )
 
 type instT struct {
-	bits    uint32
-	pos     token.Pos
-	callTo  *codeTargetT // procedure for a call that has to be filled in
-	routine string       // library routine for a 'jal' that has to be filled in
-	data    []byte       // a template for an 'auipc', 'addi' pair to fill in
+	bits   uint32
+	pos    token.Pos
+	callTo *codeTargetT // procedure for a call that has to be filled in
+	data   []byte       // a template for an 'auipc', 'addi' pair to fill in
 	// a package variable for an 'auipc', 'addi' pair to fill in
 	variable *cps.VariableT
 	// a string literal for an 'auipc', 'addi' pair to fill in
@@ -31,16 +30,15 @@ type instT struct {
 
 type codeGeneratorT struct {
 	allocation *cps.RegAllocationT
-	frame      *frameT         // for the procedure being generated
-	usesHeap   bool            // some call allocates, so the heap prelude is needed
-	routines   map[string]bool // library routines that are called
-	data       [][]byte        // templates, in the order first used
-	strings    []string        // string literals, in the order first used
+	frame      *frameT  // for the procedure being generated
+	usesHeap   bool     // some call allocates, so the heap prelude is needed
+	data       [][]byte // templates, in the order first used
+	strings    []string // string literals, in the order first used
 }
 
 // The allocation is set for each package procedure as it is compiled.
 func makeCodeGenerator() *codeGeneratorT {
-	return &codeGeneratorT{routines: map[string]bool{}}
+	return &codeGeneratorT{}
 }
 
 // The frame has, from the bottom up, the outgoing area, the spill
@@ -99,10 +97,6 @@ func (generator *codeGeneratorT) GenerateCall(call *cps.CallNodeT) ([]instT, int
 	result := addSource(insts.instructions, call.Source())
 	if insts.callTo != nil {
 		result[insts.callAt].callTo = insts.callTo
-	}
-	if insts.routine != "" {
-		result[len(result)-1].routine = insts.routine
-		generator.routines[insts.routine] = true
 	}
 	if insts.data != nil {
 		result[insts.dataAt].data = insts.data
