@@ -1,21 +1,44 @@
+diff -ru a/compiler/object.go b/compiler/object.go
+--- a/compiler/object.go
++++ b/compiler/object.go
+@@ -461,7 +461,7 @@
+ 	loadAddress("__thread", rThread)
+ 	insts.addImm(rThread, rTemp, threadSize) // the heap starts after the thread object
+ 	insts.store(rTemp, rThread, threadHeapPointer)
+-	insts.lui(0x10, rTemp)                           // 64KB
++	insts.lui(0x40000, rTemp)                        // 1 GB (measurement copy)
+ 	insts.rFormat(0, rThread, rTemp, 0, rTemp, 0x33) // add
+ 	insts.store(rTemp, rThread, threadHeapLimit)
+ 
+diff -ru a/emulator/cpu.go b/emulator/cpu.go
 --- a/emulator/cpu.go
 +++ b/emulator/cpu.go
-@@ -63,10 +63,12 @@
+@@ -63,10 +63,10 @@
  
  func NewCpu() *CpuT {
  	cpu := &CpuT{}
 -	cpu.memory = make([]*[65536]byte, 64)
-+	cpu.memory = make([]*[65536]byte, 2048)
++	cpu.memory = make([]*[65536]byte, 5+16384) // up to a 1 GB heap
  	cpu.memory[0] = new([65536]byte)
  	cpu.memory[2] = new([65536]byte) // stack
 -	cpu.memory[5] = new([65536]byte) // thread object and heap
-+	for i := 5; i < 5+1024; i++ {
-+		cpu.memory[i] = new([65536]byte) // thread object and a 64 MB heap
-+	}
++	cpu.memory[5] = new([65536]byte) // thread object and heap; the rest on demand
  	cpu.csrValues = map[*csrT]uint64{}
  	cpu.breakpoints = map[uint64]struct{}{}
  
-@@ -846,3 +848,10 @@
+@@ -756,6 +756,11 @@
+ 		return nil, fmt.Errorf("block index too large %d", blockIndex)
+ 	}
+ 	block := cpu.memory[blockIndex]
++	if block == nil && 5 <= blockIndex {
++		// Measurement only: heap blocks are made when first touched.
++		block = new([65536]byte)
++		cpu.memory[blockIndex] = block
++	}
+ 	if block == nil {
+ 		return nil, fmt.Errorf("block index not initialized %d", blockIndex)
+ 	}
+@@ -846,3 +851,10 @@
  		return int64(value) | (int64(-1) << width)
  	}
  }
@@ -26,14 +49,3 @@
 +	tp := cpu.Registers[threadPointer]
 +	return cpu.readDoubleWord(tp) - (tp + 24)
 +}
---- a/compiler/object.go
-+++ b/compiler/object.go
-@@ -461,7 +461,7 @@
- 	loadAddress("__thread", rThread)
- 	insts.addImm(rThread, rTemp, threadSize) // the heap starts after the thread object
- 	insts.store(rTemp, rThread, threadHeapPointer)
--	insts.lui(0x10, rTemp)                           // 64KB
-+	insts.lui(0x4000, rTemp)                         // 64MB (measurement copy)
- 	insts.rFormat(0, rThread, rTemp, 0, rTemp, 0x33) // add
- 	insts.store(rTemp, rThread, threadHeapLimit)
- 

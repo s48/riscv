@@ -3,7 +3,7 @@
 // errors become bool results and copy becomes copyLimbs.
 package baseline
 
-const MaxBits = 4096 // measure.sh also runs 768 and 256
+const MaxBits = 4096 // measure.sh also runs 768
 const MaxLimbs = MaxBits / 32
 
 type IntT struct {
@@ -366,3 +366,55 @@ func ModSub(a, b, m IntT) IntT {
 func ModInverse(a, m IntT) (IntT, bool) {
 	return ModExp(a, Sub(m, FromUint64(2)), m)
 }
+
+// From tls/crypto/bignum/arith.go, as the rest of this file is.
+
+func (a IntT) IsZero() bool { return a.n == 0 }
+
+func (a IntT) Bit(i int) uint32 {
+	limb := i / 32
+	if a.n <= limb {
+		return 0
+	}
+	return (a.v[limb] >> uint(i%32)) & 1
+}
+
+func Mul(a, b IntT) IntT {
+	var t [MaxLimbs]uint32
+	for i := 0; i < a.n; i++ {
+		var carry uint64
+		for j := 0; j < b.n; j++ {
+			p := uint64(a.v[i])*uint64(b.v[j]) + uint64(t[i+j]) + carry
+			t[i+j] = uint32(p)
+			carry = p >> 32
+		}
+		k := i + b.n
+		for carry != 0 {
+			s := uint64(t[k]) + carry
+			t[k] = uint32(s)
+			carry = s >> 32
+			k++
+		}
+	}
+	var out IntT
+	out.v = t
+	out.n = a.n + b.n
+	out.trim()
+	return out
+}
+
+func Mod(a, m IntT) IntT {
+	var r IntT
+	for bit := a.Bits() - 1; 0 <= bit; bit-- {
+		r = Add(r, r)
+		if a.Bit(bit) != 0 {
+			r = Add(r, FromUint64(1))
+		}
+		if 0 <= r.Cmp(m) {
+			r = Sub(r, m)
+		}
+	}
+	return r
+}
+
+func MulMod(a, b, m IntT) IntT { return Mod(Mul(a, b), m) }

@@ -2,12 +2,10 @@ package reuse
 
 var p25519 = IntT{v: [MaxLimbs]uint32{0xFFFFFFED, 0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF,
 	0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF, 0x7FFFFFFF}, n: 8}
-var pMinus2 = IntT{v: [MaxLimbs]uint32{0xFFFFFFEB, 0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF,
-	0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF, 0x7FFFFFFF}, n: 8}
 var p25519Ctx MontCtx
 var a24Mont IntT
 
-func init() {
+func setupX25519() {
 	p25519Ctx.Setup(&p25519)
 	a24Mont.SetUint64(121665)
 	p25519Ctx.ToMont(&a24Mont, &a24Mont)
@@ -31,7 +29,7 @@ func X25519(out *[32]byte, scalar *[32]byte, point *[32]byte) {
 	var u [32]byte
 	u = *point
 	u[31] &= 0x7F
-	s.x1.SetLE(&u)
+	s.x1.SetLE(u[:])
 	ctx.ToMont(&s.x1, &s.x1)
 	s.x2.SetUint64(1)
 	ctx.ToMont(&s.x2, &s.x2)
@@ -67,8 +65,8 @@ func X25519(out *[32]byte, scalar *[32]byte, point *[32]byte) {
 	}
 	ctx.CSwap(swap, &s.x2, &s.x3)
 	ctx.CSwap(swap, &s.z2, &s.z3)
-	ctx.Exp(&s.z2, &s.z2, &pMinus2) // 1/z2, in Montgomery form
+	ctx.Inverse(&s.z2, &s.z2)
 	ctx.Mul(&s.x2, &s.x2, &s.z2)
 	ctx.FromMont(&s.x2, &s.x2)
-	s.x2.LE(out)
+	s.x2.PutLE(out[:])
 }

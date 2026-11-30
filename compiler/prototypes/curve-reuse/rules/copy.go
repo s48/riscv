@@ -30,7 +30,19 @@ func show(a *wT) {
 
 // 24 limbs each time
 func cMethod(x int) int { var a, b wT; fill(&a); b.set(&a); show(&b); return 0 }
-func cFunc(x int) int { var a, b wT; fill(&a); setFn(&b, &a); show(&b); return 0 }
+func cFunc(x int) int   { var a, b wT; fill(&a); setFn(&b, &a); show(&b); return 0 }
 func cDirect(x int) int { var a, b wT; fill(&a); b.v = a.v; show(&b); return 0 }
-func cWhole(x int) int { var a, b wT; fill(&a); b = a; show(&b); return 0 }
-func cArray(x int) int { var a, b [24]uint32; for i := range 24 { a[i] = 1 }; b = a; t := 0; for i := range 24 { t += int(b[i]) }; print(t); return 0 }
+func cWhole(x int) int  { var a, b wT; fill(&a); b = a; show(&b); return 0 }
+func cArray(x int) int {
+	var a, b [24]uint32
+	for i := range 24 {
+		a[i] = 1
+	}
+	b = a
+	t := 0
+	for i := range 24 {
+		t += int(b[i])
+	}
+	print(t)
+	return 0
+}

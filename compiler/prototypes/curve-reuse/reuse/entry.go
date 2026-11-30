@@ -27,3 +27,81 @@ func x25519Twice(n int) int {
 	print(int(out[0]))
 	return 0
 }
+
+func bytesEqual(a []byte, b []byte) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range len(a) {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func b2i(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}
+
+func seed32() [32]byte {
+	var seed [32]byte
+	for i := range 32 {
+		seed[i] = edSeed[i]
+	}
+	return seed
+}
+
+// Each of these prints 1 if the result matches Go's crypto packages.
+func edPublicKey(n int) int {
+	seed := seed32()
+	var pub [32]byte
+	EdPublicKey(&pub, &seed)
+	print(b2i(bytesEqual(pub[:], edPublic)))
+	return 0
+}
+
+func edSign(n int) int {
+	seed := seed32()
+	var sig [64]byte
+	EdSign(&sig, &seed, edMessage)
+	print(b2i(bytesEqual(sig[:], edSignature)))
+	return 0
+}
+
+func edVerify(n int) int {
+	print(b2i(EdVerify(edPublic, edMessage, edSignature)))
+	return 0
+}
+
+// A changed message must not verify: prints 0.
+func edVerifyBad(n int) int {
+	edMessage[0] ^= 1
+	print(b2i(EdVerify(edPublic, edMessage, edSignature)))
+	return 0
+}
+
+func p256Verify(n int) int {
+	print(b2i(EcdsaVerify(256, p256Point, p256R, p256S, p256Hash)))
+	return 0
+}
+
+func p256VerifyBad(n int) int {
+	p256Hash[0] ^= 1
+	print(b2i(EcdsaVerify(256, p256Point, p256R, p256S, p256Hash)))
+	return 0
+}
+
+func p384Verify(n int) int {
+	print(b2i(EcdsaVerify(384, p384Point, p384R, p384S, p384Hash)))
+	return 0
+}
+
+func p384VerifyBad(n int) int {
+	p384Hash[0] ^= 1
+	print(b2i(EcdsaVerify(384, p384Point, p384R, p384S, p384Hash)))
+	return 0
+}
