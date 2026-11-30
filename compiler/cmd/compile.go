@@ -173,6 +173,7 @@ var tests = []*testT{
 	{"literalAddress", []uint64{5}, []uint64{5, 8, 13, 1, 15, 7, 10}, 0},
 	{"nilValues", []uint64{5}, []uint64{30, 0, 1, 5, 2, 3, 2, 0, 4, 5, 6, 6, 7}, 0},
 	{"exportedProcs", []uint64{5}, []uint64{10, 18, 15, 15}, 0},
+	{"gotoLabels", []uint64{5}, []uint64{10, 5}, 0},
 
 	// strings.go
 	{"stringBasics", []uint64{5}, []uint64{5, 101, 111, 3, 108, 0, 0, 6, 104, 106, 101, 5, 0, 1, 2, 3, 4, 5, 6, 7, 6, 5, 8}, 0},

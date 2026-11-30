@@ -1133,3 +1133,26 @@ func literalAddress(n int) int {
 	print(litSum(head))
 	return 0
 }
+
+// goto, forward and backward, with several labels in one block and a
+// closure made inside the loop.  Label variables used to have the
+// label's types.Object type, Typ[Invalid], which can't be converted.
+func gotoLabels(n int) int {
+	i := 0
+	sum := 0
+loop:
+	f := func(x int) int { return x + i }
+	sum = f(sum)
+	i++
+	if i < n {
+		goto loop
+	}
+	print(sum)
+	if n == 5 {
+		goto skip
+	}
+	print(-1)
+skip:
+	print(i)
+	return 0
+}
