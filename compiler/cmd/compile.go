@@ -168,6 +168,7 @@ var tests = []*testT{
 	{"boolValues", []uint64{5}, []uint64{1, 2, 5, 3, 7, 2, 41, 38}, 0},
 	{"namedTypes", []uint64{5}, []uint64{6, 8, 10}, 0},
 	{"zeroSizeObjects", []uint64{5}, []uint64{12}, 0},
+	{"literalAddress", []uint64{5}, []uint64{5, 8, 13, 1, 15, 7, 10}, 0},
 	{"nilValues", []uint64{5}, []uint64{30, 0, 1, 5, 2, 3, 2, 0, 4, 5, 6, 6, 7}, 0},
 	{"exportedProcs", []uint64{5}, []uint64{10, 18, 15, 15}, 0},
 

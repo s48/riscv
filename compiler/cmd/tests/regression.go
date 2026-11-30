@@ -1090,3 +1090,46 @@ func exportedProcs(n int) int {
 	print(g(f))
 	return 0
 }
+
+type litNodeT struct {
+	val  int
+	next *litNodeT
+}
+
+func litSum(n *litNodeT) int {
+	sum := 0
+	for n != nil {
+		sum += n.val
+		n = n.next
+	}
+	return sum
+}
+
+// &T{...}, a pointer to a new composite literal.
+func literalAddress(n int) int {
+	p := &litNodeT{val: n}
+	print(p.val)
+	list := &litNodeT{val: 1, next: &litNodeT{val: 2, next: &litNodeT{val: n}}}
+	print(litSum(list))
+	// Each evaluation makes a new literal.
+	var ps [3]*litNodeT
+	for i := range 3 {
+		ps[i] = &litNodeT{val: i}
+	}
+	ps[0].val = 10
+	print(ps[0].val + ps[1].val + ps[2].val)
+	if ps[0] != ps[1] {
+		print(1)
+	}
+	a := &[3]int{n, 2, 3}
+	a[1] = 7
+	print(a[0] + a[1] + a[2])
+	s := &[]int{1, n}
+	print(len(*s) + (*s)[1])
+	var head *litNodeT
+	for i := range n {
+		head = &litNodeT{val: i, next: head}
+	}
+	print(litSum(head))
+	return 0
+}
