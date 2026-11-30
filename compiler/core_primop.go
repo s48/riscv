@@ -64,9 +64,8 @@ func (frame *frameT) slotOffset(slot int) int {
 }
 
 // 'outgoing' is the size in bytes of the procedure's outgoing area (see
-// passOnStack).  The entry point never returns, so it doesn't need to
-// save registers.
-func (generator *codeGeneratorT) setProc(proc *cps.CallNodeT, outgoing int, isEntry bool) {
+// passOnStack).
+func (generator *codeGeneratorT) setProc(proc *cps.CallNodeT, outgoing int) {
 	allocation := generator.allocation.Frames[proc]
 	frame := &frameT{
 		outgoing:    outgoing,
@@ -76,11 +75,9 @@ func (generator *codeGeneratorT) setProc(proc *cps.CallNodeT, outgoing int, isEn
 	if 0 < allocation.NumSlots {
 		frame.savedSlot += 1 // the scratch slot is only needed if there are slots
 	}
-	if !isEntry {
-		for _, register := range allocation.Registers {
-			if isCalleeSaved(register.Number()) {
-				frame.saved = append(frame.saved, register)
-			}
+	for _, register := range allocation.Registers {
+		if isCalleeSaved(register.Number()) {
+			frame.saved = append(frame.saved, register)
 		}
 	}
 	if 0 < frame.outgoing || 0 < allocation.NumSlots || 0 < len(frame.saved) {

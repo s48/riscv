@@ -71,7 +71,7 @@ var tests = []*testT{
 	{"negate", []uint64{3}, []uint64{uint64(-3 & 0xFFFFFFFFFFFFFFFF)}, 0},
 	{"bitNot", []uint64{12}, []uint64{uint64(-13 & 0xFFFFFFFFFFFFFFFF)}, 0},
 	{"unaryNarrow", []uint64{5}, []uint64{uint64(-5 & 0xFFFFFFFFFFFFFFFF), 251, uint64(-6 & 0xFFFFFFFFFFFFFFFF), 250}, 0},
-	{"unaryNarrowConst", nil, []uint64{uint64(-5 & 0xFFFFFFFFFFFFFFFF), 251, uint64(-6 & 0xFFFFFFFFFFFFFFFF), 250}, 15},
+	{"unaryNarrowConst", nil, []uint64{uint64(-5 & 0xFFFFFFFFFFFFFFFF), 251, uint64(-6 & 0xFFFFFFFFFFFFFFFF), 250}, 16},
 	{"narrowWrap", []uint64{100}, []uint64{1, 44, 36, 5}, 0},
 	{"signedDiv", []uint64{uint64(-17 & 0xFFFFFFFFFFFFFFFF), 5}, []uint64{18446744073709551613, 18446744073709551614, 18446744073709551611, 3, 3, 18446744073709551614}, 0},
 	{"narrowSigned", []uint64{uint64(-128 & 0xFFFFFFFFFFFFFFFF)}, []uint64{18446744073709551488, 0, 18446744073709551613, 18446744073709551615, 18446744073709551612, 18446744073709550016, 18446744073526694474, 18446744073709551614}, 0},
@@ -96,24 +96,26 @@ var tests = []*testT{
 	// arithmetic instruction needed is the one to load the
 	// already-computed answer ("li"); if folding stops working, an
 	// extra instruction appears to load the operands and compute the
-	// result at run time instead.  "instructions" pins down the
-	// exact count (checked against CompileModule's own instruction
-	// count, not just by eyeballing a listing), so a regression that
-	// silently stops folding -- but still prints the right answer --
-	// fails the test anyway.
-	{"addConst", nil, []uint64{5}, 6},
-	{"subConst", nil, []uint64{7}, 6},
-	{"bitXorConst", nil, []uint64{6}, 6},
-	{"bitOrConst", nil, []uint64{14}, 6},
-	{"bitAndConst", nil, []uint64{8}, 6},
-	{"mulConst", nil, []uint64{42}, 6},
-	{"divConst", nil, []uint64{3}, 6},
-	{"shlConst", nil, []uint64{16}, 6},
-	{"shrConst", nil, []uint64{8}, 6},
-	{"remConst", nil, []uint64{2}, 6},
-	{"signedDivConst", nil, []uint64{18446744073709551613, 18446744073709551614, 18446744073709551611}, 12},
-	{"negateConst", nil, []uint64{uint64(-5 & 0xFFFFFFFFFFFFFFFF)}, 6},
-	{"bitNotConst", nil, []uint64{uint64(-13 & 0xFFFFFFFFFFFFFFFF)}, 6},
+	// result at run time instead.  "instructions" pins down the exact
+	// count (checked against CompileModule's own instruction count, not
+	// just by eyeballing a listing), so a regression that silently stops
+	// folding -- but still prints the right answer -- fails the test
+	// anyway.  The entry point is an ordinary procedure, so it ends with
+	// 'li a0' and 'ret', and printing, like any call, moves the
+	// continuation out of ra and back, as ra is not allocated.
+	{"addConst", nil, []uint64{5}, 7},
+	{"subConst", nil, []uint64{7}, 7},
+	{"bitXorConst", nil, []uint64{6}, 7},
+	{"bitOrConst", nil, []uint64{14}, 7},
+	{"bitAndConst", nil, []uint64{8}, 7},
+	{"mulConst", nil, []uint64{42}, 7},
+	{"divConst", nil, []uint64{3}, 7},
+	{"shlConst", nil, []uint64{16}, 7},
+	{"shrConst", nil, []uint64{8}, 7},
+	{"remConst", nil, []uint64{2}, 7},
+	{"signedDivConst", nil, []uint64{18446744073709551613, 18446744073709551614, 18446744073709551611}, 13},
+	{"negateConst", nil, []uint64{uint64(-5 & 0xFFFFFFFFFFFFFFFF)}, 7},
+	{"bitNotConst", nil, []uint64{uint64(-13 & 0xFFFFFFFFFFFFFFFF)}, 7},
 
 	// regression.go: bugs that have been fixed.
 	{"negVar", []uint64{3}, []uint64{7}, 0},
@@ -127,11 +129,11 @@ var tests = []*testT{
 	{"printBig", []uint64{3000000000}, []uint64{3000000000}, 0},
 	{"foldWrap", nil, []uint64{1, 1, 1, 1}, 0},
 	{"literalDividend", []uint64{2}, []uint64{3, 1}, 0},
-	{"convConst", nil, []uint64{44}, 6},
+	{"convConst", nil, []uint64{44}, 7},
 	{"arrayLiteral", []uint64{1}, []uint64{20}, 0},
 	{"arrayLiteralNarrow", []uint64{1}, []uint64{uint64(-126 & 0xFFFFFFFFFFFFFFFF), 65535}, 0},
 	{"arrayLiteralBig", []uint64{1}, []uint64{3 + 258*3}, 0},
-	{"arrayLiteralNested", []uint64{1}, []uint64{uint64(-2 & 0xFFFFFFFFFFFFFFFF)}, 50}, // the heap prelude is in the runtime
+	{"arrayLiteralNested", []uint64{1}, []uint64{uint64(-2 & 0xFFFFFFFFFFFFFFFF)}, 51}, // the heap prelude is in the runtime
 	{"arrayLiteralFolded", []uint64{5}, []uint64{15}, 0},
 	{"arrayLiteralCopies", []uint64{5}, []uint64{10, 8, 6, 4}, 0},
 	{"emptyLastJump", []uint64{12}, []uint64{12}, 0},

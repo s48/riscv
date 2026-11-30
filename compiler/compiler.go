@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"go/constant"
 	"go/token"
-	"math/big"
 	"strings"
 
 	"github.com/s48/riscv/emulator"
@@ -157,7 +156,6 @@ func (module *moduleT) convert(sourceDir string, entryPointName string) {
 	for i, vart := range module.funcVars {
 		packageProcs[vart] = module.funcVals[i]
 	}
-	module.exitFromEntryPoint()
 }
 
 // The variable of the entry point, a function in the module's package.
@@ -173,20 +171,6 @@ func (module *moduleT) findEntryPoint(entryPointName string) *cps.VariableT {
 	}
 	panicf("entry point '%s' not found", entryPointName)
 	return nil
-}
-
-// Returns from the entry point become terminate-with-value syscalls.
-func (module *moduleT) exitFromEntryPoint() {
-	syscall := cps.LookupPrimop("syscall")
-	for _, ref := range module.entryPoint.Outputs[0].Refs {
-		call := ref.Parent()
-		call.Primop = syscall
-		value := cps.DetachInput(call.Inputs[1])
-		cps.Push(&call.Inputs, nil)
-		cps.AttachInput(call, 2, value)
-		// 93 is terminate with value.
-		cps.AttachInput(call, 1, cps.MakeLiteral(big.NewInt(93), theUint64Type))
-	}
 }
 
 // Each package procedure is compiled separately: converted to the
@@ -220,7 +204,7 @@ func (module *moduleT) generateProcs() {
 				module.instCount += methodEntrySize
 			}
 			module.procOffsets[proc] = module.instCount
-			generator.setProc(proc, outgoing[proc], proc == module.entryPoint)
+			generator.setProc(proc, outgoing[proc])
 			for _, block := range cps.Assemble(proc, generator) {
 				cps.Push(&module.codeBlocks, block)
 				cps.Push(&module.blockOffsets, module.instCount+block.Offset())

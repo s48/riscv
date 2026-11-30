@@ -249,7 +249,12 @@ func pathToPrefix(path string) string {
 // and the executable is copied to 'executableName' if that is not empty.
 func (module *moduleT) link(executableName string) *emulator.CpuT {
 	dir := *objectDir
-	if dir == "" {
+	if dir != "" {
+		err := os.MkdirAll(dir, 0755)
+		if err != nil {
+			panicf("making %s: %s", dir, err)
+		}
+	} else {
 		temp, err := os.MkdirTemp("", "riscv-link-")
 		if err != nil {
 			panicf("making a directory for linking: %s", err)
@@ -308,10 +313,10 @@ SECTIONS
 `
 
 // The runtime: _start initializes the thread object and the heap, which
-// is the rest of the thread object's 64KB block, and jumps to the entry
-// point, the symbol 'entry'.  It uses only rThread and rTemp, so the
-// entry point's arguments in a1-a7 are untouched.  The entry point never
-// returns: its returns are exits.
+// is the rest of the thread object's 64KB block, calls the entry point,
+// the symbol 'entry', and exits with the value that it returns, in a0.
+// Before the call it uses only rThread and rTemp, so the entry point's
+// arguments in a1-a7 are untouched.
 func runtimeObject(entry string) *emulator.ObjectT {
 	insts := &riscvInstsT{}
 	insts.auipc(0, rThread) // rThread = __thread
@@ -321,8 +326,10 @@ func runtimeObject(entry string) *emulator.ObjectT {
 	insts.lui(0x10, rTemp)                           // 64KB
 	insts.rFormat(0, rThread, rTemp, 0, rTemp, 0x33) // add
 	insts.store(rTemp, rThread, threadHeapLimit)
-	jumpAt := len(insts.instructions) * 4
-	insts.jFormat(0, r0, 0x6f) // j entry
+	callAt := len(insts.instructions) * 4
+	insts.jFormat(0, rReturn, 0x6f)       // jal ra, entry
+	insts.iFormat(93, r0, 0, rArg7, 0x13) // li a7, 93: exit with the value in a0
+	insts.iFormat(0, r0, 0, r0, 0x73)     // ecall
 	text := make([]byte, len(insts.instructions)*4)
 	for i, bits := range insts.instructions {
 		binary.LittleEndian.PutUint32(text[i*4:], bits)
@@ -338,7 +345,7 @@ func runtimeObject(entry string) *emulator.ObjectT {
 		TextRelocs: []*emulator.RelocT{
 			{Offset: 0, Type: elf.R_RISCV_PCREL_HI20, Symbol: "__thread"},
 			{Offset: 4, Type: elf.R_RISCV_PCREL_LO12_I, Symbol: ".Lthread"},
-			{Offset: uint64(jumpAt), Type: elf.R_RISCV_JAL, Symbol: entry},
+			{Offset: uint64(callAt), Type: elf.R_RISCV_JAL, Symbol: entry},
 		},
 	}
 }
