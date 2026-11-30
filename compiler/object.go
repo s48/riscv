@@ -97,7 +97,7 @@ func (object *objectBuilderT) external(symbol string) string {
 // Adds the relocation for the auipc and jalr at 'at' in .text, which call
 // 'symbol' in another object.
 func (object *objectBuilderT) relocateCall(at int, symbol string) {
-	cps.Push(&object.contents.TextRelocs, &emulator.RelocT{
+	object.contents.AddTextReloc(&emulator.RelocT{
 		Offset: uint64(at),
 		Type:   elf.R_RISCV_CALL_PLT,
 		Symbol: object.external(symbol),
@@ -109,28 +109,23 @@ func (object *objectBuilderT) relocateCall(at int, symbol string) {
 func (object *objectBuilderT) relocateAddress(at int, symbol string, target int) {
 	contents := object.contents
 	label := fmt.Sprintf(".Lpcrel%d", len(contents.TextRelocs))
-	cps.Push(&contents.Symbols, &emulator.ObjectSymbolT{
+	contents.AddSymbol(&emulator.ObjectSymbolT{
 		Name:    label,
 		Section: emulator.TextSection,
 		Value:   uint64(at),
 		Type:    elf.STT_NOTYPE,
 	})
-	cps.Push(&contents.TextRelocs, &emulator.RelocT{
+	contents.AddTextReloc(&emulator.RelocT{
 		Offset: uint64(at),
 		Type:   elf.R_RISCV_PCREL_HI20,
 		Symbol: symbol,
 		Addend: int64(target),
 	})
-	cps.Push(&contents.TextRelocs, &emulator.RelocT{
+	contents.AddTextReloc(&emulator.RelocT{
 		Offset: uint64(at + 4),
 		Type:   elf.R_RISCV_PCREL_LO12_I,
 		Symbol: label,
 	})
-}
-
-// Adds 'symbols' to the symbol table.
-func (object *objectBuilderT) addSymbols(symbols ...*emulator.ObjectSymbolT) {
-	object.contents.Symbols = append(object.contents.Symbols, symbols...)
 }
 
 // Builds the object of 'module' from its generated code, its data, and
@@ -249,7 +244,7 @@ func (object *objectBuilderT) addressTarget(module *moduleT, inst instT) (string
 // Puts the templates, string literals, and package variables in .data,
 // listing them if asked.
 func (object *objectBuilderT) writeData() {
-	object.contents.Data, object.contents.DataRelocs = object.data.write()
+	object.data.write(object.contents)
 }
 
 // Adds symbols for the package procedures and variables of 'module', and
@@ -257,7 +252,7 @@ func (object *objectBuilderT) writeData() {
 func (object *objectBuilderT) addModuleSymbols(module *moduleT) {
 	for i, val := range module.funcVals {
 		vart := module.funcVars[i]
-		object.addSymbols(&emulator.ObjectSymbolT{
+		object.contents.AddSymbol(&emulator.ObjectSymbolT{
 			Name:    procSymbol(module.packagePath, vart, val),
 			Section: emulator.TextSection,
 			Value:   uint64(module.procOffsets[val] * 4),
@@ -266,13 +261,13 @@ func (object *objectBuilderT) addModuleSymbols(module *moduleT) {
 		})
 	}
 	for _, name := range slices.Sorted(maps.Keys(object.externals)) {
-		object.addSymbols(&emulator.ObjectSymbolT{
+		object.contents.AddSymbol(&emulator.ObjectSymbolT{
 			Name:    name,
 			Section: emulator.UndefinedSection,
 			Global:  true,
 		})
 	}
-	object.addSymbols(object.data.symbols()...)
+	object.data.addSymbols(object.contents)
 }
 
 // Adds the entry of 'module' in the .init_array section, a pointer to its
@@ -284,7 +279,7 @@ func (object *objectBuilderT) addInitArray(module *moduleT) {
 	if module.initProc == nil {
 		return
 	}
-	cps.Push(&object.contents.Sections, &emulator.ObjectSectionT{
+	object.contents.AddSection(&emulator.ObjectSectionT{
 		Name:  fmt.Sprintf(".init_array.%05d", module.importHeight),
 		Type:  elf.SHT_INIT_ARRAY,
 		Flags: elf.SHF_ALLOC | elf.SHF_WRITE,
@@ -452,13 +447,13 @@ func runtimeObject(entry string) *emulator.ObjectT {
 	loadAddress := func(name string, dest any) {
 		at := len(insts.instructions) * 4
 		label := ".L" + name
-		cps.Push(&object.Symbols, &emulator.ObjectSymbolT{
+		object.AddSymbol(&emulator.ObjectSymbolT{
 			Name: label, Section: emulator.TextSection, Value: uint64(at), Type: elf.STT_NOTYPE})
-		cps.Push(&object.Symbols, &emulator.ObjectSymbolT{
+		object.AddSymbol(&emulator.ObjectSymbolT{
 			Name: name, Section: emulator.UndefinedSection, Global: true})
-		cps.Push(&object.TextRelocs, &emulator.RelocT{
+		object.AddTextReloc(&emulator.RelocT{
 			Offset: uint64(at), Type: elf.R_RISCV_PCREL_HI20, Symbol: name})
-		cps.Push(&object.TextRelocs, &emulator.RelocT{
+		object.AddTextReloc(&emulator.RelocT{
 			Offset: uint64(at + 4), Type: elf.R_RISCV_PCREL_LO12_I, Symbol: label})
 		insts.auipc(0, dest)
 		insts.addImm(dest, dest, 0)
@@ -497,13 +492,13 @@ func runtimeObject(entry string) *emulator.ObjectT {
 	}
 	insts.addImm(rStack, rStack, frameSize)
 
-	cps.Push(&object.TextRelocs, &emulator.RelocT{
+	object.AddTextReloc(&emulator.RelocT{
 		Offset: uint64(len(insts.instructions) * 4), Type: elf.R_RISCV_JAL, Symbol: entry})
 	insts.jFormat(0, rReturn, 0x6f)       // jal ra, entry
 	insts.iFormat(93, r0, 0, rArg7, 0x13) // li a7, 93: exit with the value in a0
 	insts.iFormat(0, r0, 0, r0, 0x73)     // ecall
 	for _, routine := range libraryRoutines {
-		cps.Push(&object.Symbols, &emulator.ObjectSymbolT{
+		object.AddSymbol(&emulator.ObjectSymbolT{
 			Name:    routineSymbol(routine.name),
 			Section: emulator.TextSection,
 			Value:   uint64(len(insts.instructions) * 4),

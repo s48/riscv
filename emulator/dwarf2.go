@@ -408,13 +408,12 @@ func AddObjectLineInfo(object *ObjectT, lines []LineRecord) {
 			Addend: int64(set.address),
 		})
 	}
-	object.Sections = append(object.Sections,
-		&ObjectSectionT{Name: ".debug_abbrev", Data: buildDebugAbbrev()},
-		&ObjectSectionT{Name: ".debug_info", Data: info, Relocs: []*RelocT{
-			{Offset: uint64(fields.abbrevOffset), Type: elf.R_RISCV_32, Symbol: ".debug_abbrev"},
-			{Offset: uint64(fields.lowpc), Type: elf.R_RISCV_64, Symbol: ".text"},
-			{Offset: uint64(fields.highpc), Type: elf.R_RISCV_64, Symbol: ".text", Addend: int64(size)},
-			{Offset: uint64(fields.stmtList), Type: elf.R_RISCV_32, Symbol: ".debug_line"},
-		}},
-		&ObjectSectionT{Name: ".debug_line", Data: line, Relocs: lineRelocs})
+	object.AddSection(&ObjectSectionT{Name: ".debug_abbrev", Data: buildDebugAbbrev()})
+	object.AddSection(&ObjectSectionT{Name: ".debug_info", Data: info, Relocs: []*RelocT{
+		{Offset: uint64(fields.abbrevOffset), Type: elf.R_RISCV_32, Symbol: ".debug_abbrev"},
+		{Offset: uint64(fields.lowpc), Type: elf.R_RISCV_64, Symbol: ".text"},
+		{Offset: uint64(fields.highpc), Type: elf.R_RISCV_64, Symbol: ".text", Addend: int64(size)},
+		{Offset: uint64(fields.stmtList), Type: elf.R_RISCV_32, Symbol: ".debug_line"},
+	}})
+	object.AddSection(&ObjectSectionT{Name: ".debug_line", Data: line, Relocs: lineRelocs})
 }

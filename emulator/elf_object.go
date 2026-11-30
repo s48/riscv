@@ -40,6 +40,26 @@ type ObjectSectionT struct {
 	Relocs []*RelocT
 }
 
+// Adds 'symbol' to the object's symbols.
+func (object *ObjectT) AddSymbol(symbol *ObjectSymbolT) {
+	object.Symbols = append(object.Symbols, symbol)
+}
+
+// Adds 'reloc' to the relocations of .text.
+func (object *ObjectT) AddTextReloc(reloc *RelocT) {
+	object.TextRelocs = append(object.TextRelocs, reloc)
+}
+
+// Adds 'reloc' to the relocations of .data.
+func (object *ObjectT) AddDataReloc(reloc *RelocT) {
+	object.DataRelocs = append(object.DataRelocs, reloc)
+}
+
+// Adds 'section' to the object's other sections.
+func (object *ObjectT) AddSection(section *ObjectSectionT) {
+	object.Sections = append(object.Sections, section)
+}
+
 // The sections that a symbol can be in.
 const (
 	UndefinedSection = iota

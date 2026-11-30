@@ -21,7 +21,8 @@ import (
 // aligned.  Identical templates and strings are put in only once.  A
 // string literal is its record, whose data pointer points to the bytes
 // that follow it.  The package variables start with their static values,
-// or zero.  Addresses in the data are relocated by the linker.  Offsets
+// or zero.  Addresses in the data are relocated by the linker, and the
+// relocations are added to the object when the data is written.  Offsets
 // are in bytes from the start of the section.
 type dataSectionT struct {
 	size            int
@@ -32,7 +33,6 @@ type dataSectionT struct {
 	packageVars     []front.PackageVarT
 	varOffsets      map[*cps.VariableT]int
 	varData         map[*cps.VariableT][]byte
-	relocs          []*emulator.RelocT
 	labels          map[uint64]string // for the listing, by offset
 }
 
@@ -64,18 +64,18 @@ func makeDataSection(
 		data.addString(value)
 	}
 	for _, packageVar := range packageVars {
-		if packageVar.Value != nil && packageVar.Value.Constant().Kind() == constant.String {
-			data.addString(constant.StringVal(packageVar.Value.Constant()))
+		value, isString := stringValue(packageVar)
+		if isString {
+			data.addString(value)
 		}
 	}
 	for _, packageVar := range packageVars {
 		vart := packageVar.Var
 		nativeType := convertType(vart.Type)
 		bytes := make([]byte, nativeType.sizeBytes())
-		if nativeType == theStringType && packageVar.Value != nil {
-			value := constant.StringVal(packageVar.Value.Constant())
-			bytes = data.stringRecord(value, data.size)
-		} else if packageVar.Value != nil && !putInTemplate(bytes, 0, nativeType, packageVar.Value) {
+		_, isString := stringValue(packageVar)
+		// A string's record is made when the data is written.
+		if !isString && packageVar.Value != nil && !putInTemplate(bytes, 0, nativeType, packageVar.Value) {
 			panicf("can't put the value of package variable %s in the data", vart.Name)
 		}
 		data.labels[uint64(data.size)] = vart.Name
@@ -84,6 +84,14 @@ func makeDataSection(
 		data.size += (len(bytes) + 7) &^ 7
 	}
 	return data
+}
+
+// The value of 'packageVar', if it starts with a string.
+func stringValue(packageVar front.PackageVarT) (string, bool) {
+	if packageVar.Value == nil || packageVar.Value.Constant().Kind() != constant.String {
+		return "", false
+	}
+	return constant.StringVal(packageVar.Value.Constant()), true
 }
 
 // Adds the string literal 'value', with its record and bytes, if it is
@@ -99,12 +107,12 @@ func (data *dataSectionT) addString(value string) {
 }
 
 // A record for the string literal 'value' that goes at offset 'at' in the
-// data.  Its data pointer, to the bytes that follow the literal's own
-// record, is relocated.
-func (data *dataSectionT) stringRecord(value string, at int) []byte {
+// data of 'object'.  Its data pointer, to the bytes that follow the
+// literal's own record, is relocated.
+func (data *dataSectionT) stringRecord(object *emulator.ObjectT, value string, at int) []byte {
 	record := make([]byte, 16)
 	if value != "" {
-		cps.Push(&data.relocs, &emulator.RelocT{
+		object.AddDataReloc(&emulator.RelocT{
 			Offset: uint64(at),
 			Type:   elf.R_RISCV_64,
 			Symbol: ".data",
@@ -131,8 +139,9 @@ func (data *dataSectionT) varOffset(vart *cps.VariableT) (int, bool) {
 	return offset, found
 }
 
-// The section's contents and their relocations, listing them if asked.
-func (data *dataSectionT) write() ([]byte, []*emulator.RelocT) {
+// Puts the section's contents in the .data of 'object', and adds their
+// relocations to it, listing them if asked.
+func (data *dataSectionT) write(object *emulator.ObjectT) {
 	bytes := make([]byte, data.size)
 	put := func(at int, contents []byte) {
 		copy(bytes[at:], contents)
@@ -151,20 +160,25 @@ func (data *dataSectionT) write() ([]byte, []*emulator.RelocT) {
 	}
 	for _, value := range data.strings {
 		at := data.stringOffsets[value]
-		put(at, append(data.stringRecord(value, at), value...))
+		put(at, append(data.stringRecord(object, value, at), value...))
 	}
 	for _, packageVar := range data.packageVars {
-		put(data.varOffsets[packageVar.Var], data.varData[packageVar.Var])
+		at := data.varOffsets[packageVar.Var]
+		value, isString := stringValue(packageVar)
+		if isString {
+			put(at, data.stringRecord(object, value, at))
+		} else {
+			put(at, data.varData[packageVar.Var])
+		}
 	}
-	return bytes, data.relocs
+	object.Data = bytes
 }
 
-// The symbols for the package variables.
-func (data *dataSectionT) symbols() []*emulator.ObjectSymbolT {
-	symbols := []*emulator.ObjectSymbolT{}
+// Adds the symbols for the package variables to 'object'.
+func (data *dataSectionT) addSymbols(object *emulator.ObjectT) {
 	for _, packageVar := range data.packageVars {
 		vart := packageVar.Var
-		cps.Push(&symbols, &emulator.ObjectSymbolT{
+		object.AddSymbol(&emulator.ObjectSymbolT{
 			Name:    objectSymbol(vart.Flags["object"].(types.Object)),
 			Section: emulator.DataSection,
 			Value:   uint64(data.varOffsets[vart]),
@@ -173,5 +187,4 @@ func (data *dataSectionT) symbols() []*emulator.ObjectSymbolT {
 			Type:    elf.STT_OBJECT,
 		})
 	}
-	return symbols
 }
