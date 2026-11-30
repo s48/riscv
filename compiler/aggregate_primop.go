@@ -293,7 +293,13 @@ func (primop *defaultValuePrimopT) ToCps(
 	if isAggregate(nativeType) {
 		call = cps.MakeCall(cps.LookupPrimop("new"), resultVars)
 	} else {
-		value := cps.MakeLiteral(int64(0), nativeType)
+		// A bool's literal is a constant.Bool; an integer 0 would be
+		// rejected wherever the literal is used as a bool.
+		var zero any = int64(0)
+		if nativeType == theBoolType {
+			zero = constant.MakeBool(false)
+		}
+		value := cps.MakeLiteral(zero, nativeType)
 		call = cps.MakeCall(cps.LookupPrimop("let"), resultVars, value)
 	}
 	calls.AppendCall(call)

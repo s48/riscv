@@ -1156,3 +1156,99 @@ skip:
 	print(i)
 	return 0
 }
+
+// Named results are local variables that start at zero.  A bare
+// return returns their values; an explicit one returns its own.
+type namedPairT struct {
+	a int
+	b int
+}
+
+func namedDivmod(x int, y int) (q int, r int) {
+	q = x / y
+	r = x % y
+	return
+}
+
+func namedExplicit(x int) (a int, b int) {
+	a = 100
+	return x, x + 1
+}
+
+func namedZero(x int) (n int, ok bool, s []int) {
+	if x < 0 {
+		n = 1
+	}
+	return
+}
+
+func namedBlank(x int) (_ int, y int) {
+	y = x * 3
+	return
+}
+
+func namedAggregate(x int) (p namedPairT, a [3]int) {
+	p.a = x
+	p.b = 2 * x
+	a[2] = 7
+	return
+}
+
+func namedEarly(x int) (found int) {
+	for i := range 10 {
+		found = i
+		if i == x {
+			return
+		}
+	}
+	found = -1
+	return
+}
+
+func namedCaptured(x int) (total int) {
+	add := func(k int) { total += k }
+	add(x)
+	add(10)
+	return
+}
+
+func namedResults(n int) int {
+	q, r := namedDivmod(17, n)
+	print(q)
+	print(r)
+	a, b := namedExplicit(n)
+	print(a + b)
+	z, ok, s := namedZero(n)
+	print(z)
+	if !ok && s == nil {
+		print(1)
+	}
+	_, y := namedBlank(n)
+	print(y)
+	p, arr := namedAggregate(n)
+	print(p.a + p.b + arr[2])
+	print(namedEarly(n))
+	print(namedEarly(20))
+	print(namedCaptured(n))
+	f := func(k int) (m int) {
+		m = k * k
+		return
+	}
+	print(f(n))
+	return 0
+}
+
+// A bool declared without a value is false.  Its zero value used to be
+// the integer literal 0, which failed to compile.
+func boolDefault(n int) int {
+	var ok bool
+	if !ok {
+		print(1)
+	}
+	var flags [2]bool
+	flags[1] = n == 5
+	if !flags[0] && flags[1] {
+		print(2)
+	}
+	return 0
+}
