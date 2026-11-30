@@ -29,6 +29,8 @@ var tests = []*testT{
 	{"recursive", []uint64{5}, []uint64{120, 720}, 0},
 	{"manyCalls", []uint64{7, 3}, []uint64{2, 1, 73, 140, 597, 720}, 0},
 	{"pressure", []uint64{5, 4}, []uint64{199, 204}, 0},
+	{"args40", []uint64{5}, []uint64{21320, 25420}, 0},
+	{"manyArgs", []uint64{5}, []uint64{385, 285, 68, 13, 58, 70, 212, 305, 18, 29}, 0},
 	{"cells", []uint64{5, 4}, []uint64{24}, 0},
 	{"array", []uint64{1}, []uint64{20}, 0},
 	{"arrayNarrow", []uint64{1}, []uint64{uint64(-56 & 0xFFFFFFFFFFFFFFFF), 200, uint64(-1 & 0xFFFFFFFFFFFFFFFF), 65535, uint64(-100000 & 0xFFFFFFFFFFFFFFFF), 4000000000}, 0},

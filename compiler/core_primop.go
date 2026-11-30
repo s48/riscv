@@ -43,19 +43,33 @@ func makeCodeGenerator() *codeGeneratorT {
 	return &codeGeneratorT{routines: map[string]bool{}}
 }
 
-// The frame has the spill slots, if there are any, one more for use by
-// parallelMove, and the callee-saved registers that the procedure uses.
+// The frame has, from the bottom up, the outgoing area, the spill
+// slots, if there are any, one more for use by parallelMove, and the
+// callee-saved registers that the procedure uses.
+//
+// The outgoing area holds the arguments and results of the procedure's
+// calls that are not passed in a0-a7, so it is as large as the most that
+// any one call needs (see passOnStack).
 type frameT struct {
 	size        int // in bytes, zero if there is no frame
+	outgoing    int // in bytes
 	scratchSlot int
 	saved       []cps.RegisterT
 	savedSlot   int // slot of the first saved register
 }
 
-// The entry point never returns, so it doesn't need to save registers.
-func (generator *codeGeneratorT) setProc(proc *cps.CallNodeT, isEntry bool) {
+// The byte offset of a slot from the bottom of the frame.
+func (frame *frameT) slotOffset(slot int) int {
+	return frame.outgoing + slot*8
+}
+
+// 'outgoing' is the size in bytes of the procedure's outgoing area (see
+// passOnStack).  The entry point never returns, so it doesn't need to
+// save registers.
+func (generator *codeGeneratorT) setProc(proc *cps.CallNodeT, outgoing int, isEntry bool) {
 	allocation := generator.allocation.Frames[proc]
 	frame := &frameT{
+		outgoing:    outgoing,
 		scratchSlot: allocation.NumSlots,
 		savedSlot:   allocation.NumSlots,
 	}
@@ -69,8 +83,9 @@ func (generator *codeGeneratorT) setProc(proc *cps.CallNodeT, isEntry bool) {
 			}
 		}
 	}
-	if 0 < allocation.NumSlots || 0 < len(frame.saved) {
-		frame.size = ((frame.savedSlot+len(frame.saved))*8 + 15) &^ 15 // keep the stack aligned
+	if 0 < frame.outgoing || 0 < allocation.NumSlots || 0 < len(frame.saved) {
+		// keep the stack aligned
+		frame.size = (frame.slotOffset(frame.savedSlot+len(frame.saved)) + 15) &^ 15
 	}
 	generator.frame = frame
 }
@@ -182,7 +197,8 @@ func init() {
 
 type procLambdaPrimopT struct{ cps.ProcLambdaPrimopT }
 
-// The continuation is in ra and the arguments in a0-a7.
+// The continuation is in ra and the arguments in a0-a7.  passOnStack
+// has removed any others, which are on the stack.
 func (primop *procLambdaPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
 	outputs := make(regUsesT, len(call.Outputs))
 	outputs[0] = contOut
@@ -191,13 +207,14 @@ func (primop *procLambdaPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, r
 	}
 	return nil, outputs
 }
+
 func (primop *procLambdaPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {
 	frame := insts.frame
 	if frame.size != 0 {
 		insts.addImm(rStack, rStack, -frame.size)
 	}
 	for i, register := range frame.saved {
-		insts.store(register, rStack, (frame.savedSlot+i)*8)
+		insts.store(register, rStack, frame.slotOffset(frame.savedSlot+i))
 	}
 }
 
@@ -209,10 +226,7 @@ type procCallPrimopT struct{ cps.ProcCallPrimopT }
 // to its closure, which is passed in a0, before the arguments.
 func (primop *procCallPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
 	inputs := make(regUsesT, len(call.Inputs))
-	first := 1 // the first input in a register
-	if knownProc(call) == nil {
-		first = 0
-	}
+	first := procCallFirstArg(call)
 	for i := range inputs[first:] {
 		inputs[first+i] = argSpec(i, cps.EarlyRegUse)
 	}
@@ -223,24 +237,32 @@ func (primop *procCallPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, reg
 	return inputs, outputs
 }
 
+// The index of a procCall's first argument, after the procedure if it
+// is known, which is not passed.
+func procCallFirstArg(call *cps.CallNodeT) int {
+	if knownProc(call) == nil {
+		return 0
+	}
+	return 1
+}
+
 type returnPrimopT struct{ cps.ReturnPrimopT }
 
 func (primop *returnPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
 	inputs := make(regUsesT, len(call.Inputs))
-	tuple := call.InputVariable(0).Type.(*nativeTupleT)
 	inputs[0] = contIn // return pointer
-	for i := range tuple.contents {
+	for i := range inputs[1:] {
 		inputs[i+1] = argSpec(i, cps.EarlyRegUse)
 	}
 	return inputs, nil
 }
 
-// The return values and the continuation have already been moved to a0-a7
-// and ra.
+// The return values and the continuation have already been moved to
+// a0-a7 and ra, and any others stored by passOnStack's calls.
 func (primop *returnPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {
 	frame := insts.frame
 	for i, register := range frame.saved {
-		insts.load(rStack, (frame.savedSlot+i)*8, register)
+		insts.load(rStack, frame.slotOffset(frame.savedSlot+i), register)
 	}
 	if frame.size != 0 {
 		insts.addImm(rStack, rStack, frame.size)
@@ -256,6 +278,9 @@ func (primop *procCallPrimopT) ClobberedRegisters(call *cps.CallNodeT) []cps.Reg
 // 'jal' to a known procedure is filled in once the code for all
 // procedures has been laid out.  A procedure value's closure, in a0,
 // has its code pointer first.
+// Any other arguments have been stored, and any other results are
+// loaded, by passOnStack's calls.  The arguments that are in registers
+// start at procCallFirstArg.
 func (primop *procCallPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {
 	proc := knownProc(call)
 	if proc == nil {
@@ -806,14 +831,14 @@ func (insts *riscvInstsT) moveLocation(from cps.RegLocationT, to cps.RegLocation
 		insts.loadConstant(from.Constant, to.Register)
 	} else if from.Constant != nil {
 		insts.loadConstant(from.Constant, rTemp)
-		insts.store(rTemp, rStack, to.Slot*8)
+		insts.store(rTemp, rStack, insts.frame.slotOffset(to.Slot))
 	} else if from.Register != nil {
-		insts.store(from.Register, rStack, to.Slot*8)
+		insts.store(from.Register, rStack, insts.frame.slotOffset(to.Slot))
 	} else if to.Register != nil {
-		insts.load(rStack, from.Slot*8, to.Register)
+		insts.load(rStack, insts.frame.slotOffset(from.Slot), to.Register)
 	} else {
-		insts.load(rStack, from.Slot*8, rTemp)
-		insts.store(rTemp, rStack, to.Slot*8)
+		insts.load(rStack, insts.frame.slotOffset(from.Slot), rTemp)
+		insts.store(rTemp, rStack, insts.frame.slotOffset(to.Slot))
 	}
 }
 

@@ -119,7 +119,15 @@ func init() {
 	rArg7 = reg(17)
 }
 
+// The byte offset of the i'th argument or result of a procedure, which
+// is passed on the stack, from the bottom of the caller's frame.
+func stackArgOffset(i int) int {
+	return (i - numArgRegs) * 8
+}
+
 // Specs for values that are passed in a0-a7, with continuations in ra.
+// Any others are passed on the stack, and passOnStack removes them from
+// procedure calls, returns, and parameters.
 func argSpec(i int, phase int) *cps.RegUseSpecT {
 	if numArgRegs <= i {
 		panic("too many arguments or return values, only 8 are supported")

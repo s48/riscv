@@ -650,3 +650,68 @@ func cells(x int, y int) int {
 	print(*z)
 	return 0
 }
+
+// Calls and returns with arguments and results that do not fit in
+// a0-a7 pass the rest on the stack.  A package procedure's closure is
+// in a0, so sum10's last three arguments are on the stack.
+func sum10(a int, b int, c int, d int, e int, f int, g int, h int, i int, j int) int {
+	return a + 2*b + 3*c + 4*d + 5*e + 6*f + 7*g + 8*h + 9*i + 10*j
+}
+
+// Nine results, the ninth on the stack.
+func nine(x int) (int, int, int, int, int, int, int, int, int) {
+	return x, x + 1, x + 2, x + 3, x + 4, x + 5, x + 6, x + 7, x + 8
+}
+
+// Recursion with stack arguments: each call's arguments must not be
+// overwritten by the calls it makes.
+func stackRecur(n int, a int, b int, c int, d int, e int, f int, g int, h int, i int) int {
+	if n == 0 {
+		return a + b + c + d + e + f + g + h + i
+	}
+	return stackRecur(n-1, a, b, c, d, e, f, g, h, i+n) + i
+}
+
+type manyT struct {
+	base int
+}
+
+// A method, with its receiver in a0 and eight more arguments, so the
+// last is on the stack.
+func (m *manyT) weigh(a int, b int, c int, d int, e int, f int, g int, h int) int {
+	return m.base + a + b + c + d + e + f + g + 100*h
+}
+
+func manyArgs(x int) int {
+	print(sum10(1, 2, 3, 4, 5, 6, 7, 8, 9, 10))
+	print(sum10(x, x, x, x, x, x, x, x, x, x+1))
+	r0, r1, r2, r3, r4, r5, r6, r7, r8 := nine(x)
+	print(r0 + r1 + r2 + r3 + r4 + r5 + r6 + r7)
+	print(r8)
+	_, _, _, _, _, _, _, _, s8 := nine(10 * x)
+	print(s8)
+	print(stackRecur(3, 1, 2, 3, 4, 5, 6, 7, 8, x))
+	mv := manyT{base: x}
+	m := &mv
+	print(m.weigh(1, 1, 1, 1, 1, 1, 1, 2))
+	w := m.weigh
+	print(w(0, 0, 0, 0, 0, 0, 0, 3))
+	add := func(a int, b int, c int, d int, e int, f int, g int, h int, i int) int {
+		return a + b + c + d + e + f + g + h + i*x
+	}
+	print(add(1, 1, 1, 1, 1, 1, 1, 1, 2))
+	s := sum10
+	print(s(0, 0, 0, 0, 0, 0, 0, 0, 1, 2))
+	return 0
+}
+
+// Forty arguments, 33 of them on the stack.
+func sum40(a0 int, a1 int, a2 int, a3 int, a4 int, a5 int, a6 int, a7 int, a8 int, a9 int, a10 int, a11 int, a12 int, a13 int, a14 int, a15 int, a16 int, a17 int, a18 int, a19 int, a20 int, a21 int, a22 int, a23 int, a24 int, a25 int, a26 int, a27 int, a28 int, a29 int, a30 int, a31 int, a32 int, a33 int, a34 int, a35 int, a36 int, a37 int, a38 int, a39 int) int {
+	return 1*a0 + 2*a1 + 3*a2 + 4*a3 + 5*a4 + 6*a5 + 7*a6 + 8*a7 + 9*a8 + 10*a9 + 11*a10 + 12*a11 + 13*a12 + 14*a13 + 15*a14 + 16*a15 + 17*a16 + 18*a17 + 19*a18 + 20*a19 + 21*a20 + 22*a21 + 23*a22 + 24*a23 + 25*a24 + 26*a25 + 27*a26 + 28*a27 + 29*a28 + 30*a29 + 31*a30 + 32*a31 + 33*a32 + 34*a33 + 35*a34 + 36*a35 + 37*a36 + 38*a37 + 39*a38 + 40*a39
+}
+
+func args40(x int) int {
+	print(sum40(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39))
+	print(sum40(x+0, x+1, x+2, x+3, x+4, x+5, x+6, x+7, x+8, x+9, x+10, x+11, x+12, x+13, x+14, x+15, x+16, x+17, x+18, x+19, x+20, x+21, x+22, x+23, x+24, x+25, x+26, x+27, x+28, x+29, x+30, x+31, x+32, x+33, x+34, x+35, x+36, x+37, x+38, x+39))
+	return 0
+}

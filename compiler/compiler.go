@@ -201,6 +201,10 @@ func (module *moduleT) generateProcs() {
 		vart := module.funcVars[i]
 		cps.ConvertPackageProc(val, vart, closureTypesT{})
 		procs := cps.ConvertClosures(val, closureTypesT{})
+		outgoing := map[*cps.CallNodeT]int{} // the sizes of their outgoing areas
+		for _, proc := range procs {
+			outgoing[proc] = passOnStack(proc)
+		}
 		cps.CheckNode(val)
 		if debug.Contains("preregister") {
 			fmt.Printf("%s before register allocation ================", vart.Name)
@@ -217,7 +221,7 @@ func (module *moduleT) generateProcs() {
 				module.instCount += methodEntrySize
 			}
 			module.procOffsets[proc] = module.instCount
-			generator.setProc(proc, proc == module.entryPoint)
+			generator.setProc(proc, outgoing[proc], proc == module.entryPoint)
 			for _, block := range cps.Assemble(proc, generator) {
 				cps.Push(&module.codeBlocks, block)
 				cps.Push(&module.blockOffsets, module.instCount+block.Offset())
