@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"go/constant"
 	"go/token"
+	"math"
 	"math/bits"
 	"slices"
 
@@ -321,7 +322,7 @@ func (ifPrimopT) generateJump(
 	offsets []int,
 	jumpSize int,
 ) {
-	branch(insts, call.Inputs[0], r0, offset, offsets, 0x1, 0x0) // bne, beq
+	branch(insts, call.Inputs[0], r0, offset, offsets, jumpSize, 0x1, 0x0) // bne, beq
 }
 
 type letPrimopT struct{ cps.LetPrimopT }
@@ -554,7 +555,7 @@ func (ifLtPrimopT) generateJump(
 	jumpSize int,
 ) {
 	if isStringCompare(call) {
-		branch(insts, reg(10), r0, offset, offsets, 0x4, 0x5) // blt, bge: a0 < 0
+		branch(insts, reg(10), r0, offset, offsets, jumpSize, 0x4, 0x5) // blt, bge: a0 < 0
 	} else if isSignedType(nodeType(call.Inputs[0])) {
 		branchGenerateJump(insts, call, offset, offsets, jumpSize, 0x4, 0x5) // blt, bge
 	} else {
@@ -596,18 +597,48 @@ func (ifEqPrimopT) generateJump(
 	jumpSize int,
 ) {
 	if isStringCompare(call) {
-		branch(insts, reg(10), r0, offset, offsets, 0x0, 0x1) // beq, bne: a0 == 0
+		branch(insts, reg(10), r0, offset, offsets, jumpSize, 0x0, 0x1) // beq, bne: a0 == 0
 		return
 	}
 	branchGenerateJump(insts, call, offset, offsets, jumpSize, 0x0, 0x1)
 }
 
+// A conditional branch's offset is 13 bits, signed, so it reaches
+// targets less than this many bytes away, forward or back.  A jal
+// reaches 1 MB.
+const branchReach = 4096
+
+// Whether a conditional branch at instruction 'offset' reaches the
+// instruction at 'target'.  A target of math.MaxInt is not yet known,
+// which assembling's first, upper-bound, pass gives.  The blocks only
+// shrink after that, so a branch that reaches its target in the second
+// pass also reaches it in the final layout.
+func branchReaches(offset int, target int) bool {
+	if target == math.MaxInt {
+		return false
+	}
+	distance := (target - offset) * 4
+	return -branchReach <= distance && distance < branchReach
+}
+
+// One instruction if one arm falls through and the branch reaches the
+// other, and one more for each arm that needs a jal to reach it.
 func branchJumpSize(call *cps.CallNodeT, offset int, offsets []int) int {
 	if offsets[0] == 0 || offsets[1] == 0 {
-		return 1 // one arm is a fall through, so just a branch
-	} else {
-		return 2 // branch plus jump
+		// One arm is a fall through.
+		target := offsets[0]
+		if target == 0 {
+			target = offsets[1]
+		}
+		if branchReaches(offset, target) {
+			return 1 // just a branch
+		}
+		return 2 // a branch over a jump
 	}
+	if branchReaches(offset, offsets[0]) {
+		return 2 // a branch and a jump
+	}
+	return 3 // a branch over a jump, and a jump
 }
 
 func branchGenerateJump(
@@ -619,29 +650,51 @@ func branchGenerateJump(
 	imm3Forward uint32,
 	imm3Reverse uint32,
 ) {
-	branch(insts, call.Inputs[0], call.Inputs[1], offset, offsets, imm3Forward, imm3Reverse)
+	branch(insts, call.Inputs[0], call.Inputs[1], offset, offsets, jumpSize, imm3Forward, imm3Reverse)
 }
 
 // Branches to the first of 'offsets' if the comparison of x and y that
 // imm3Forward selects is true, and to the second if it is not.  An
 // offset of 0 is the next instruction, which needs no branch or jump.
-// imm3Reverse is the opposite comparison.
+// imm3Reverse is the opposite comparison.  jumpSize, from
+// branchJumpSize, says whether a target is too far for a branch, in
+// which case a branch with the opposite comparison skips over a jal to
+// it.
 func branch(
 	insts *riscvInstsT,
 	x any,
 	y any,
 	offset int,
 	offsets []int,
+	jumpSize int,
 	imm3Forward uint32,
 	imm3Reverse uint32,
 ) {
+	// A jal at instruction 'at' to 'target'.
+	jump := func(at int, target int) {
+		insts.jFormat((target-at)*4, r0, 0x6f)
+	}
 	if offsets[0] == 0 {
-		insts.bFormat((offsets[1]-offset)*4, y, x, imm3Reverse, 0x63)
-	} else {
-		insts.bFormat((offsets[0]-offset)*4, y, x, imm3Forward, 0x63)
-		if offsets[1] != 0 {
-			insts.jFormat((offsets[1]-(offset+1))*4, r0, 0x6f)
+		if jumpSize == 1 {
+			insts.bFormat((offsets[1]-offset)*4, y, x, imm3Reverse, 0x63)
+		} else {
+			insts.bFormat(8, y, x, imm3Forward, 0x63) // skip the jal
+			jump(offset+1, offsets[1])
 		}
+	} else if offsets[1] == 0 {
+		if jumpSize == 1 {
+			insts.bFormat((offsets[0]-offset)*4, y, x, imm3Forward, 0x63)
+		} else {
+			insts.bFormat(8, y, x, imm3Reverse, 0x63) // skip the jal
+			jump(offset+1, offsets[0])
+		}
+	} else if jumpSize == 2 {
+		insts.bFormat((offsets[0]-offset)*4, y, x, imm3Forward, 0x63)
+		jump(offset+1, offsets[1])
+	} else {
+		insts.bFormat(8, y, x, imm3Reverse, 0x63) // skip the first jal
+		jump(offset+1, offsets[0])
+		jump(offset+2, offsets[1])
 	}
 }
 
