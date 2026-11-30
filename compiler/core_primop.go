@@ -16,15 +16,15 @@ import (
 type instT struct {
 	bits    uint32
 	pos     token.Pos
-	callTo  *cps.CallNodeT // procedure for a 'jal' that has to be filled in
-	routine string         // library routine for a 'jal' that has to be filled in
-	data    []byte         // a template for an 'auipc', 'addi' pair to fill in
+	callTo  *codeTargetT // procedure for a call that has to be filled in
+	routine string       // library routine for a 'jal' that has to be filled in
+	data    []byte       // a template for an 'auipc', 'addi' pair to fill in
 	// a package variable for an 'auipc', 'addi' pair to fill in
 	variable *cps.VariableT
 	// a string literal for an 'auipc', 'addi' pair to fill in
 	isString    bool
 	stringValue string
-	codeOf      *cps.CallNodeT // procedure for an 'auipc', 'addi' pair to fill in
+	codeOf      *codeTargetT // procedure for an 'auipc', 'addi' pair to fill in
 	// the offset in bytes from the start of codeOf's code
 	codeOffset int
 }
@@ -98,7 +98,7 @@ func (generator *codeGeneratorT) GenerateCall(call *cps.CallNodeT) ([]instT, int
 	generator.usesHeap = generator.usesHeap || insts.usesHeap
 	result := addSource(insts.instructions, call.Source())
 	if insts.callTo != nil {
-		result[len(result)-1].callTo = insts.callTo
+		result[insts.callAt].callTo = insts.callTo
 	}
 	if insts.routine != "" {
 		result[len(result)-1].routine = insts.routine
@@ -271,13 +271,13 @@ func (primop *procCallPrimopT) ClobberedRegisters(call *cps.CallNodeT) []cps.Reg
 	return callerSaved
 }
 
-// The arguments have already been moved to a0-a7.  The offset in the
-// 'jal' to a known procedure is filled in once the code for all
-// procedures has been laid out.  A procedure value's closure, in a0,
-// has its code pointer first.
-// Any other arguments have been stored, and any other results are
-// loaded, by passOnStack's calls.  The arguments that are in registers
-// start at procCallFirstArg.
+// The arguments have already been moved to a0-a7, and any others
+// stored, and any results after the first eight are loaded, by
+// passOnStack's calls.  A known procedure in this module is called with
+// a 'jal', whose offset is filled in once the code has been laid out.
+// One in another object is called with an 'auipc' and a 'jalr', which
+// the linker fills in, as a 'jal' reaches only a megabyte.  A procedure
+// value's closure, in a0, has its code pointer first.
 func (primop *procCallPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {
 	proc := knownProc(call)
 	if proc == nil {
@@ -285,8 +285,14 @@ func (primop *procCallPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT)
 		insts.iFormat(0, rTemp, 0, rReturn, 0x67) // jalr ra, 0(t0)
 		return
 	}
-	insts.jFormat(0, rReturn, 0x6f)
+	insts.callAt = len(insts.instructions)
 	insts.callTo = proc
+	if proc.proc != nil {
+		insts.jFormat(0, rReturn, 0x6f) // jal ra
+	} else {
+		insts.auipc(0, rReturn)
+		insts.iFormat(0, rReturn, 0, rReturn, 0x67) // jalr ra, 0(ra)
+	}
 }
 
 type jumpLambdaPrimopT struct{ cps.JumpLambdaPrimopT }

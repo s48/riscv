@@ -9,9 +9,12 @@ import (
 	"flag"
 	"fmt"
 	"go/token"
+	"go/types"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/s48/riscv/emulator"
@@ -80,20 +83,27 @@ func (module *moduleT) writeWords(name string, at int, words []uint32) {
 func (module *moduleT) writeInsts(insts []instT, at int) int {
 	addiBits := uint32(0) // for the addi after an auipc that has been filled in
 	for j, inst := range insts {
-		if inst.callTo != nil {
+		if inst.callTo != nil && inst.callTo.proc != nil {
 			// Fill in the offset to the called procedure.
 			jal := &riscvInstsT{}
-			jal.jFormat(module.procOffsets[inst.callTo]*4-at, rReturn, 0x6f)
+			jal.jFormat(module.procOffsets[inst.callTo.proc]*4-at, rReturn, 0x6f)
 			inst.bits = jal.instructions[0]
+		} else if inst.callTo != nil {
+			// The auipc and jalr of a call to another object.
+			cps.Push(&module.object.TextRelocs, &emulator.RelocT{
+				Offset: uint64(at),
+				Type:   elf.R_RISCV_CALL_PLT,
+				Symbol: module.external(inst.callTo.symbol),
+			})
 		}
 		if inst.routine != "" {
 			jal := &riscvInstsT{}
 			jal.jFormat(module.routineOffsets[inst.routine]*4-at, rReturn, 0x6f)
 			inst.bits = jal.instructions[0]
 		}
-		target, inData, isAddress := module.addressTarget(inst)
-		if isAddress && inData {
-			module.relocateDataAddress(at, target)
+		symbol, target, isAddress := module.addressTarget(inst)
+		if isAddress && symbol != "" {
+			module.relocateAddress(at, symbol, target)
 		} else if isAddress {
 			// Fill in the auipc and the addi after it.
 			inst.bits, addiBits = dataAddress(inst.bits, insts[j+1].bits, target-at)
@@ -111,26 +121,41 @@ func (module *moduleT) writeInsts(insts []instT, at int) int {
 	return at
 }
 
-// If 'inst' is an auipc that loads an address, returns the address's
-// byte offset and whether it is in .data: that of a template, of a
-// package variable, or of a string literal's record, or, in .text, of a
-// place in a procedure's code.
-func (module *moduleT) addressTarget(inst instT) (int, bool, bool) {
+// If 'inst' is an auipc that loads an address, returns the address as a
+// symbol and a byte offset from it: .data, for a template, a package
+// variable, or a string literal's record, or the symbol of a variable or
+// procedure in another object.  An address in this module's .text, a
+// place in a procedure's code, has no symbol, and the offset is from the
+// start of .text.
+func (module *moduleT) addressTarget(inst instT) (string, int, bool) {
 	if inst.data != nil {
-		return module.dataOffsets[string(inst.data)], true, true
+		return ".data", module.dataOffsets[string(inst.data)], true
 	} else if inst.variable != nil {
-		return module.varOffsets[inst.variable], true, true
+		offset, found := module.varOffsets[inst.variable]
+		if !found {
+			return module.external(objectSymbol(inst.variable.Flags["object"].(types.Object))), 0, true
+		}
+		return ".data", offset, true
 	} else if inst.isString {
-		return module.stringOffsets[inst.stringValue], true, true
+		return ".data", module.stringOffsets[inst.stringValue], true
+	} else if inst.codeOf != nil && inst.codeOf.proc == nil {
+		return module.external(inst.codeOf.symbol), inst.codeOffset, true
 	} else if inst.codeOf != nil {
-		return module.procOffsets[inst.codeOf]*4 + inst.codeOffset, false, true
+		return "", module.procOffsets[inst.codeOf.proc]*4 + inst.codeOffset, true
 	}
-	return 0, false, false
+	return "", 0, false
+}
+
+// Notes that 'symbol' is in another object, so that the object has it as
+// an undefined symbol, and returns it.
+func (module *moduleT) external(symbol string) string {
+	module.externals[symbol] = true
+	return symbol
 }
 
 // Adds the relocations for the auipc at 'at' in .text, and the addi
-// after it, which load the address 'target' bytes into .data.
-func (module *moduleT) relocateDataAddress(at int, target int) {
+// after it, which load the address 'target' bytes from 'symbol'.
+func (module *moduleT) relocateAddress(at int, symbol string, target int) {
 	object := module.object
 	label := fmt.Sprintf(".Lpcrel%d", len(object.TextRelocs))
 	cps.Push(&object.Symbols, &emulator.ObjectSymbolT{
@@ -142,7 +167,7 @@ func (module *moduleT) relocateDataAddress(at int, target int) {
 	cps.Push(&object.TextRelocs, &emulator.RelocT{
 		Offset: uint64(at),
 		Type:   elf.R_RISCV_PCREL_HI20,
-		Symbol: ".data",
+		Symbol: symbol,
 		Addend: int64(target),
 	})
 	cps.Push(&object.TextRelocs, &emulator.RelocT{
@@ -182,24 +207,33 @@ func (module *moduleT) putData(at int, data []byte) {
 	}
 }
 
-// Adds symbols for the package procedures and variables, and local ones
-// for the library routines, which make listings of the object easier to
+// Adds symbols for the package procedures and variables, undefined ones
+// for those in other objects that are referred to, and local ones for
+// the library routines, which make listings of the object easier to
 // read.
 func (module *moduleT) addSymbols() {
 	object := module.object
 	for i, val := range module.funcVals {
+		vart := module.funcVars[i]
 		cps.Push(&object.Symbols, &emulator.ObjectSymbolT{
-			Name:    module.symbolName(val.Name),
+			Name:    module.procSymbol(vart, val),
 			Section: emulator.TextSection,
 			Value:   uint64(module.procOffsets[val] * 4),
-			Global:  i == 0 || token.IsExported(module.funcVars[i].Name),
+			Global:  val == module.entryPoint || token.IsExported(vart.Name),
 			Type:    elf.STT_FUNC,
+		})
+	}
+	for _, name := range slices.Sorted(maps.Keys(module.externals)) {
+		cps.Push(&object.Symbols, &emulator.ObjectSymbolT{
+			Name:    name,
+			Section: emulator.UndefinedSection,
+			Global:  true,
 		})
 	}
 	for _, packageVar := range module.packageVars {
 		vart := packageVar.Var
 		cps.Push(&object.Symbols, &emulator.ObjectSymbolT{
-			Name:    module.symbolName(vart.Name),
+			Name:    objectSymbol(vart.Flags["object"].(types.Object)),
 			Section: emulator.DataSection,
 			Value:   uint64(module.varOffsets[vart]),
 			Size:    uint64(len(module.varData[vart])),
@@ -217,11 +251,34 @@ func (module *moduleT) addSymbols() {
 	}
 }
 
-// The symbol for 'name', which is a package procedure's name, such as
-// 'f', 'T.m', or '(*T).m', or a package variable's.  The package is
-// named by its import path, as package names are not unique.
-func (module *moduleT) symbolName(name string) string {
-	return pathToPrefix(module.packagePath) + "." + name
+// The symbol of a package procedure or variable, which is named by its
+// package's import path, as package names are not unique, and its name,
+// or, for a method, its type's name and its name.  Every object that
+// defines or refers to it must name it the same way, so this comes from
+// its types.Object, not from the name the front end gives its lambda.
+func objectSymbol(obj types.Object) string {
+	name := obj.Name()
+	function, isFunction := obj.(*types.Func)
+	if isFunction && function.Signature().Recv() != nil {
+		recvType := function.Signature().Recv().Type()
+		pointer, isPointer := recvType.(*types.Pointer)
+		if isPointer {
+			recvType = pointer.Elem()
+		}
+		name = recvType.(*types.Named).Obj().Name() + "." + name
+	}
+	return pathToPrefix(obj.Pkg().Path()) + "." + name
+}
+
+// The symbol of the package procedure 'val', bound to 'vart'.  Those that
+// the front end makes, such as the forwarders for method expressions,
+// have no types.Object, and are local to the module.
+func (module *moduleT) procSymbol(vart *cps.VariableT, val *cps.CallNodeT) string {
+	obj, hasObject := vart.Flags["object"].(types.Object)
+	if hasObject {
+		return objectSymbol(obj)
+	}
+	return pathToPrefix(module.packagePath) + "." + val.Name
 }
 
 // The import path 'path' as the prefix of its package's symbols, escaped
@@ -243,11 +300,12 @@ func pathToPrefix(path string) string {
 	return result.String()
 }
 
-// Writes the module and the runtime as objects, links them with GNU ld,
-// and returns a CPU with the executable loaded.  The objects and the
-// executable are in a temporary directory, or in the -objdir directory,
-// and the executable is copied to 'executableName' if that is not empty.
-func (module *moduleT) link(executableName string) *emulator.CpuT {
+// Writes the packages' objects and the runtime, whose _start calls
+// 'entry', links them with GNU ld, and returns a CPU with the executable
+// loaded.  The objects and the executable are in a temporary directory,
+// or in the -objdir directory, and the executable is copied to
+// 'executableName' if that is not empty.
+func link(objects []*emulator.ObjectT, entry string, executableName string) *emulator.CpuT {
 	dir := *objectDir
 	if dir != "" {
 		err := os.MkdirAll(dir, 0755)
@@ -262,13 +320,11 @@ func (module *moduleT) link(executableName string) *emulator.CpuT {
 		defer os.RemoveAll(temp)
 		dir = temp
 	}
-	moduleFile := filepath.Join(dir, "module.o")
 	runtimeFile := filepath.Join(dir, "runtime.o")
 	scriptFile := filepath.Join(dir, "link.ld")
 	executable := filepath.Join(dir, "program")
-	entry := module.symbolName(module.entryPoint.Name)
+	files := []string{runtimeFile}
 	for _, err := range []error{
-		emulator.WriteElfObject(module.object, moduleFile),
 		emulator.WriteElfObject(runtimeObject(entry), runtimeFile),
 		os.WriteFile(scriptFile, []byte(linkerScript), 0644),
 	} {
@@ -276,8 +332,16 @@ func (module *moduleT) link(executableName string) *emulator.CpuT {
 			panicf("writing for the linker: %s", err)
 		}
 	}
-	command := exec.Command(*linker, "-T", scriptFile, "-o", executable, runtimeFile, moduleFile)
-	output, err := command.CombinedOutput()
+	for i, object := range objects {
+		file := filepath.Join(dir, fmt.Sprintf("package%d.o", i))
+		err := emulator.WriteElfObject(object, file)
+		if err != nil {
+			panicf("writing for the linker: %s", err)
+		}
+		files = append(files, file)
+	}
+	args := append([]string{"-T", scriptFile, "-o", executable}, files...)
+	output, err := exec.Command(*linker, args...).CombinedOutput()
 	if err != nil {
 		panicf("linking failed: %s\n%s", err, output)
 	}

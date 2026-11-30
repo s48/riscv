@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"go/constant"
 	"go/token"
+	"go/types"
 	"strings"
 
 	"github.com/s48/riscv/emulator"
@@ -30,10 +31,11 @@ type moduleT struct {
 	debug       util.SetT[string]
 	packagePath string
 
-	// The package procedures, with the entry point first.
+	// The package procedures, with the entry point, if there is one,
+	// first.
 	funcVars   []*cps.VariableT
 	funcVals   []*cps.CallNodeT
-	entryPoint *cps.CallNodeT
+	entryPoint *cps.CallNodeT // nil for a package that is not the main one
 
 	generator    *codeGeneratorT
 	codeBlocks   []*cps.CodeBlockT[instT]
@@ -58,22 +60,50 @@ type moduleT struct {
 	varOffsets    map[*cps.VariableT]int
 	varData       map[*cps.VariableT][]byte
 
-	// The output.
+	// The output, and the symbols in other objects that it refers to.
+	externals  map[string]bool
 	object     *emulator.ObjectT
 	labels     map[uint64]string // for the listing, by offset in .text
 	dataLabels map[uint64]string // likewise in .data
 }
 
 // Compiles the package in 'sourceDir', whose entry point is the function
-// 'entryPointName', links it with the runtime, and returns a CPU with the
-// program loaded, the registers for the entry point's inputs, and the
-// number of instructions in the package's code.  The linked program is
-// written to 'executableName' if that is not empty.
+// 'entryPointName', and each package that it imports, links them with
+// the runtime, and returns a CPU with the program loaded, the registers
+// for the entry point's inputs, and the number of instructions in the
+// main package's code.  The linked program is written to
+// 'executableName' if that is not empty.
 func CompileModule(
 	sourceDir string,
 	entryPointName string,
 	executableName string,
 ) (*emulator.CpuT, []int, int) {
+	main := compilePackage(sourceDir, entryPointName)
+	objects := []*emulator.ObjectT{main.object}
+	// The imported packages, which are compiled separately, each with
+	// all of its procedures.
+	for _, pkg := range main.frontEnd.Packages[1:] {
+		imported := compilePackage(pkg.BuildPackage.Dir, "")
+		objects = append(objects, imported.object)
+	}
+	entry := main.procSymbol(main.funcVars[0], main.entryPoint)
+	cpu := link(objects, entry, executableName)
+
+	// The inputs are passed in a1-a7, after the closure in a0.  The
+	// entry point's outputs are its continuation, its closure, and its
+	// inputs.
+	inputs := make([]int, len(main.entryPoint.Outputs)-2)
+	for i := range inputs {
+		inputs[i] = emulator.Arg1 + i
+	}
+	return cpu, inputs, main.instCount
+}
+
+// Compiles the package in 'sourceDir' to an object.  If 'entryPointName'
+// is not empty the package is a program's main one, whose procedures are
+// those that the function 'entryPointName' needs.  Otherwise they are all
+// of the package's functions, which other packages may call.
+func compilePackage(sourceDir string, entryPointName string) *moduleT {
 	module := &moduleT{
 		debug:          parseDebugPhases(),
 		generator:      makeCodeGenerator(),
@@ -84,6 +114,7 @@ func CompileModule(
 		stringOffsets:  map[string]int{},
 		varOffsets:     map[*cps.VariableT]int{},
 		varData:        map[*cps.VariableT][]byte{},
+		externals:      map[string]bool{},
 		object:         &emulator.ObjectT{DataAligned: 8},
 		labels:         map[uint64]string{},
 		dataLabels:     map[uint64]string{},
@@ -96,17 +127,7 @@ func CompileModule(
 	module.writeText()
 	module.writeData()
 	module.addSymbols()
-
-	cpu := module.link(executableName)
-
-	// The inputs are passed in a1-a7, after the closure in a0.  The
-	// entry point's outputs are its continuation, its closure, and its
-	// inputs.
-	inputs := make([]int, len(module.entryPoint.Outputs)-2)
-	for i := range inputs {
-		inputs[i] = 11 + i
-	}
-	return cpu, inputs, module.instCount
+	return module
 }
 
 // Loads, type checks, and converts the module's procedures, and
@@ -123,12 +144,22 @@ func (module *moduleT) convert(sourceDir string, entryPointName string) {
 	resetTypeCache()
 
 	frontEnd.ProcessDecls()
-	entryVar := module.findEntryPoint(entryPointName)
-
-	roots := []*cps.VariableT{entryVar}
-	initVar := frontEnd.MakeInitProc()
-	if initVar != nil {
-		roots = append(roots, initVar)
+	var entryVar, initVar *cps.VariableT
+	var roots []*cps.VariableT
+	if entryPointName == "" {
+		roots = frontEnd.CompiledFuncs()
+		// Nothing runs an imported package's initialization until
+		// packages are initialized through .init_array.
+		if frontEnd.MakeInitProc() != nil {
+			panicf("initializing the imported package %s is not supported yet", module.packagePath)
+		}
+	} else {
+		entryVar = module.findEntryPoint(entryPointName)
+		roots = []*cps.VariableT{entryVar}
+		initVar = frontEnd.MakeInitProc()
+		if initVar != nil {
+			roots = append(roots, initVar)
+		}
 	}
 	funcVars, funcVals := frontEnd.ConvertFuncs(roots, module.debug.Contains("convert"))
 	if initVar != nil {
@@ -150,8 +181,10 @@ func (module *moduleT) convert(sourceDir string, entryPointName string) {
 		}
 	}
 
-	module.funcVars, module.funcVals = inlinePackageProcs(funcVars, funcVals)
-	module.entryPoint = module.funcVals[0]
+	module.funcVars, module.funcVals = inlinePackageProcs(funcVars, funcVals, entryVar)
+	if entryVar != nil {
+		module.entryPoint = module.funcVals[0]
+	}
 	packageProcs = map[*cps.VariableT]*cps.CallNodeT{}
 	for i, vart := range module.funcVars {
 		packageProcs[vart] = module.funcVals[i]
@@ -325,36 +358,61 @@ func (module *moduleT) makeLabels() {
 // procedures are not bound by 'let' or 'letrec'.
 var packageProcs map[*cps.VariableT]*cps.CallNodeT
 
+// A procedure that a call calls, or whose code it refers to, which is
+// known: either a lambda in this module or another package's procedure,
+// which is in another object and is referred to by its symbol.
+type codeTargetT struct {
+	proc   *cps.CallNodeT
+	symbol string
+}
+
 // The procedure that 'call' calls, or whose code it refers to, if it is
-// known: one bound by 'let' or 'letrec', or a package procedure.
-func knownProc(call *cps.CallNodeT) *cps.CallNodeT {
+// known: one bound by 'let' or 'letrec', or a package procedure, here or
+// in another package.
+func knownProc(call *cps.CallNodeT) *codeTargetT {
 	proc := cps.CalledLambda(call)
 	if proc != nil {
-		return proc
+		return &codeTargetT{proc: proc}
 	}
 	ref, isRef := call.Inputs[0].(*cps.ReferenceNodeT)
 	if !isRef {
 		return nil
 	}
-	return packageProcs[ref.Variable]
+	vart := ref.Variable
+	proc = packageProcs[vart]
+	if proc != nil {
+		return &codeTargetT{proc: proc}
+	}
+	if isExternalProc(vart) {
+		return &codeTargetT{symbol: objectSymbol(vart.Flags["object"].(types.Object))}
+	}
+	return nil
+}
+
+// Whether 'vart' is a procedure of another package, one that is a package
+// procedure but is not compiled here.
+func isExternalProc(vart *cps.VariableT) bool {
+	return vart.HasFlag("package") && !vart.HasFlag("packageVar") &&
+		vart.Flags["primop"] == nil && packageProcs[vart] == nil
 }
 
 // Each package procedure is compiled separately, except that an
 // unexported one, which can only be referred to from this package, is
 // erased if it is not referred to and inlined if it is called once.
-// The entry point, the first procedure, is always kept, exported or
-// not, as the tests' entry points are not.  Returns the procedures that
+// The entry point, 'entryVar', if there is one, is always kept, exported
+// or not, as the tests' entry points are not.  Returns the procedures that
 // are kept.
 func inlinePackageProcs(
 	funcVars []*cps.VariableT,
 	funcVals []*cps.CallNodeT,
+	entryVar *cps.VariableT,
 ) ([]*cps.VariableT, []*cps.CallNodeT) {
 	vars := []*cps.VariableT{}
 	vals := []*cps.CallNodeT{}
 	inlined := false
 	for i, vart := range funcVars {
 		val := funcVals[i]
-		if 0 < i && !token.IsExported(vart.Name) {
+		if vart != entryVar && !token.IsExported(vart.Name) {
 			if len(vart.Refs) == 0 {
 				cps.Erase(val)
 				continue

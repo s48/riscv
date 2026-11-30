@@ -187,6 +187,12 @@ var varTests = []*testT{
 	{"packageVars", []uint64{5}, []uint64{0, 7, uint64(-3 & 0xFFFFFFFFFFFFFFFF), 1, 22, 32, 80, 8, 11, 14, 25, 1, 2, 40, 10, 0, 100}, 0},
 }
 
+// Tests in multitests of programs of more than one package, which are
+// compiled separately and linked.
+var multiTests = []*testT{
+	{"crossCalls", []uint64{5}, []uint64{10, 10, 21, 22, 9, 6, 9, 6, 385}, 0},
+}
+
 // Tests for the known bugs in bug.go.  These are run only when asked
 // for by name with -test.  When a bug is fixed, its test moves to
 // regression.go and its entry to the table above.
@@ -207,18 +213,21 @@ var trapTests = []*testT{
 	{"makeNegative", []uint64{uint64(-1 & 0xFFFFFFFFFFFFFFFF)}, []uint64{0}, 0},
 }
 
-// Tests in error.go of programs that must fail to compile.  Each test
+// Tests of programs that must fail to compile, most of them in error.go.  Each test
 // passes if compiling it panics with a message containing 'message'.
 type errorTestT struct {
+	dir     string // the main package's directory
 	name    string
 	message string
 }
 
 var errorTests = []*errorTestT{
-	{"divZeroConst", "error.go:12:10: division by zero"},
-	{"remZeroConst", "error.go:18:10: division by zero"},
-	{"stringCompareValue", "a string comparison whose value is used"},
-	{"stringConcat", "string concatenation is not supported"},
+	{"tests", "divZeroConst", "error.go:12:10: division by zero"},
+	{"tests", "remZeroConst", "error.go:18:10: division by zero"},
+	{"tests", "stringCompareValue", "a string comparison whose value is used"},
+	{"tests", "stringConcat", "string concatenation is not supported"},
+	{"multitests/initerror", "importedInit",
+		"initializing the imported package example.com/multi/initlib is not supported yet"},
 }
 
 var gdbServer = flag.Bool("gdb", false, "Run GDB server.")
@@ -230,7 +239,7 @@ func main() {
 	flag.Parse()
 	if *testCase != "" {
 		var theTest *testT
-		for _, test := range slices.Concat(tests, trapTests, varTests, bugTests) {
+		for _, test := range slices.Concat(tests, trapTests, varTests, multiTests, bugTests) {
 			if test.name == *testCase {
 				theTest = test
 				break
@@ -260,7 +269,7 @@ func main() {
 				failures = append(failures, fmt.Sprintf("%s: %s", name, result))
 			}
 		}
-		for _, test := range slices.Concat(tests, trapTests, varTests) {
+		for _, test := range slices.Concat(tests, trapTests, varTests, multiTests) {
 			record(test.name, runTest(test, false))
 		}
 		for _, test := range errorTests {
@@ -291,7 +300,7 @@ func runErrorTest(test *errorTestT) (result string) {
 		}
 	}()
 	fmt.Printf("\nRunning test '%s'\n", test.name)
-	compiler.CompileModule("tests", test.name, "")
+	compiler.CompileModule(test.dir, test.name, "")
 	return "compiled without error."
 }
 
@@ -311,6 +320,8 @@ func runTest(test *testT, panic bool) (result string) {
 	dir := "tests"
 	if slices.Contains(varTests, test) {
 		dir = "vartests"
+	} else if slices.Contains(multiTests, test) {
+		dir = "multitests"
 	}
 	cpu, inputs, instCount := compiler.CompileModule(dir, test.name, objectFile)
 	for i, input := range test.inputs {

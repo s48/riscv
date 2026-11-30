@@ -24,14 +24,15 @@ const (
 	temp2
 	saved0
 	saved1
-	arg0
-	arg1
-	arg2
-	arg3
-	arg4
-	arg5
-	arg6
-	arg7
+	// The argument registers, exported for setting a program's inputs.
+	Arg0
+	Arg1
+	Arg2
+	Arg3
+	Arg4
+	Arg5
+	Arg6
+	Arg7
 	saved2
 	saved3
 	saved4
@@ -624,13 +625,13 @@ func (cpu *CpuT) executeSystemCall(inst uint32) uint64 {
 		return cpu.Pc
 	} else if imm != 0x000 {
 		panic(fmt.Sprintf("Unknown system call %03X at %08X", imm, cpu.Pc))
-	} else if cpu.Registers[arg7] == 93 {
+	} else if cpu.Registers[Arg7] == 93 {
 		// Exit2 (terminate with value)
 		cpu.Status = cpuExited
-		cpu.ExitStatus = uint8(cpu.Registers[arg0])
+		cpu.ExitStatus = uint8(cpu.Registers[Arg0])
 		return cpu.Pc + 4
-	} else if cpu.Registers[arg7] == 1 {
-		value := cpu.Registers[arg0]
+	} else if cpu.Registers[Arg7] == 1 {
+		value := cpu.Registers[Arg0]
 		cpu.Output = append(cpu.Output, value)
 		fmt.Printf("print(%d)\n", value)
 		return cpu.Pc + 4
@@ -644,7 +645,7 @@ func (cpu *CpuT) executeSystemCall(inst uint32) uint64 {
 		// Linux syscalls for lots of architectures:
 		// https://gpages.juszkiewicz.com.pl/syscalls-table/syscalls.html
 		// riscv64 looks to have the same codes as arm64.
-		panic(fmt.Sprintf("Unknown ecall %d", cpu.Registers[arg7]))
+		panic(fmt.Sprintf("Unknown ecall %d", cpu.Registers[Arg7]))
 	}
 }
 

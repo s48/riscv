@@ -13,7 +13,8 @@ import (
 type riscvInstsT struct {
 	instructions []uint32
 	frame        *frameT
-	callTo       *cps.CallNodeT // procedure called by the last instruction
+	callTo       *codeTargetT // procedure called by the instruction at callAt
+	callAt       int
 	usesHeap     bool           // set by makeCell, so the heap prelude is needed
 	routine      string         // library routine called by the last instruction
 	data         []byte         // a template whose address is loaded
@@ -23,9 +24,9 @@ type riscvInstsT struct {
 	// String literals whose addresses are loaded.  There can be more
 	// than one, as constants are loaded by register moves.
 	stringLoads []stringLoadT
-	codeOf      *cps.CallNodeT // procedure whose code address is loaded
-	codeOffset  int            // bytes from the start of its code
-	codeAt      int            // index of the 'auipc' that loads it
+	codeOf      *codeTargetT // procedure whose code address is loaded
+	codeOffset  int          // bytes from the start of its code
+	codeAt      int          // index of the 'auipc' that loads it
 }
 
 // funct7:7 rs2:5 rs1:5 funct3:3 rd:5 op:7
@@ -229,7 +230,7 @@ func (insts *riscvInstsT) loadStringAddress(value string, dest any) {
 // out yet, so the address is loaded PC-relative by an 'auipc' and an
 // 'addi', whose offsets are filled in when it is.  Only one address can
 // be loaded per call, as the instructions record only one.
-func (insts *riscvInstsT) loadCodeAddress(proc *cps.CallNodeT, offset int, dest any) {
+func (insts *riscvInstsT) loadCodeAddress(proc *codeTargetT, offset int, dest any) {
 	if insts.codeOf != nil {
 		panic("loadCodeAddress used twice in one call")
 	}
