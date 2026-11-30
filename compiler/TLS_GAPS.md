@@ -138,18 +138,26 @@ results are copied too. Each call in a chain such as
 `addMod` → `ModAdd` → `Add`/`Sub` therefore allocates several 520-byte
 values.
 
-Measured on 2026-11-30. I ported `bignum` and X25519 to the subset
-with no structural changes (only `errors` became `bool` results and
-`copy` became a loop), and compiled them with copies of the compiler
-and emulator that had a 64 MB heap and a heap-pointer readout. Each
-version computes the RFC 7748 section 5.2 test vector correctly.
+Measured on 2026-11-30. I ported `bignum`, X25519, Ed25519 and ECDSA
+to the subset with no structural changes. I compiled them with copies
+of the compiler and emulator that have a heap of up to 1 GB and a
+heap-pointer readout. Every result matches Go's crypto packages (and
+the RFC 7748 vector for X25519). Below is the heap allocated by one
+operation, net of initialization:
 
-| Version | Heap per X25519 |
-|---|---|
-| current code, `MaxBits` 4096 | **31.9 MB** |
-| current code, `MaxBits` 768 | 8.0 MB |
-| current code, `MaxBits` 256 | 4.4 MB |
-| reworked (below) | **about 0.5 KB** (608 B, then 512 B for each later call) |
+| Operation | current code, `MaxBits` 4096 | current code, 768 | reworked (below) |
+|---|---|---|---|
+| X25519 | **31.9 MB** | 8.0 MB | **224 B** |
+| Ed25519 public key | 236 MB | 125 MB | 288 B |
+| Ed25519 sign | 482 MB | 254 MB | 920 B |
+| Ed25519 verify | 493 MB | 261 MB | 456 B |
+| ECDSA P-256 verify | 341 MB | 174 MB | 336 B |
+| ECDSA P-384 verify | **866 MB** | 459 MB | 336 B |
+
+A client handshake does X25519, an Ed25519 signature, and verification
+of the server's chain and CertificateVerify, which is one to three
+Ed25519 or ECDSA verifies. With the current code that is over 1 GB
+allocated, and with the rework a few KB.
 
 Shrinking `IntT` alone is not enough. This compiler's allocation
 rules, measured with probes:
@@ -180,17 +188,18 @@ re-runs `montSetup`, which makes slices in its own loop.
 
 **Ed25519 and ECDSA are worse than X25519.** Both use affine
 coordinates, so every point addition computes an inverse by `ModExp`,
-and a scalar multiplication makes about 380 point additions.
-Ed25519 `Sign` and `Verify` each do two scalar multiplications.
-ECDSA's `pointAdd`/`pointDouble` also take the curve constants `P` and
-`aMont` by value.
+and a scalar multiplication makes hundreds of point additions. Ed25519
+`Sign` and `Verify` each do two scalar multiplications, as does ECDSA
+verify. ECDSA's `pointAdd`/`pointDouble` also take the curve constants
+`P` and `aMont` by value.
 
 ### A design that reuses space
 
-The prototype is in `prototypes/curve-reuse/` (`reuse/field.go` and
-`x25519.go`), with the baseline port, the allocation probes, and
-`measure.sh` to reproduce the numbers. It produces the same
-intermediate values as Go, compared value by value.
+The prototype is in `prototypes/curve-reuse/`. `reuse/` holds
+`field.go`, `x25519.go`, `ed25519.go` and `ecdsa.go`. Alongside it are
+the baseline port, a subset SHA-512, test vectors from Go's crypto,
+the allocation probes, and `measure.sh` to reproduce the numbers.
+Compiling it found three compiler bugs, now fixed (see its README).
 
 **Decision (2026-11-30):** the crypto code will be rewritten this way
 whether or not the compiler also does stack allocation.
@@ -233,9 +242,11 @@ Smaller points:
   avoid it. Speed was deliberately traded for code size, so it is not
   part of this proposal.
 
-The work, in the TLS code: rewrite `bignum`'s API (about 400 lines),
-then convert `curve25519` (about 120), `ed25519`'s field, point and
-scalar code (about 200), and `ecdsa` (about 200) to it. The test
+The work, in the TLS code: move the prototype over (`field.go`, 324
+lines; `x25519.go`, 72; `ed25519.go`, 252; `ecdsa.go` and `curves.go`,
+273). Give each operation its own workspace instead of package
+variables, since the host server runs handshakes concurrently. Keep the
+original `bignum` as a test-only reference. The test
 vectors in the existing `_test.go` files can drive the new tests.
 
 ### The compiler route: stack allocation with escape analysis

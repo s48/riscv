@@ -214,6 +214,17 @@ more than 8 pieces (such as `[24]uint32`), copied a quarter or a half
 of it. `copyAggregate` gave `copyBytes` a count of pieces, not bytes.
 The test is `copyNarrow`.
 
+Fixed: a conditional branch whose target was more than 4 KB away,
+about 1,000 instructions, made the compiler panic ("bFormat imm13 out
+of range"). Long functions hit this, such as a loop around a long
+body. A branch that can't reach its target now skips over a `jal`,
+which reaches 1 MB. The test is `longBranches`.
+
+Fixed: calling a value-receiver method on a local aggregate, as the
+right operand of `||` or `&&`, crashed the front end with a nil
+pointer dereference. An example is `if a || x.isZero()`. The test is
+`methodInCondition`.
+
 ## Run-time checks and memory
 
 - Index and slice bounds, `make` with a negative length, and division
