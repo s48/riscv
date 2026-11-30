@@ -1306,3 +1306,32 @@ func copyNarrow(n int) int {
 	print(int(x.v[23]) + x.n)
 	return 0
 }
+
+// A value-receiver method called on a local aggregate needs no receiver
+// conversion, and methodReceiver set the source position of the last
+// call made anyway.  As the right operand of || or &&, converted into a
+// new, empty list of calls, there was none, which crashed the compiler.
+type condRecvT struct {
+	v [2]int
+}
+
+func (c condRecvT) isZero() bool { return c.v[0] == 0 }
+
+func methodInCondition(n int) int {
+	var z condRecvT
+	var nz condRecvT
+	nz.v[0] = n
+	if n == 7 || z.isZero() {
+		print(1)
+	}
+	if n == 5 && nz.isZero() {
+		print(-1)
+	} else {
+		print(2)
+	}
+	ok := n == 5 && z.isZero()
+	if ok {
+		print(3)
+	}
+	return 0
+}
