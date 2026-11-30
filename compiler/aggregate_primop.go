@@ -258,11 +258,13 @@ func (primop *copyAggregatePrimopT) generate(insts *riscvInstsT, call *cps.CallN
 		}
 		return
 	}
-	routine := "copyBytes"
+	// copyBytes counts bytes, whatever the aggregate's alignment, and
+	// copyDoublewords counts doublewords.
+	routine, routinePiece := "copyBytes", 1
 	if piece == 8 {
-		routine = "copyDoublewords"
+		routine, routinePiece = "copyDoublewords", 8
 	}
-	insts.loadImmediate(size/piece, reg(12)) // a2 is the count
+	insts.loadImmediate(size/routinePiece, reg(12)) // a2 is the count
 	insts.callRoutine(routine)
 }
 

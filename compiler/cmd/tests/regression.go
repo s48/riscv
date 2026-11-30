@@ -1252,3 +1252,57 @@ func boolDefault(n int) int {
 	}
 	return 0
 }
+
+// Copies of aggregates whose alignment is 2 or 4, with too many pieces
+// to copy inline, call copyBytes, which used to be given the number of
+// pieces rather than of bytes, and so copied a quarter or a half.
+type copyWideT struct {
+	v [24]uint32
+	n int
+}
+
+type copyQuadT struct {
+	a, b, c, d, e, f, g, h, i uint32
+}
+
+func (z *copyWideT) set(a *copyWideT) {
+	z.v = a.v
+	z.n = a.n
+}
+
+func copyNarrow(n int) int {
+	var a, b [24]uint32
+	for i := range 24 {
+		a[i] = uint32(i + n)
+	}
+	b = a
+	print(int(b[23]))
+	sum := 0
+	for i := range 24 {
+		sum += int(b[i])
+	}
+	print(sum)
+	var c, d [20]uint16
+	for i := range 20 {
+		c[i] = uint16(i + n)
+	}
+	d = c
+	print(int(d[19]))
+	var e, f [9]int32
+	for i := range 9 {
+		e[i] = int32(i - n)
+	}
+	f = e
+	print(int(f[8]))
+	q := copyQuadT{1, 2, 3, 4, 5, 6, 7, 8, uint32(n)}
+	r := q
+	print(int(r.a + r.i))
+	var w, x copyWideT
+	for i := range 24 {
+		w.v[i] = uint32(10 * i)
+	}
+	w.n = n
+	x.set(&w)
+	print(int(x.v[23]) + x.n)
+	return 0
+}
