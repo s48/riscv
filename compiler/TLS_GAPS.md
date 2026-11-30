@@ -1,0 +1,366 @@
+# What the TLS code uses that the compiler lacks
+
+This compares `~/me/git/tls` (commit `9c5f510`) with the subset in
+`SUBSET.md`, as of 2026-11-30. The analysis loaded every non-test
+package with full type information (`go/packages` and `go/types`). It
+recorded each construct that `SUBSET.md` lists as missing, broken or
+silently wrong. Two cases the analysis could not settle were checked
+by compiling probes.
+
+## Scope
+
+The target is an embedded device that runs both the client and the
+server and talks over a serial line. The TLS code only takes and
+returns `[]byte`; reading and writing the serial line happens outside
+it.
+
+On the device: `tls13` (both `handshake.go` for the client and
+`serverhandshake.go` for the server), `crypto/*`, and `internal/x509`
+(parsing only). `tls13` already has no transport code:
+`New`/`NewServer`, `Start`, `ProcessIncoming`, `Send` and `Close` take
+and return bytes. See **5. Device integration** for what each side
+needs from outside the TLS code.
+
+Host only: `cmd/*`, `internal/pemfile`, `internal/rootstore`,
+`internal/selfsigned`, and the certificate *encoding* half of
+`internal/x509` (`encode.go`). The device library does not import
+them. They use `os`, `net`, `flag`, `sync`, `time`, `encoding/pem`,
+`defer`, `go`, `unsafe`/`uintptr` (2 each) and generics (2), and are
+left out below. `x509.BuildSelfSignedEd25519` and `BuildSignedEd25519`
+are called only from `selfsigned` and `gencerts`.
+
+## Not used, or not a problem
+
+These are absent from the device code, or were probed and work:
+
+- maps, other than five small sets (see below)
+- struct or array `==`, which would give wrong results
+- closures that capture a loop variable, and `&` of a loop variable
+  (both would show the missing per-iteration copies)
+- labels, `goto`, labeled `break`/`continue`
+- `range` over strings
+- `defer`, `go`, channels, `select`
+- generics, floats, `uintptr`, `unsafe`
+- `&^`, unary `+`
+- pointer-receiver methods on non-struct types
+- `f(g())` with a multi-value `g`
+- type switches and type assertions
+- all interfaces other than `error`
+- String comparisons:
+  - `host == ""` inside `||` (`x509/hostname.go:92`) works *(probe)*
+  - `string(a) == string(b)` on byte slices, inside `&&` in a `return`
+    (`x509/parse.go:379`), works *(probe)*. Each conversion copies,
+    which is an allocation.
+
+## 1. Changes to the TLS code (no RTTI, so no interfaces)
+
+**`error`** is the only interface the device code uses, and it is
+used everywhere:
+
+| | Count |
+|---|---|
+| `errors.New` | `tls13` 49, `x509` 31, `bignum` 9 |
+| variables, parameters and results of type `error` | about 100 |
+| functions that return `error` | 33 |
+| `err != nil` / `err == nil` | 55 |
+| `err.Error()` | 21 |
+
+No code compares two errors or uses `errors.Is`/`As`. Errors are
+created, checked against nil, and turned into message strings. Five
+are package-level sentinels, and the rest are made where they are
+returned.
+
+**Decision (2026-11-30):** `error` becomes a struct type containing
+only a string. If functions return a pointer to it, the 55 nil checks
+stay as they are.
+
+Error messages are worth keeping, so the decision is to support them
+rather than remove them:
+
+- **String concatenation**, 17 uses: `"tls13: " + err.Error()` and
+  similar. All of them build error or panic messages. The compiler
+  will implement `+` on strings (a library routine that allocates and
+  copies).
+- **`fmt.Sprintf`**, 5 uses in `tls13`. Every argument is an integer.
+  Four have one, such as `"peer sent alert %d"`. `conn.go:492` has
+  three: "record %d (%d bytes, seq %d) failed to decrypt".
+  `fmt.Sprintf` itself is variadic and takes interface arguments, so
+  it is out. Either a simple non-variadic formatter, or `+` with an
+  integer-to-decimal function (`"... alert " + itoa(x)`), would cover
+  all five.
+- **`fmt.Printf`**, 3 uses in `x509/der.go:217-236`. These look like
+  leftover debugging prints.
+
+**Maps**: `map[uint16]bool` (`tls13/handshake.go:102, 165, 262, 322`,
+`serverhandshake.go:92`). These are only sets of extension types
+already seen, used to reject duplicates. A small slice or a bitset
+would do.
+
+**`[]byte(nil)`**, at `handshake.go:412` and `serverhandshake.go:335`,
+can be written as plain `nil`.
+
+## 2. Compiler features, or rewrites in the TLS code
+
+| Feature | Uses on the device | Notes |
+|---|---|---|
+| `append` | 36: `tls13` 18, `x509` 14, `sha512` 4 | Needs growth (allocation and copying) in a library routine. |
+| `copy` | 31, in every crypto package, `tls13` and `x509` | `copyBytes` and `copyDoublewords` routines already exist for aggregate copies. |
+| slice to array conversion `[N]byte(s)` | 24: `[32]` ×20, `[8]`, `[12]`, `[16]`, `[48]`, `[64]` | Go 1.20 semantics: copies, and panics if `len(s) < N`. |
+| named results | 11 functions (list below) | **Done** 2026-11-30 (test `namedResults`). |
+| variadic calls with separate arguments | `x509.ParseTLVs`, 17 calls (`der.go:181`, `Tags` at `der.go:204`) | **TLS code** (decision): redefine `ParseTLVs` and `Tags` to take a slice. The compiler will not implement variadic calls. The other 30 variadic calls are host-only `Encode*`. |
+| string `+` | 17 (all error messages) | **Compiler** (decision), see section 1. |
+| `panic` | 6. Five are "unreachable" checks in `tls13/schedule.go` and one is `bignum.MustMontCtx`. | Each concatenates `err.Error()`, so these change with the `error` redesign. A trap would do. |
+
+The functions with named results: `bignum.montSetup`,
+`chacha20poly1305.Seal`, `x509.readHeader`, `x509.civilFromDays`,
+`tls13.Progress`, `readExtension`, `readSigAlgs`,
+`verifyCertificateVerify`, `openRecord`, `AEADSeal`, `ecdsaSplit`.
+
+## 3. Library routines to write in the subset
+
+| Use | Count | Replacement |
+|---|---|---|
+| `crypto/rand.Read` | 5 (`tls13`) | Needs a platform entropy source: a syscall or a device. |
+| `encoding/binary.BigEndian` (`sha512`), `LittleEndian` (`chacha20poly1305`) | 4 + 4 | Small byte-order helpers. |
+| `bytes.Equal` | 3 | A loop. |
+| `slices.Concat` | 1 (`tls13`) | Needs `append` or `copy`. |
+
+## 4. Memory: allocation in the math code
+
+`bignum.IntT` is `struct { v [MaxLimbs]uint32; n int }` with
+`MaxBits = 4096`, so each value is 520 bytes. All of the bignum and
+curve code passes and returns `IntT` by value, as in
+`func Add(a, b IntT) IntT`.
+
+In Go these values live on the stack. In this compiler every aggregate
+is on the heap: the callee copies each aggregate parameter, and
+results are copied too. Each call in a chain such as
+`addMod` → `ModAdd` → `Add`/`Sub` therefore allocates several 520-byte
+values.
+
+Measured on 2026-11-30. I ported `bignum` and X25519 to the subset
+with no structural changes (only `errors` became `bool` results and
+`copy` became a loop), and compiled them with copies of the compiler
+and emulator that had a 64 MB heap and a heap-pointer readout. Each
+version computes the RFC 7748 section 5.2 test vector correctly.
+
+| Version | Heap per X25519 |
+|---|---|
+| current code, `MaxBits` 4096 | **31.9 MB** |
+| current code, `MaxBits` 768 | 8.0 MB |
+| current code, `MaxBits` 256 | 4.4 MB |
+| reworked (below) | **about 0.5 KB** (608 B, then 512 B for each later call) |
+
+Shrinking `IntT` alone is not enough. This compiler's allocation
+rules, measured with probes:
+
+| Pattern | Heap cost |
+|---|---|
+| aggregate local (`var t [16]uint32`, `var a IntT`) | its size, every time the function runs |
+| aggregate value parameter | a copy, every call |
+| pointer parameter | nothing |
+| aggregate result | the callee's local; assigning it to an existing variable copies without allocating |
+| slice expression `a[:]` | a 24-byte slice header, every time |
+| package variable of aggregate type | nothing (static data) |
+
+The Go spec does not require these costs. It requires value semantics:
+a parameter behaves as a copy, and each execution of a declaration
+makes a new variable. Where values are stored is up to the
+implementation, and the Go FAQ says that heap or stack placement does
+not affect semantics. The costs come from this compiler's
+representation: an aggregate's value is a pointer to its data, all
+such data is on the heap, and a slice is a heap record rather than
+three words in registers. See "The compiler route" below.
+
+The current code is built from the expensive rows. `MulMod`,
+`ToMont` and `FromMont` copy their inputs into fresh limb arrays.
+`montMul` has a local temporary, and every call to it makes four slice
+headers. `Mod` and `ModExp` loop over those calls, and `ModExp`
+re-runs `montSetup`, which makes slices in its own loop.
+
+**Ed25519 and ECDSA are worse than X25519.** Both use affine
+coordinates, so every point addition computes an inverse by `ModExp`,
+and a scalar multiplication makes about 380 point additions.
+Ed25519 `Sign` and `Verify` each do two scalar multiplications.
+ECDSA's `pointAdd`/`pointDouble` also take the curve constants `P` and
+`aMont` by value.
+
+### A design that reuses space
+
+The prototype is in `prototypes/curve-reuse/` (`reuse/field.go` and
+`x25519.go`), with the baseline port, the allocation probes, and
+`measure.sh` to reproduce the numbers. It produces the same
+intermediate values as Go, compared value by value.
+
+**Decision (2026-11-30):** the crypto code will be rewritten this way
+whether or not the compiler also does stack allocation.
+
+1. **Pointers and destinations.** Every operation writes into its
+   first argument: `ctx.Mul(z, a, b *IntT)`, `ctx.Add`, `ctx.Sub`,
+   `z.Set(a)`. `z` may be the same as `a` or `b`:
+   - `Add` and `Sub` read each limb before they write it.
+   - `montMul` writes `z` only at the end, from its temporary.
+2. **No slices in hot code.** `montMul`, `limbsCmp` and `limbsSub` take
+   `*IntT` or `*[MaxLimbs]uint32` and index directly.
+3. **Scratch space in the `MontCtx`.** The context holds `montMul`'s
+   temporary `t` and `Exp`'s `r` and `x`. The contexts are package
+   variables, so this is static. The operations are not reentrant,
+   which is fine in a single-threaded, event-driven program.
+4. **Field Add/Sub on the context.** They are modular with exactly
+   `ctx.n` limbs, so no `Cmp` on unequal lengths and no intermediate
+   values.
+5. **Inverse with the context.** `ctx.Exp(z, a, &pMinus2)` uses the
+   precomputed `rr` and `n0inv`, instead of `ModInverse` → `ModExp` →
+   `montSetup`.
+6. **Per-algorithm working values in one static struct**, such as
+   X25519's `ladderT` (x1, x2, z2, …, da, cb). The same pattern works
+   for Ed25519 and ECDSA point arithmetic: `pointAdd(dst, p1, p2
+   *pointT)` with its temporaries in a package-level scratch struct.
+7. **`CSwap`** swaps in place under a mask. (The original `cswap`
+   returned swapped copies.)
+8. **`MaxBits` = 768.** P-384 products, and Ed25519's 512-bit hash
+   before `Mod L`, both fit.
+
+Smaller points:
+
+- `x = [MaxLimbs]uint32{}` allocates the literal (96 B); a zeroing
+  loop does not.
+- Non-Montgomery `Mod` (bit at a time) and `Mul` are used only for
+  scalars: Ed25519's `hashReduce` and ECDSA's scalar arithmetic. They
+  can be rewritten the same way, with in-place shift-and-subtract.
+- Speed is a separate question from space. An affine inverse per point
+  addition is about 255 `montMul`s, and projective coordinates would
+  avoid it. Speed was deliberately traded for code size, so it is not
+  part of this proposal.
+
+The work, in the TLS code: rewrite `bignum`'s API (about 400 lines),
+then convert `curve25519` (about 120), `ed25519`'s field, point and
+scalar code (about 200), and `ecdsa` (about 200) to it. The test
+vectors in the existing `_test.go` files can drive the new tests.
+
+### The compiler route: stack allocation with escape analysis
+
+This is an alternative or a complement to the rewrite, and it helps
+all code. The measured 31.9 MB is the *total* allocated, and because
+collection happens only between events, the total is also the peak.
+Nearly all of those objects die when their function returns. If they
+were on the stack, the current code's peak heap use for X25519 would
+be close to zero, with a few KB of stack instead.
+
+What it would take:
+
+- **Escape analysis for aggregates.** Since an aggregate's value is
+  its address, an aggregate escapes when that value outlives the
+  procedure. That happens when it is:
+  - stored through a pointer, in a field or element, or in a package
+    variable;
+  - captured by a closure that escapes;
+  - passed to a procedure whose parameter escapes (this needs
+    per-procedure summaries, which separate compilation can carry for
+    exported procedures);
+  - returned.
+
+  Aggregates that don't escape go in the frame; `stack_args.go`
+  already lays out frame slots.
+- **Caller-provided result space.** Returning an aggregate returns the
+  callee's data, which can't be in the callee's frame. The caller
+  could pass the destination, much as the rewritten crypto code does
+  by hand. This also removes the copy that the caller makes now.
+- **Slices as values.** A slice header that doesn't escape can be a
+  frame slot, or three registers. In the second case `nativeSliceT`
+  stops being an aggregate, which touches every slice primop.
+- **Skipping copies of read-only parameters.** A callee that never
+  writes a parameter or takes its address can use the caller's data
+  without copying it, if nothing can write the caller's original
+  during the call. Aliasing is the hard part: in `f(a, &a)`, `f` can
+  change `a` through the pointer and then read its parameter, which
+  must still hold the old value. Without an alias analysis, this is
+  limited to callees that make no stores through pointers and no
+  calls.
+
+Even with all of these, the current crypto code copies its inputs into
+fresh arrays (`av`, `bv`), re-runs `montSetup` inside every
+`ModExp`, and keeps several 520-byte values live on the stack at once.
+That costs time and stack depth, which is why the rewrite is worth
+doing either way. With both, the crypto code allocates nothing in its
+loops, and other code (record handling, X.509 parsing) gets the
+benefit of stack allocation without being rewritten.
+
+### Garbage collection plan (decision, 2026-11-30)
+
+- The application is event-driven.
+- The collector runs only between events, when nothing is on the call
+  stack, so the only roots are the package variables. With no
+  polymorphism, every object's layout is known from its static type.
+- The heap therefore has to hold everything that the worst single
+  event allocates. That is why the cryptography may need to use less
+  space.
+- Whatever lives across events must be reachable from package
+  variables. That includes each `ConnT` and the root store.
+
+What counts as one event matters. `ProcessIncoming` keeps going until
+it has used up all of the bytes it is given. If the application hands
+it one record per event, the peak is the most work that a single
+record causes, and some single records cause a lot:
+
+- **Server:** the ClientHello record leads to X25519, building the
+  server flight, and an Ed25519 CertificateVerify signature.
+- **Client:** the record or records carrying the server's Certificate,
+  CertificateVerify and Finished lead to chain verification, the
+  CertificateVerify check, and the client's own Certificate,
+  CertificateVerify (an Ed25519 signature) and Finished.
+
+Several public-key operations, each a full scalar multiplication,
+fall into one event. So the space per operation has to come down, not
+only the number of operations per event.
+
+The measured design above is the way to reduce it.
+
+Smaller allocations elsewhere:
+
+- `sha256` and `sha512` declare `var w [64]uint32` / `[80]uint64` per
+  block, and `chacha20` declares `[16]uint32` twice per block. That is
+  one allocation each per block, which is moderate. They could be
+  fields of the digest or cipher state.
+- Records are up to 16 KB plus overhead, and certificate chains are
+  several KB. These alone strain the 64 KB test heap.
+
+## 5. Device integration (client and server)
+
+On the host, `cmd/tlsserver` and `cmd/tlsclient` read files and
+sockets. On the device, each piece comes from somewhere else:
+
+| Needed by | Host source | On the device |
+|---|---|---|
+| own certificate chain and Ed25519 seed: `NewServer(certDER [][]byte, seed [32]byte)`, `SetClientCert(...)` | `pemfile.LoadCert`/`LoadKey` (`os`, `encoding/pem`) | Provisioned or compiled-in bytes. A Go `string` constant is static data, and `[]byte(s)` copies it. A large `[]byte{...}` composite literal for a package variable becomes initialization code, one store per byte, so a 1 KB certificate written that way makes a lot of code. |
+| trust anchors, a `RootFinderT` (`func(issuerDN []byte) (*x509.CertificateT, bool)`), for both `SetVerify` and `SetClientVerify` | `rootstore` (PEM, `go:embed`, `sync.Once`, `fmt.Errorf`) | A small subset replacement: root DERs as above, `x509.Parse` of each at startup, and a linear search with a byte-equality loop. Procedure values and method values work, so `store.Find` can be passed directly. |
+| current time, `now int64` in Unix seconds, for both sides | `time.Now()` | **A real-time clock is required.** `verifyChainTrust` refuses `now == 0` ("the system clock is not set"), so a device without a set clock cannot complete a handshake as either side. |
+| randomness, `crypto/rand.Read` | the OS | **A secure random source is required** for both roles: the client's random, session ID and X25519 key (`conn.go:245-253`), and the server's X25519 key and random (`serverhandshake.go:165, 184`). |
+
+The server also parses and verifies the client's chain (mTLS is
+mandatory), and both sides sign a CertificateVerify with Ed25519.
+Each device handshake therefore runs X25519 once and Ed25519 signing
+once, plus chain verification (Ed25519 and/or ECDSA verifies). That
+makes the memory problem in section 4 apply on both sides.
+
+## Summary of work
+
+1. TLS code: replace `error` with a struct holding a string. Make
+   `ParseTLVs` and `Tags` non-variadic. Replace `fmt.Sprintf` with the
+   formatter from step 3. Replace the `seen` maps. Write `nil` for
+   `[]byte(nil)`. Remove the debugging `fmt.Printf`s.
+2. Compiler: `append`, `copy`, `[N]T(slice)`, string
+   concatenation, and `panic` (or replace the 6 panics with a trap
+   primop).
+3. Library: byte-order helpers, `bytes.Equal`, `slices.Concat`, and
+   integer-to-decimal or a simple non-variadic formatter. A device
+   root store in the subset.
+4. Platform: a secure random source and a real-time clock (both
+   required, for both roles), and a way to provision the certificate,
+   key and roots.
+5. Memory: rewrite the curve code to reuse space (decided), so that
+   the worst single event fits in the heap. Optionally, the compiler
+   route: escape analysis and stack allocation. Then the between-events
+   garbage collector, rooted at the package variables.
+6. Tests: new tests to replace the `_test.go` files, as `testing` is
+   out of reach.
