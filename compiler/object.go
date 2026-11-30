@@ -40,9 +40,11 @@ var linker = flag.String("ld", "riscv64-unknown-elf-ld", "GNU ld for RISC-V.")
 var objectDir = flag.String("objdir", "", "Keep the objects and the linker script in this directory.")
 
 // Puts the module's code, from its code blocks and method entry points,
-// in the object's .text, listing it if asked.
+// in the object's .text, with DWARF line information for it, listing it
+// if asked.
 func (module *moduleT) writeText() {
 	module.object.Text = make([]byte, module.instCount*4)
+	module.lines = make([]emulator.LineRecord, module.instCount)
 	for k, block := range module.codeBlocks {
 		if module.entryBlocks[k] {
 			at := (module.blockOffsets[k] - methodEntrySize) * 4
@@ -56,6 +58,7 @@ func (module *moduleT) writeText() {
 			at = module.writeInsts(insts, at)
 		}
 	}
+	emulator.AddObjectLineInfo(module.object, module.lines)
 }
 
 // Writes instructions that need nothing filled in at byte offset 'at' in
@@ -103,6 +106,10 @@ func (module *moduleT) writeInsts(insts []instT, at int) int {
 			inst.bits, addiBits = addiBits, 0
 		}
 		binary.LittleEndian.PutUint32(module.object.Text[at:], inst.bits)
+		if inst.pos != 0 {
+			position := module.frontEnd.FileSet.Position(inst.pos)
+			module.lines[at/4] = emulator.LineRecord{Filename: position.Filename, Line: position.Line}
+		}
 		if *printListing {
 			fmt.Printf("  %-20s %d\n",
 				emulator.Disassemble(uint64(at), inst.bits, module.labels),

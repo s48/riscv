@@ -4,7 +4,8 @@
 // Most of the code, and the comment below, are courtesy of Claude.
 //
 // Minimal DWARF (version 4) line-number debug info for the code
-// WriteElfProgram writes out, so a debugger or addr2line can map an
+// WriteElfProgram writes out, or for a relocatable object's .text (see
+// AddObjectLineInfo), so a debugger or addr2line can map an
 // instruction's address back to a source file and line.
 //
 // The Go standard library's debug/dwarf package reads DWARF but, like
@@ -33,7 +34,10 @@
 
 package emulator
 
-import "slices"
+import (
+	"debug/elf"
+	"slices"
+)
 
 // LineRecord associates one instruction with the source file and line
 // it came from.  An empty Filename means there's no debug information
@@ -91,10 +95,30 @@ func addDwarfLineInfo(file *File, address uint64, lines []LineRecord) {
 	}
 
 	highpc := address + uint64(len(lines))*4
+	info, _ := buildDebugInfo(address, highpc, firstFile)
+	line, _ := buildDebugLine(address, lines)
 	file.Sections = append(file.Sections,
 		&Section{Name: ".debug_abbrev", Data: buildDebugAbbrev()},
-		&Section{Name: ".debug_info", Data: buildDebugInfo(address, highpc, firstFile)},
-		&Section{Name: ".debug_line", Data: buildDebugLine(address, lines)})
+		&Section{Name: ".debug_info", Data: info},
+		&Section{Name: ".debug_line", Data: line})
+}
+
+// The byte offsets in .debug_info of the fields that a relocatable
+// object relocates: the offset of the abbreviation table in
+// .debug_abbrev, the compile unit's address range, and the offset of
+// its line number program in .debug_line.
+type debugInfoFieldsT struct {
+	abbrevOffset int
+	lowpc        int
+	highpc       int
+	stmtList     int
+}
+
+// An address in a line number program, set by DW_LNE_set_address, and
+// the byte offset in .debug_line where it is.
+type setAddressT struct {
+	offset  int
+	address uint64
 }
 
 // buildDebugAbbrev returns the .debug_abbrev section data: the single
@@ -129,13 +153,19 @@ func buildDebugAbbrev() []byte {
 // used as both the compile unit's name and (since nothing better is
 // available) its producer string; the compilation directory is left
 // empty.
-func buildDebugInfo(lowpc, highpc uint64, name string) []byte {
+// Also returns where the fields that a relocatable object relocates are.
+func buildDebugInfo(lowpc, highpc uint64, name string) ([]byte, debugInfoFieldsT) {
+	const headerSize = 11 // unit_length, version, debug_abbrev_offset, address_size
+	fields := debugInfoFieldsT{abbrevOffset: 6}
 	var die []byte
 	die = appendUleb128(die, 1) // abbreviation code
 	die = appendCString(die, name)
 	die = appendCString(die, "") // DW_AT_comp_dir
+	fields.lowpc = headerSize + len(die)
 	die = append(die, uint64Bytes(lowpc)...)
+	fields.highpc = headerSize + len(die)
 	die = append(die, uint64Bytes(highpc)...)
+	fields.stmtList = headerSize + len(die)
 	die = append(die, uint32Bytes(0)...) // DW_AT_stmt_list: the only
 	// line number program, at the start of .debug_line
 	die = appendCString(die, "riscv-emulator") // DW_AT_producer
@@ -145,7 +175,7 @@ func buildDebugInfo(lowpc, highpc uint64, name string) []byte {
 		uint32Bytes(0), // debug_abbrev_offset: the only abbrev table
 		[]byte{8},      // address_size
 		die)
-	return slices.Concat(uint32Bytes(uint32(len(body))), body)
+	return slices.Concat(uint32Bytes(uint32(len(body))), body), fields
 }
 
 // buildDebugLine returns the .debug_line section data: a header
@@ -161,7 +191,10 @@ func buildDebugInfo(lowpc, highpc uint64, name string) []byte {
 // LineRecords are always 4 bytes apart; that's hardcoded in both the
 // line_range calculation below and the address advances in the
 // program itself.
-func buildDebugLine(address uint64, lines []LineRecord) []byte {
+//
+// Also returns the addresses that the program sets, and where they are,
+// which a relocatable object relocates.
+func buildDebugLine(address uint64, lines []LineRecord) ([]byte, []setAddressT) {
 	fileIndex := map[string]uint64{}
 	var fileNames []string
 	for _, line := range lines {
@@ -201,6 +234,7 @@ func buildDebugLine(address uint64, lines []LineRecord) []byte {
 	// debug info are simply skipped over between runs, leaving a true
 	// gap -- no sequence covers them.
 	var program []byte
+	setAddresses := []setAddressT{} // with offsets in 'program'
 	i := 0
 	for i < len(lines) {
 		if lines[i].Filename == "" {
@@ -211,7 +245,7 @@ func buildDebugLine(address uint64, lines []LineRecord) []byte {
 		for i < len(lines) && lines[i].Filename != "" {
 			i++
 		}
-		program = appendLineSequence(program, address, lines, fileIndex, start, i)
+		program = appendLineSequence(program, address, lines, fileIndex, start, i, &setAddresses)
 	}
 
 	body := slices.Concat(
@@ -219,7 +253,12 @@ func buildDebugLine(address uint64, lines []LineRecord) []byte {
 		uint32Bytes(uint32(len(header))),
 		header,
 		program)
-	return slices.Concat(uint32Bytes(uint32(len(body))), body)
+	// unit_length, version, and header_length come before the header.
+	programStart := 4 + 2 + 4 + len(header)
+	for i := range setAddresses {
+		setAddresses[i].offset += programStart
+	}
+	return slices.Concat(uint32Bytes(uint32(len(body))), body), setAddresses
 }
 
 // appendLineSequence appends one DWARF line number program sequence to
@@ -230,9 +269,20 @@ func buildDebugLine(address uint64, lines []LineRecord) []byte {
 // 1.  file starts at 0 here instead of the official 1, so that the
 // first record in the run (which is usually, but not necessarily, file
 // 1) still causes an explicit DW_LNS_set_file; it's always safe to set
-// a register to its current value, just slightly wasteful.
-func appendLineSequence(buf []byte, address uint64, lines []LineRecord, fileIndex map[string]uint64, start, end int) []byte {
+// a register to its current value, just slightly wasteful.  The address
+// that the sequence sets, and its offset in 'buf', are added to
+// 'setAddresses'.
+func appendLineSequence(
+	buf []byte,
+	address uint64,
+	lines []LineRecord,
+	fileIndex map[string]uint64,
+	start, end int,
+	setAddresses *[]setAddressT,
+) []byte {
 	runAddr := address + uint64(start)*4
+	// The address follows the 0, the length, and the sub-opcode.
+	*setAddresses = append(*setAddresses, setAddressT{len(buf) + 3, runAddr})
 	buf = appendSetAddress(buf, runAddr)
 	file := uint64(0)
 	line := 1
@@ -327,4 +377,44 @@ func appendSleb128(buf []byte, value int64) []byte {
 		}
 		buf = append(buf, b|0x80)
 	}
+}
+
+// AddObjectLineInfo adds DWARF debug info to the relocatable object
+// 'object', mapping each instruction in its .text to the source file and
+// line in 'lines', as addDwarfLineInfo does for an executable.  The
+// addresses are offsets in .text, and they and the debug sections'
+// offsets into one another are relocated, as the linker puts the
+// objects' debug sections one after another.
+func AddObjectLineInfo(object *ObjectT, lines []LineRecord) {
+	firstFile := ""
+	for _, line := range lines {
+		if line.Filename != "" {
+			firstFile = line.Filename
+			break
+		}
+	}
+	if firstFile == "" {
+		return
+	}
+	size := uint64(len(lines)) * 4
+	info, fields := buildDebugInfo(0, size, firstFile)
+	line, setAddresses := buildDebugLine(0, lines)
+	lineRelocs := []*RelocT{}
+	for _, set := range setAddresses {
+		lineRelocs = append(lineRelocs, &RelocT{
+			Offset: uint64(set.offset),
+			Type:   elf.R_RISCV_64,
+			Symbol: ".text",
+			Addend: int64(set.address),
+		})
+	}
+	object.Sections = append(object.Sections,
+		&ObjectSectionT{Name: ".debug_abbrev", Data: buildDebugAbbrev()},
+		&ObjectSectionT{Name: ".debug_info", Data: info, Relocs: []*RelocT{
+			{Offset: uint64(fields.abbrevOffset), Type: elf.R_RISCV_32, Symbol: ".debug_abbrev"},
+			{Offset: uint64(fields.lowpc), Type: elf.R_RISCV_64, Symbol: ".text"},
+			{Offset: uint64(fields.highpc), Type: elf.R_RISCV_64, Symbol: ".text", Addend: int64(size)},
+			{Offset: uint64(fields.stmtList), Type: elf.R_RISCV_32, Symbol: ".debug_line"},
+		}},
+		&ObjectSectionT{Name: ".debug_line", Data: line, Relocs: lineRelocs})
 }

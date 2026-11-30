@@ -54,7 +54,9 @@ type moduleT struct {
 	varOffsets    map[*cps.VariableT]int
 	varData       map[*cps.VariableT][]byte
 
-	// The output, and the symbols in other objects that it refers to.
+	// The output, the source line of each instruction, and the symbols in
+	// other objects that it refers to.
+	lines      []emulator.LineRecord
 	externals  map[string]bool
 	object     *emulator.ObjectT
 	labels     map[uint64]string // for the listing, by offset in .text
