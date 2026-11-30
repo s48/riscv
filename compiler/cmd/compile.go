@@ -131,7 +131,7 @@ var tests = []*testT{
 	{"arrayLiteral", []uint64{1}, []uint64{20}, 0},
 	{"arrayLiteralNarrow", []uint64{1}, []uint64{uint64(-126 & 0xFFFFFFFFFFFFFFFF), 65535}, 0},
 	{"arrayLiteralBig", []uint64{1}, []uint64{3 + 258*3}, 0},
-	{"arrayLiteralNested", []uint64{1}, []uint64{uint64(-2 & 0xFFFFFFFFFFFFFFFF)}, 56},
+	{"arrayLiteralNested", []uint64{1}, []uint64{uint64(-2 & 0xFFFFFFFFFFFFFFFF)}, 50}, // the heap prelude is in the runtime
 	{"arrayLiteralFolded", []uint64{5}, []uint64{15}, 0},
 	{"arrayLiteralCopies", []uint64{5}, []uint64{10, 8, 6, 4}, 0},
 	{"emptyLastJump", []uint64{12}, []uint64{12}, 0},
@@ -221,7 +221,8 @@ var errorTests = []*errorTestT{
 
 var gdbServer = flag.Bool("gdb", false, "Run GDB server.")
 var testCase = flag.String("test", "", "Test to run.")
-var writeObjectFile = flag.Bool("objectfile", false, "Write object file.")
+var writeObjectFile = flag.Bool("objectfile", false,
+	"Write the linked executable, as <test>.elf (-objdir keeps the objects).")
 
 func main() {
 	flag.Parse()
@@ -302,7 +303,7 @@ func runTest(test *testT, panic bool) (result string) {
 	}
 	objectFile := ""
 	if *writeObjectFile {
-		objectFile = test.name + ".o"
+		objectFile = test.name + ".elf"
 	}
 	fmt.Printf("\nRunning test '%s'\n", test.name)
 	dir := "tests"

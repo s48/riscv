@@ -4,6 +4,7 @@
 package compiler
 
 import (
+	"debug/elf"
 	"encoding/binary"
 	"flag"
 	"fmt"
@@ -21,11 +22,14 @@ import (
 var printListing = flag.Bool("listing", false, "Print listing.")
 
 // The state of compiling a module, which CompileModule's phases share.
-// Instruction offsets are in instructions, and data offsets in bytes,
-// both from the start of the code.
+// The module becomes a relocatable object, with its code in .text and its
+// data in .data, which the linker puts in an executable with the runtime
+// (see object.go).  Instruction offsets are in instructions, and the
+// other offsets in bytes, from the start of their sections.
 type moduleT struct {
-	frontEnd *front.FrontEndT
-	debug    util.SetT[string]
+	frontEnd    *front.FrontEndT
+	debug       util.SetT[string]
+	packagePath string
 
 	// The package procedures, with the entry point first.
 	funcVars   []*cps.VariableT
@@ -38,7 +42,6 @@ type moduleT struct {
 	procOffsets  map[*cps.CallNodeT]int // in instructions
 	entryBlocks  map[int]bool           // the first blocks of methods
 	instCount    int
-	prelude      []uint32
 
 	// The library routines that are called, their code, and their
 	// offsets in instructions.
@@ -47,10 +50,7 @@ type moduleT struct {
 	routineOffsets map[string]int
 
 	// The data section.
-	memoryStart   uint64
-	codeEnd       int // in bytes, as are the rest
-	dataStart     int
-	dataEnd       int
+	dataSize      int
 	dataBlocks    [][]byte // templates
 	dataOffsets   map[string]int
 	stringData    []string // string literals, in the order laid out
@@ -60,15 +60,20 @@ type moduleT struct {
 	varData       map[*cps.VariableT][]byte
 
 	// The output.
-	code     []byte
-	lineData []emulator.LineRecord
-	labels   map[uint64]string
+	object     *emulator.ObjectT
+	labels     map[uint64]string // for the listing, by offset in .text
+	dataLabels map[uint64]string // likewise in .data
 }
 
+// Compiles the package in 'sourceDir', whose entry point is the function
+// 'entryPointName', links it with the runtime, and returns a CPU with the
+// program loaded, the registers for the entry point's inputs, and the
+// number of instructions in the package's code.  The linked program is
+// written to 'executableName' if that is not empty.
 func CompileModule(
 	sourceDir string,
 	entryPointName string,
-	objectFileName string,
+	executableName string,
 ) (*emulator.CpuT, []int, int) {
 	module := &moduleT{
 		debug:          parseDebugPhases(),
@@ -76,30 +81,24 @@ func CompileModule(
 		procOffsets:    map[*cps.CallNodeT]int{},
 		entryBlocks:    map[int]bool{},
 		routineOffsets: map[string]int{},
-		memoryStart:    uint64(emulator.MemoryStart),
 		dataOffsets:    map[string]int{},
 		stringOffsets:  map[string]int{},
 		varOffsets:     map[*cps.VariableT]int{},
 		varData:        map[*cps.VariableT][]byte{},
+		object:         &emulator.ObjectT{DataAligned: 8},
 		labels:         map[uint64]string{},
+		dataLabels:     map[uint64]string{},
 	}
 	module.convert(sourceDir, entryPointName)
 	module.generateProcs()
-	module.addPrelude()
 	module.addRoutines()
 	module.layOutData()
 	module.makeLabels()
-	module.writeCode()
+	module.writeText()
+	module.writeData()
+	module.addSymbols()
 
-	if objectFileName != "" {
-		emulator.WriteElfProgramData(module.code[:module.codeEnd], module.memoryStart,
-			module.code[module.dataStart:], module.memoryStart+uint64(module.dataStart),
-			module.memoryStart, module.lineData, objectFileName)
-	}
-
-	cpu := emulator.NewCpu()
-	cpu.Pc = module.memoryStart
-	cpu.CopyToMemory(module.memoryStart, module.code)
+	cpu := module.link(executableName)
 
 	// The inputs are passed in a1-a7, after the closure in a0.  The
 	// entry point's outputs are its continuation, its closure, and its
@@ -118,6 +117,7 @@ func (module *moduleT) convert(sourceDir string, entryPointName string) {
 	module.frontEnd = frontEnd
 	frontEnd.LoadPackage(sourceDir)
 	frontEnd.ParseAndTypeCheck()
+	module.packagePath = frontEnd.Packages[0].PackagePath
 
 	cps.Lambdas = util.NewSet[*cps.CallNodeT]()
 	cps.NextVariableId = 0
@@ -191,9 +191,8 @@ func (module *moduleT) exitFromEntryPoint() {
 
 // Each package procedure is compiled separately: converted to the
 // calling convention, closure converted, allocated registers, and
-// assembled.  The entry point comes first.  Its code starts at
-// memoryStart.  Methods have the method-value entry point just before
-// their code.
+// assembled.  The entry point comes first.  Methods have the
+// method-value entry point just before their code.
 func (module *moduleT) generateProcs() {
 	debug := module.debug
 	generator := module.generator
@@ -235,22 +234,6 @@ func (module *moduleT) generateProcs() {
 	}
 }
 
-// The heap prelude, if needed, goes first, so everything else moves up.
-func (module *moduleT) addPrelude() {
-	if !module.generator.usesHeap {
-		return
-	}
-	module.prelude = heapPrelude()
-	size := len(module.prelude)
-	for i := range module.blockOffsets {
-		module.blockOffsets[i] += size
-	}
-	for proc := range module.procOffsets {
-		module.procOffsets[proc] += size
-	}
-	module.instCount += size
-}
-
 // The library routines that are called go at the end of the code.
 func (module *moduleT) addRoutines() {
 	for _, routine := range libraryRoutines {
@@ -265,23 +248,19 @@ func (module *moduleT) addRoutines() {
 	}
 }
 
-// The data section, which is writable, goes after the code, on a page of
-// its own, as it is a separate segment.  It holds the aggregate
-// templates, then the string literals, and then the package variables,
-// each doubleword aligned.  Identical templates and strings are put in
-// only once.  A string literal is its record, whose data pointer points
-// to the bytes that follow it.  The package variables start with their
-// static values, or zero.  Addresses in the data are absolute.
+// The data section holds the aggregate templates, then the string
+// literals, and then the package variables, each doubleword aligned.
+// Identical templates and strings are put in only once.  A string
+// literal is its record, whose data pointer points to the bytes that
+// follow it.  The package variables start with their static values, or
+// zero.  Addresses in the data are relocated by the linker.
 func (module *moduleT) layOutData() {
-	module.codeEnd = module.instCount * 4
-	module.dataStart = (module.codeEnd + 0xFFF) &^ 0xFFF
-	module.dataEnd = module.dataStart
 	for _, data := range module.generator.data {
 		_, found := module.dataOffsets[string(data)]
 		if !found {
-			module.dataOffsets[string(data)] = module.dataEnd
+			module.dataOffsets[string(data)] = module.dataSize
 			cps.Push(&module.dataBlocks, data)
-			module.dataEnd += (len(data) + 7) &^ 7
+			module.dataSize += (len(data) + 7) &^ 7
 		}
 	}
 	module.packageVars = module.frontEnd.PackageVars()
@@ -298,17 +277,14 @@ func (module *moduleT) layOutData() {
 		nativeType := convertType(vart.Type)
 		bytes := make([]byte, nativeType.sizeBytes())
 		if nativeType == theStringType && packageVar.Value != nil {
-			bytes = module.stringRecord(constant.StringVal(packageVar.Value.Constant()))
+			value := constant.StringVal(packageVar.Value.Constant())
+			bytes = module.stringRecord(value, module.dataSize)
 		} else if packageVar.Value != nil && !putInTemplate(bytes, 0, nativeType, packageVar.Value) {
 			panicf("can't put the value of package variable %s in the data", vart.Name)
 		}
-		module.varOffsets[vart] = module.dataEnd
+		module.varOffsets[vart] = module.dataSize
 		module.varData[vart] = bytes
-		module.dataEnd += (len(bytes) + 7) &^ 7
-	}
-	if module.dataEnd == module.dataStart {
-		module.dataStart = module.codeEnd
-		module.dataEnd = module.codeEnd
+		module.dataSize += (len(bytes) + 7) &^ 7
 	}
 }
 
@@ -317,30 +293,32 @@ func (module *moduleT) layOutData() {
 func (module *moduleT) addString(value string) {
 	_, found := module.stringOffsets[value]
 	if !found {
-		module.stringOffsets[value] = module.dataEnd
+		module.stringOffsets[value] = module.dataSize
 		cps.Push(&module.stringData, value)
-		module.dataEnd += 16 + (len(value)+7)&^7
+		module.dataSize += 16 + (len(value)+7)&^7
 	}
 }
 
-// The record of the string literal 'value', whose bytes follow the
-// literal's record in the data.
-func (module *moduleT) stringRecord(value string) []byte {
+// A record for the string literal 'value' that goes at offset 'at' in the
+// data.  Its data pointer, to the bytes that follow the literal's own
+// record, is relocated.
+func (module *moduleT) stringRecord(value string, at int) []byte {
 	record := make([]byte, 16)
 	if value != "" {
-		address := module.memoryStart + uint64(module.stringOffsets[value]+16)
-		binary.LittleEndian.PutUint64(record, address)
+		cps.Push(&module.object.DataRelocs, &emulator.RelocT{
+			Offset: uint64(at),
+			Type:   elf.R_RISCV_64,
+			Symbol: ".data",
+			Addend: int64(module.stringOffsets[value] + 16),
+		})
 	}
 	binary.LittleEndian.PutUint64(record[8:], uint64(len(value)))
 	return record
 }
 
-// The labels for the listing, by byte offset.
+// The labels for the listing.
 func (module *moduleT) makeLabels() {
 	labels := module.labels
-	if 0 < len(module.prelude) {
-		labels[0] = "prelude"
-	}
 	for i, block := range module.codeBlocks {
 		labels[uint64(module.blockOffsets[i])*4] = block.String()
 	}
@@ -348,165 +326,14 @@ func (module *moduleT) makeLabels() {
 		labels[uint64(offset)*4] = name
 	}
 	for i, data := range module.dataBlocks {
-		labels[uint64(module.dataOffsets[string(data)])] = fmt.Sprintf("data%d", i)
+		module.dataLabels[uint64(module.dataOffsets[string(data)])] = fmt.Sprintf("data%d", i)
 	}
 	for i, value := range module.stringData {
-		labels[uint64(module.stringOffsets[value])] = fmt.Sprintf("string%d", i)
+		module.dataLabels[uint64(module.stringOffsets[value])] = fmt.Sprintf("string%d", i)
 	}
 	for _, packageVar := range module.packageVars {
-		labels[uint64(module.varOffsets[packageVar.Var])] = packageVar.Var.Name
+		module.dataLabels[uint64(module.varOffsets[packageVar.Var])] = packageVar.Var.Name
 	}
-}
-
-// Puts the code and data in module.code, listing them if asked.
-func (module *moduleT) writeCode() {
-	module.code = make([]byte, module.dataEnd)
-	module.lineData = make([]emulator.LineRecord, module.codeEnd/4)
-
-	if 0 < len(module.prelude) {
-		module.writeWords("prelude", 0, module.prelude)
-	}
-	for k, block := range module.codeBlocks {
-		if module.entryBlocks[k] {
-			at := (module.blockOffsets[k] - methodEntrySize) * 4
-			module.writeWords(block.String()+" method entry", at, methodEntry())
-		}
-		if *printListing {
-			fmt.Printf("%s:\n", block)
-		}
-		at := module.blockOffsets[k] * 4
-		for _, insts := range block.Instructions {
-			at = module.writeInsts(insts, at)
-		}
-	}
-	for k, routine := range module.routines {
-		module.writeWords(routine.name, module.routineOffsets[routine.name]*4, module.routineCode[k])
-	}
-
-	for _, data := range module.dataBlocks {
-		module.writeData(module.dataOffsets[string(data)], data)
-	}
-	for _, value := range module.stringData {
-		module.writeData(module.stringOffsets[value], append(module.stringRecord(value), value...))
-	}
-	for _, packageVar := range module.packageVars {
-		module.writeData(module.varOffsets[packageVar.Var], module.varData[packageVar.Var])
-	}
-}
-
-// Writes instructions that need no filling in, such as the prelude's,
-// at byte offset 'at'.
-func (module *moduleT) writeWords(name string, at int, words []uint32) {
-	if *printListing {
-		fmt.Printf("%s:\n", name)
-	}
-	for _, bits := range words {
-		binary.LittleEndian.PutUint32(module.code[at:], bits)
-		if *printListing {
-			fmt.Printf("  %s\n", emulator.Disassemble(uint64(at), bits, module.labels))
-		}
-		at += 4
-	}
-}
-
-// Writes the instructions for one call at byte offset 'at', filling in
-// the offsets of jumps and of the addresses they load, and returns the
-// offset after them.
-func (module *moduleT) writeInsts(insts []instT, at int) int {
-	addiBits := uint32(0) // for the addi after an auipc that has been filled in
-	for j, inst := range insts {
-		if inst.callTo != nil {
-			// Fill in the offset to the called procedure.
-			jal := &riscvInstsT{}
-			jal.jFormat(module.procOffsets[inst.callTo]*4-at, rReturn, 0x6f)
-			inst.bits = jal.instructions[0]
-		}
-		if inst.routine != "" {
-			jal := &riscvInstsT{}
-			jal.jFormat(module.routineOffsets[inst.routine]*4-at, rReturn, 0x6f)
-			inst.bits = jal.instructions[0]
-		}
-		target, isAddress := module.addressTarget(inst)
-		if isAddress {
-			// Fill in the auipc and the addi after it, which load the
-			// address.
-			inst.bits, addiBits = dataAddress(inst.bits, insts[j+1].bits, target-at)
-		} else if addiBits != 0 {
-			inst.bits, addiBits = addiBits, 0
-		}
-		binary.LittleEndian.PutUint32(module.code[at:], inst.bits)
-		if inst.pos != 0 {
-			position := module.frontEnd.FileSet.Position(inst.pos)
-			module.lineData[at/4].Line = position.Line
-			module.lineData[at/4].Filename = position.Filename
-		}
-		if *printListing {
-			fmt.Printf("  %-20s %d\n",
-				emulator.Disassemble(uint64(at), inst.bits, module.labels),
-				inst.pos)
-		}
-		at += 4
-	}
-	return at
-}
-
-// If 'inst' is an auipc that loads an address, returns the address's
-// byte offset: that of a template, of a place in a procedure's code, of
-// a package variable, or of a string literal's record.
-func (module *moduleT) addressTarget(inst instT) (int, bool) {
-	if inst.data != nil {
-		return module.dataOffsets[string(inst.data)], true
-	} else if inst.codeOf != nil {
-		return module.procOffsets[inst.codeOf]*4 + inst.codeOffset, true
-	} else if inst.variable != nil {
-		return module.varOffsets[inst.variable], true
-	} else if inst.isString {
-		return module.stringOffsets[inst.stringValue], true
-	}
-	return 0, false
-}
-
-// Copies 'data' into the data section at byte offset 'at', listing it
-// if asked.
-func (module *moduleT) writeData(at int, data []byte) {
-	copy(module.code[at:], data)
-	if *printListing {
-		fmt.Printf("%s:\n", module.labels[uint64(at)])
-		for offset := 0; offset < len(data); offset += 8 {
-			padded := make([]byte, 8)
-			copy(padded, data[offset:])
-			fmt.Printf("  %08x: .dword 0x%016x\n",
-				at+offset, binary.LittleEndian.Uint64(padded))
-		}
-	}
-}
-
-// Returns 'auipc' and 'addi', which put an address in a register, with
-// their immediates set so that the address is 'offset' bytes from the
-// auipc.  The addi's immediate is sign-extended, so the auipc's is
-// rounded to make up for it.
-func dataAddress(auipc uint32, addi uint32, offset int) (uint32, uint32) {
-	high := (offset + 0x800) >> 12
-	low := offset - high<<12
-	auipc = auipc&0xFFF | uint32(high)<<12
-	addi = addi&0xFFFFF | uint32(low&0xFFF)<<20
-	return auipc, addi
-}
-
-// Initializes the thread object, at MemoryStart+0x50000, and the heap,
-// which is the rest of that 64KB block.  This uses only rThread and
-// rTemp, so the entry point's arguments in a0-a7 are untouched.  The
-// prelude is at the start of the code, so auipc gives MemoryStart plus
-// the offset.  (lui would sign-extend 0x80050000.)
-func heapPrelude() []uint32 {
-	insts := &riscvInstsT{}
-	insts.auipc(0x50, rThread)
-	insts.addImm(rThread, rTemp, threadSize) // heap starts after the thread object
-	insts.store(rTemp, rThread, threadHeapPointer)
-	insts.lui(0x10, rTemp)                           // 64KB
-	insts.rFormat(0, rThread, rTemp, 0, rTemp, 0x33) // add
-	insts.store(rTemp, rThread, threadHeapLimit)
-	return insts.instructions
 }
 
 // The package's procedures that are compiled, by variable, so that
