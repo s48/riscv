@@ -1,0 +1,303 @@
+# Garbage collector design
+
+A first garbage collector for the riscv compiler's programs, as of
+2026-11-30. It is a two-space copying collector, written in the Go
+subset, that runs between events. The design should also allow a more
+capable collector later.
+
+## Goals and constraints
+
+- **Event-driven.** The application handles one event at a time, and
+  collection happens between events. Only the package variables, and
+  the frame of the procedure that asks for the collection, can hold
+  heap pointers then (see **Roots**).
+- **No polymorphism.** Every value has a static type, and there are no
+  interfaces or run-time type information. The layout of every object
+  is known at compile time, but it still has to be recorded in each
+  object, as the next section explains.
+- **Written in Go**, in the compiler's subset, using a few primops for
+  raw memory access. Two-space copying will probably not be enough for
+  the final system, and Go is easier to change than assembly.
+- **The collector does not use the heap.** Its state is in package
+  variables, which are static, and its tables are read-only data.
+- **Read-only descriptors.** The compiler describes every heap object's
+  type and every package variable, in read-only data that is not in
+  the heap.
+- **Tests** run a top-level loop that alternates calls to the collector
+  with calls to other code.
+
+## How values are represented now
+
+These are the facts the design depends on.
+
+- An aggregate (array, struct, slice record, string record) is
+  referred to by the address of its data. A value of aggregate type
+  *is* that address.
+- Aggregates nested in arrays and structs are stored in place, so an
+  aggregate part's value is an address inside its containing object.
+- Objects have no headers. Allocation bumps `thread.heapPointer`
+  (`allocate` and `allocateDynamic` in `core_primop.go`), traps at
+  `thread.heapLimit`, and never frees anything.
+- There are four allocation sites:
+  - `new`: aggregates, and closures made by closure conversion;
+  - `makeCell`: 8-byte cells for local variables that are captured and
+    assigned;
+  - `methodValue`: a 16-byte `{entry, receiver}` closure;
+  - `make`: the array behind a slice, whose size is known only at run
+    time.
+- Pointers that are not into the heap:
+  - string literals' records and bytes, templates, and package
+    variables, all in `.data`;
+  - code addresses, including the first word of every closure;
+  - the zero-size object in the thread object.
+- Values cross calls in callee-saved registers or in frame slots
+  (`frameT`).
+
+## Object layout
+
+Every heap object has a one-word **header** just before its data. The
+object's value (its address) is still the address of its data, so code
+that uses objects does not change. Only allocation writes the header.
+
+| Kind | Header | Data |
+|---|---|---|
+| fixed-size object | descriptor address | `size` bytes |
+| `make`'d array | descriptor address, then the element count | count × element size |
+
+Descriptors are 8-byte aligned, so the header's low bit is free. During
+collection, a copied object's header is replaced by its new address
+with the low bit set: the **forwarding pointer**.
+
+The header costs 8 bytes per object, and 16 for a `make`'d array. Each
+allocation also sets the object's bit in the object-start bitmap (see
+**Interior pointers**). Writing the header takes about three more
+instructions: load the descriptor address (`auipc`/`addi`, relocated)
+and store it. Setting the bit takes about eight: the bit's index from
+the object's offset in the heap, then a load, `or` and store of its
+bitmap word. The tests with exact instruction counts will change.
+
+Allocation is inline today, about six instructions. With the header
+and the bit it would be about seventeen at every allocation site. A
+library routine would be smaller: a call plus its arguments (the size
+and the descriptor). This can be decided when the code is written, by
+comparing code sizes.
+
+## Descriptors
+
+A descriptor gives a type's size and the offsets of the words in it
+that hold pointers. Your answer 2 chose offset arrays over bitmaps, as
+faster and easier to use. In outline:
+
+```go
+type descriptorT struct {
+	size      uint64   // bytes of data, not counting the header
+	kind      uint64   // fixed or array
+	elem      *descriptorT // array: the element's descriptor
+	count     uint64   // fixed array: the number of elements
+	nOffsets  uint64
+	offsets   [nOffsets]uint64 // fixed: pointer words, in bytes from the start
+}
+```
+
+- **Fixed** layouts (structs, cells, closures, method values, small
+  arrays) list their pointer words.
+- **Arrays** are an element descriptor and a count, either fixed or
+  taken from a `make`'d array's header. Expanding them would make
+  `[1000]T` list a thousand offsets.
+- **Pointer words** are pointers, slices' and strings' data pointers,
+  procedure values (pointers to closures), and captured references to
+  cells or aggregates. A method value's receiver is one when it is an
+  address. Code addresses are not listed: they are outside the heap,
+  and the collector would skip them anyway.
+- Each module writes the descriptors it uses into a `.rodata` section.
+  (You had no preference between `.rodata` and `.text`.) `.rodata`
+  keeps data out of the code, so `objdump` doesn't disassemble it, and
+  the linker script can put it in the existing read-only segment after
+  `.text`, so no new segment is needed. Two modules may each have a
+  copy of the same type's descriptor; the collector never compares
+  descriptors, so this is harmless.
+- Closure conversion makes the closure record types, so a closure's
+  descriptor is made from its record type, the same way as for any
+  struct.
+
+## Roots
+
+- **Package variables.** Each module writes a table of
+  `{address, descriptor}` entries, one per package variable that holds
+  or contains pointers, into a section of its own, such as `.gcroots`.
+  The collector scans each variable with its descriptor, using the same
+  code that scans heap objects. Per-variable entries also help with
+  debugging, as each entry names a variable.
+  The linker script collects the tables between start and end symbols,
+  as it does `.init_array`, so the collector reads one table for the
+  whole program. The addresses are `R_RISCV_64` relocations against
+  `.data` or the variables' symbols.
+- **The frame of the procedure that asks for the collection.** This is
+  your answer 5, which is more flexible than forbidding live pointers
+  across the call.
+  - The call to the collector is a primop that clobbers every
+    allocatable register. The register allocator therefore puts every
+    value live across it in a frame slot, including the procedure's
+    own closure, if it has one.
+  - At that call the compiler writes a **frame descriptor**: the frame
+    offsets of the slots that hold pointers. It passes its address and
+    the stack pointer to the collector, which updates those slots.
+  - Frames further down the stack are not scanned. They have to hold no
+    heap pointers. In a program whose event loop is called by `_start`,
+    they don't. A later collector can have a descriptor for every call
+    site and scan the whole stack the same way.
+
+## Interior pointers
+
+This is the main open question. A copying collector must copy each
+object whole and only once, so that sharing survives. When a pointer
+points into the middle of an object, the collector has to find where
+that object starts. Interior pointers come from:
+
+1. **A slice of an array that is a whole heap object**, such as
+   `make([]byte, n)[i:]` or a slice of a heap-allocated array.
+2. **A slice of an array inside a struct or another array**, such as
+   `w.tmp[:]` or `x.rows[i][:]`. Its capacity reaches the end of the
+   inner array, not of the object.
+3. **Plain pointers** such as `&x.f`, `&a[i]`, and `&x.arr`. They carry
+   no capacity at all.
+
+Pointers that are not stored in the heap, in package variables or in
+the top frame at a collection don't matter. That covers most of the
+crypto code's use of `w.tmp[:]` and `&w.x1`, as they are only passed
+down to callees. But nothing stops a program from storing any of these
+three kinds, so the collector has to handle all of them.
+
+Your answer 3 handles case 1, either way:
+
+- **A base pointer in the slice record.** Every slice becomes four
+  words. This handles case 2 as well, if the base of the containing
+  object is known where the slice is made. It isn't always known: when
+  the array is reached through a pointer that is itself interior, such
+  as `(*p).arr[:]`, the base has to come from somewhere. Following that
+  through means fat pointers for case 3 too.
+- **A length word at the end of every array, as well as its header.**
+  Data plus capacity reaches the trailer, and from there the start.
+  This works only for case 1.
+
+**Decision (2026-11-30): an object-start bitmap, with bits set at
+allocation time.** This covers all three cases.
+
+- **Layout:** one bit per 8 bytes of the heap, marking the address of
+  each object's header. A single bitmap covers both semispaces, so a
+  bit's position depends only on the address, and stays the same when
+  the spaces swap. It is 1/64 of the heap's size, and lies outside the
+  semispaces.
+- **Allocation** sets the new object's bit. The size is known right
+  there, and the cost is a few instructions per allocation, not a
+  pass over the heap at each collection. (Making the bitmap at the
+  start of a collection would make each collection's cost depend on
+  the size of from-space, not only on the live data.)
+- **The collector** sets each copied object's bit in to-space as it
+  copies it. After the collection, it clears the bitmap words that
+  cover the part of from-space that had been allocated. That is one
+  store per 512 bytes allocated, which is small next to the
+  allocations themselves.
+- **Finding an object's start:** search backward from the pointer for
+  the nearest set bit. A 64-bit bitmap word covers 512 bytes, so the
+  search is short except inside large arrays.
+- **Slices and pointers stay as they are:** no base pointers, no
+  trailers.
+- **A pointer just past the end of an array**, as from `a[len(a):]`,
+  lands on the next object's header. The collector must not take that
+  pointer as belonging to the next object. It is resolved by finding
+  the nearest object start strictly *below* the pointer, as no pointer
+  ever points at a header itself, only at data, which starts 8 or 16
+  bytes after it. The zero-capacity TODO in `type.go`, keeping the
+  original pointer as Go does, is still the cleaner fix, and would make
+  the "strictly below" rule unnecessary.
+
+## The collector
+
+A Cheney two-space collector:
+
+1. Forward each root: each word at a root-table entry's offsets, and
+   each slot in the frame descriptor.
+   - A word that isn't an address in from-space is left as it is.
+   - Otherwise, find the object's start from the bitmap. If its header
+     is a forwarding pointer, use it. If not, copy the header and data
+     to to-space, set the copy's bit in the bitmap, and write the
+     forwarding pointer into the old header.
+   - Store the new start plus the word's offset within the object.
+2. Scan to-space from its start, object by object, using each header's
+   descriptor (or array count) to forward each pointer word. Stop when
+   the scan reaches the allocation pointer.
+3. Clear the bitmap words for the allocated part of from-space.
+4. Swap the spaces: the heap pointer becomes the end of the copied
+   data, and the limit becomes to-space's end.
+
+Running out of space during an event still traps, as now. The heap has
+to be large enough for the worst single event.
+
+### Runtime support
+
+- **Thread object fields:** the two semispaces' bounds, and the
+  bitmap's address and the heap base that bit indexes count from, set
+  up by `_start`. Allocation reads the bitmap fields as it reads the
+  heap pointer and limit now. Both semispaces and the bitmap are
+  outside the area the program allocates from.
+- **Primops,** usable only by the runtime package
+  (`github.com/s48/riscv/compiler/runtime`, already reserved for
+  routines written in Go):
+  - load and store a 64-bit word at an address held in a `uint64`;
+  - copy words;
+  - the addresses of linker symbols: the root table's bounds, and the
+    thread object;
+  - the collector call that clobbers every register and passes the
+    frame descriptor and stack pointer.
+- **No allocation in the collector.** It keeps its state in package
+  variables. The compiler can enforce this by rejecting any
+  allocation primop in the runtime package.
+
+## Order of work
+
+1. Headers, descriptors and the bitmap. `allocate`,
+   `allocateDynamic`, `new`, `makeCell`, `methodValue` and `make` write
+   headers and set bits, and each module writes its descriptors into
+   `.rodata`. Tests can read headers and bits back with the new
+   primops, before there is any collector.
+2. Root tables and the linker script.
+3. The raw-memory primops, and the runtime package compiled into the
+   runtime object.
+4. The collector call, with its frame descriptor.
+5. The collector itself.
+6. Tests: a top-level loop alternating collections with code that
+   builds and changes structures, checking them afterwards. Cases to
+   cover:
+   - lists and trees;
+   - slices that share an array, checking that a change through one
+     shows through the other after the copy;
+   - interior pointers of all three kinds;
+   - closures, cells and method values;
+   - strings, both literals and made at run time;
+   - package variables of every kind;
+   - live pointers in the top frame.
+
+   A stress mode would make the emulator's heap small enough that every
+   iteration collects.
+
+The emulator's 64 KB heap block will need to grow to hold two
+semispaces and the bitmap.
+
+## Decisions
+
+Made on 2026-11-30:
+
+1. Heap objects have headers, which also hold the forwarding pointer.
+2. Descriptors list pointer offsets, not bitmaps.
+3. The collector is written in Go, with primops for raw memory.
+4. The compiler writes a descriptor for the top stack frame at the
+   collector call.
+5. Interior pointers are resolved with an object-start bitmap whose
+   bits are set at allocation time.
+6. Descriptors go in `.rodata` (no preference was expressed between
+   that and `.text`).
+7. Root tables have one entry per package variable.
+
+Still open: whether allocation stays inline or becomes a library
+routine, to be settled by code size when it is written.
