@@ -275,12 +275,14 @@ func (array *nativeArrayT) String() string {
 // The array is only reached through slices and pointers into it; it has
 // no record of its own length.  A nil slice is all zeros.
 //
-// TODO: a slice whose capacity is zero, such as a[len(a):], has a data
-// pointer just past the end of the array, into whatever object follows
-// it.  A garbage collector would take that as a pointer into the next
-// object.  Go's compiler keeps the original data pointer when the new
-// capacity is zero, and slicePointer should do the same before there is
-// a garbage collector.
+// A slice whose capacity is zero, such as a[len(a):], has a data
+// pointer just past the end of the array, which may be the header of
+// whatever object follows it.  Go's compiler keeps the original data
+// pointer when the new capacity is zero instead, but that would cost a
+// test in every slicePointer.  The garbage collector takes a pointer
+// as belonging to the nearest object that starts strictly below it, as
+// nothing points to an object's header, so such a pointer is taken as
+// belonging to its array (see objectStart in runtime/collector.go).
 //
 // Like an array, a slice is an aggregate, and its value is a pointer to
 // the record.  Assigning to a slice copies another slice's record into

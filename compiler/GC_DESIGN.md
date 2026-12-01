@@ -233,9 +233,14 @@ allocation time.** This covers all three cases.
   pointer as belonging to the next object. It is resolved by finding
   the nearest object start strictly *below* the pointer, as no pointer
   ever points at a header itself, only at data, which starts 8 or 16
-  bytes after it. The zero-capacity TODO in `type.go`, keeping the
-  original pointer as Go does, is still the cleaner fix, and would make
-  the "strictly below" rule unnecessary.
+  bytes after it.
+  - **Decision (2026-12-01):** the "strictly below" rule is the fix.
+    Keeping the original pointer when the new capacity is zero, as Go
+    does, would cost a test in every `slicePointer`. The rule costs
+    nothing, as the search just starts a word lower. The TODO in
+    `type.go` that proposed Go's approach was replaced by a note.
+    `collectBasics` and `collectLoop` each keep such a slice live,
+    with garbage right after its array.
 
 ## The collector
 
