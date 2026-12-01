@@ -18,6 +18,7 @@ func init() {
 	addPrimop(&loadPrimopT{})
 	addPrimop(&storePrimopT{})
 	addPrimop(&copyWordsPrimopT{})
+	addPrimop(&zeroWordsPrimopT{})
 	addPrimop(&threadPrimopT{})
 	addPrimop(&trapPrimopT{})
 }
@@ -64,6 +65,23 @@ func (primop *copyWordsPrimopT) ClobberedRegisters(call *cps.CallNodeT) []cps.Re
 func (primop *copyWordsPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {
 	insts.branch(0, reg(12), r0, 4+routineCallSize*4) // beq: skip the call if the count is zero
 	insts.callRoutine("copyDoublewords")
+}
+
+// ZeroWords(address, count) zeroes 'count' 64-bit words with the
+// zeroDoublewords library routine, which allows a count of zero.
+type zeroWordsPrimopT struct{}
+
+func (primop *zeroWordsPrimopT) Name() string                 { return "ZeroWords" }
+func (primop *zeroWordsPrimopT) SideEffects() bool            { return true }
+func (primop *zeroWordsPrimopT) Simplify(call *cps.CallNodeT) { cps.DefaultSimplify(call) }
+func (primop *zeroWordsPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
+	return uses(argSpec(0, cps.EarlyRegUse), argSpec(1, cps.EarlyRegUse)), nil
+}
+func (primop *zeroWordsPrimopT) ClobberedRegisters(call *cps.CallNodeT) []cps.RegisterT {
+	return zeroRoutineClobbers()
+}
+func (primop *zeroWordsPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {
+	insts.callRoutine("zeroDoublewords")
 }
 
 // Thread() returns the address of the thread object.

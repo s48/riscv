@@ -34,6 +34,14 @@ func CopyWords(to uint64, from uint64, count uint64) {
 	}
 }
 
+// ZeroWords sets 'count' 64-bit words, starting at 'address', to zero.
+// It does nothing if 'count' is zero.
+func ZeroWords(address uint64, count uint64) {
+	for i := range count {
+		Store(address+i*8, 0)
+	}
+}
+
 // Thread returns the address of the thread object (see the runtime
 // package for its fields).
 func Thread() uint64 { return simulatedThread }

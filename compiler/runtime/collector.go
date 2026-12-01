@@ -85,13 +85,9 @@ func Collect() {
 	}
 
 	if fromBase < fromPointer {
-		last := bitmapWord(fromPointer - 8)
-		for word := bitmapWord(fromBase); word <= last; word += 8 {
-			primitives.Store(word, 0)
-		}
-		for address := fromBase; address < fromPointer; address += 8 {
-			primitives.Store(address, 0)
-		}
+		first := bitmapWord(fromBase)
+		primitives.ZeroWords(first, (bitmapWord(fromPointer-8)-first)/8+1)
+		primitives.ZeroWords(fromBase, (fromPointer-fromBase)/8)
 	}
 	primitives.Store(thread+ThreadHeapBase, toBase)
 	primitives.Store(thread+ThreadHeapPointer, toPointer)

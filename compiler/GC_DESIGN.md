@@ -479,6 +479,28 @@ to be large enough for the worst single event.
 
    Both loops can be unrolled even where the hardware has no support
    for block operations.
+   - **Done:**
+     - A new primitive, `ZeroWords(address, count)`, calls a new
+       library routine, `zeroDoublewords`.
+     - `copyDoublewords` is unrolled too. It is used by `CopyWords` and
+       by the compiler's own aggregate and slice copies.
+     - Both routines do eight words per iteration while at least
+       eight are left, then one at a time.
+       - They keep the count eight lower inside the unrolled loop, so
+         the loop test is against zero and needs no other register.
+       - Their clobbered registers haven't changed, and the copy still
+         moves each word through t0 before the next, so overlapping
+         copies behave as before.
+       - Using more registers would let a real pipeline overlap the
+         loads, but every copy site would then clobber them.
+     - The collector clears the bitmap and zeroes the old space with
+       `ZeroWords`.
+     - The test `primitiveBlocks` uses counts that exercise both loops
+       and the boundary of exactly eight words.
+     - Executed instructions, counted with a temporary counter in the
+       emulator: `collectStress` went from 32.5 million to 31.1
+       million, and `collectLoop` from 200,305 to 184,592. Zeroing and
+       copying are a small part of the cost.
 
 ## Decisions
 

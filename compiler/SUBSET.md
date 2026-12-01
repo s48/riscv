@@ -268,6 +268,8 @@ that works with raw memory. Addresses are `uint64`s.
   word.
 - `CopyWords(to, from, count)` copies words, and does nothing for a
   count of zero.
+- `ZeroWords(address, count)` sets words to zero, and does nothing for
+  a count of zero.
 - `Thread()` returns the thread object's address. The runtime package
   has constants for its fields.
 - `Trap()` stops the program with an `ebreak`.

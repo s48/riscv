@@ -28,7 +28,8 @@ type libraryRoutineT struct {
 // In the order in which they appear in the runtime library.
 var libraryRoutines = []libraryRoutineT{
 	{"copyBytes", func(insts *riscvInstsT) { generateCopyLoop(insts, 1) }},
-	{"copyDoublewords", func(insts *riscvInstsT) { generateCopyLoop(insts, 8) }},
+	{"copyDoublewords", generateCopyDoublewords},
+	{"zeroDoublewords", generateZeroDoublewords},
 	{"compareStrings", generateCompareStrings},
 	{"allocateObject", generateAllocateObject},
 	{"allocateArray", generateAllocateArray},
@@ -71,8 +72,9 @@ func (insts *riscvInstsT) callRoutine(name string) {
 	insts.iFormat(0, rReturn, 0, rReturn, 0x67) // jalr ra, 0(ra)
 }
 
-// The copy routines copy a2 pieces, each 'piece' bytes, from a1 to a0.
-// a2 must be greater than zero.  a0, a1, and a2 are changed.
+// The copy routines copy a2 pieces, each 'piece' bytes, from a1 to a0,
+// in increasing order of address.  a2 must be greater than zero (though
+// copyDoublewords also allows zero).  a0, a1, and a2 are changed.
 func copyRoutineClobbers() []cps.RegisterT {
 	return []cps.RegisterT{rReturn, reg(10), reg(11), reg(12)}
 }
@@ -86,6 +88,68 @@ func generateCopyLoop(insts *riscvInstsT, piece int) {
 	insts.addImm(count, count, -1)
 	insts.branch(1, count, r0, -20)        // bne: loop while count != 0
 	insts.iFormat(0, rReturn, 0, r0, 0x67) // jalr zero, 0(ra)
+}
+
+// The number of doublewords that copyDoublewords and zeroDoublewords
+// do in each iteration of their unrolled loops.
+const unrolledWords = 8
+
+// copyDoublewords, unrolled.  While at least unrolledWords doublewords
+// are left, it copies that many in each iteration, and then copies the
+// rest one at a time.  The count is kept unrolledWords lower than the
+// number left in the unrolled loop, so that the test is against zero
+// and needs no other register.  Each word is loaded and stored before
+// the next, through rTemp, so the copy is the same as a doubleword
+// loop's, even when the source and destination overlap.
+func generateCopyDoublewords(insts *riscvInstsT) {
+	dest, src, count := reg(10), reg(11), reg(12)
+	unrolled := len(insts.instructions)
+	insts.addImm(count, count, -unrolledWords)
+	insts.branch(4, count, r0, (unrolledWords*2+4)*4) // blt: fewer than unrolledWords are left
+	for i := range unrolledWords {
+		insts.load(src, i*8, rTemp)
+		insts.store(rTemp, dest, i*8)
+	}
+	insts.addImm(src, src, unrolledWords*8)
+	insts.addImm(dest, dest, unrolledWords*8)
+	insts.jFormat((unrolled-len(insts.instructions))*4, r0, 0x6f) // j: the next unrolledWords
+	insts.addImm(count, count, unrolledWords)
+	single := len(insts.instructions)
+	insts.branch(0, count, r0, 7*4) // beq: done
+	insts.load(src, 0, rTemp)
+	insts.store(rTemp, dest, 0)
+	insts.addImm(src, src, 8)
+	insts.addImm(dest, dest, 8)
+	insts.addImm(count, count, -1)
+	insts.jFormat((single-len(insts.instructions))*4, r0, 0x6f) // j: the next one
+	insts.iFormat(0, rReturn, 0, r0, 0x67)                      // jalr zero, 0(ra)
+}
+
+// The zeroDoublewords routine sets a1 doublewords, starting at a0, to
+// zero.  a1 may be zero.  a0 and a1 are changed.  Like copyDoublewords
+// it is unrolled.
+func zeroRoutineClobbers() []cps.RegisterT {
+	return []cps.RegisterT{rReturn, reg(10), reg(11)}
+}
+
+func generateZeroDoublewords(insts *riscvInstsT) {
+	address, count := reg(10), reg(11)
+	unrolled := len(insts.instructions)
+	insts.addImm(count, count, -unrolledWords)
+	insts.branch(4, count, r0, (unrolledWords+3)*4) // blt: fewer than unrolledWords are left
+	for i := range unrolledWords {
+		insts.store(r0, address, i*8)
+	}
+	insts.addImm(address, address, unrolledWords*8)
+	insts.jFormat((unrolled-len(insts.instructions))*4, r0, 0x6f) // j: the next unrolledWords
+	insts.addImm(count, count, unrolledWords)
+	single := len(insts.instructions)
+	insts.branch(0, count, r0, 5*4) // beq: done
+	insts.store(r0, address, 0)
+	insts.addImm(address, address, 8)
+	insts.addImm(count, count, -1)
+	insts.jFormat((single-len(insts.instructions))*4, r0, 0x6f) // j: the next one
+	insts.iFormat(0, rReturn, 0, r0, 0x67)                      // jalr zero, 0(ra)
 }
 
 // compareStrings compares the strings whose records are in a0 and a1,

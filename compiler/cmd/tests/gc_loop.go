@@ -36,16 +36,16 @@ type loopPairT struct {
 var loopCount int
 var loopIteration int
 
-var loopList *gcNodeT     // the newest eight nodes
-var loopTree *loopTreeT   // a binary search tree
-var loopKeySum int        // the sum of the tree's keys
-var loopA []int           // elements 1-4 of a made array
-var loopB []int           // elements 3-7 of the same array
-var loopEnd []int         // just past the same array's end
+var loopList *gcNodeT   // the newest eight nodes
+var loopTree *loopTreeT // a binary search tree
+var loopKeySum int      // the sum of the tree's keys
+var loopA []int         // elements 1-4 of a made array
+var loopB []int         // elements 3-7 of the same array
+var loopEnd []int       // just past the same array's end
 var loopGarbage *gcNodeT
-var loopItems []int       // elements 1-3 of an array in a struct
-var loopField *int        // a field of the same struct
-var loopElem *int         // an element of a made array
+var loopItems []int // elements 1-3 of an array in a struct
+var loopField *int  // a field of the same struct
+var loopElem *int   // an element of a made array
 var loopClosure func(int) int
 var loopMethod func() int
 var loopString string // made at run time
