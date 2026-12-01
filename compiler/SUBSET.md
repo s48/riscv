@@ -45,14 +45,31 @@ Five do not, and they are the most important to know about (see
   dependency order, then the `init` functions (more than one per
   package is allowed). Packages are ordered by import height through
   `.init_array`, with ties broken by import path.
-- **The standard library cannot be used.** An imported standard
-  package is compiled from source like any other package, and fails:
-  - `errors` and `encoding/binary` fail in type checking, on `unsafe`
-    in `internal/abi`. *(probe)*
+- **The standard library cannot be used**, except for the packages
+  the compiler has its own versions of. An imported standard package is
+  compiled from source like any other package, and fails:
+  - `errors` fails in type checking, on `unsafe` in `internal/abi`.
+    *(probe)*
   - `math/bits` fails on `&^`. *(probe)*
 
   In practice, programs can import only packages written in the
   subset.
+- **Substitute standard packages.** The compiler has its own versions
+  of `bytes`, `encoding/binary` and `slices`, written in the subset, in
+  `compiler/runtime/std`. An import of one of these loads the
+  compiler's version instead (`substitutePackages` in `compiler.go`,
+  and `AddSubstituteDirectory` in the front end). The import path stays the
+  same, so the code that imports them still builds with the Go
+  toolchain. They have only what the TLS code uses:
+  - `bytes.Equal`;
+  - `binary.BigEndian` and `binary.LittleEndian`, with `Uint16`,
+    `Uint32`, `Uint64` and the matching `Put` methods. There is no
+    `ByteOrder` interface;
+  - `slices.Concat`, for `[]byte` only, as there are no generics.
+
+  The test `stdPackages` checks them against the standard ones, which
+  it uses when run natively, and `stdBinaryShort` checks that a short
+  buffer traps.
 - The only I/O is the `print` builtin, which prints one integer
   (bools print as 0/1). Printing a string prints its address.
   *(probe)*

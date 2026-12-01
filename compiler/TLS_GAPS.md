@@ -122,9 +122,16 @@ The functions with named results: `bignum.montSetup`,
 | Use | Count | Replacement |
 |---|---|---|
 | `crypto/rand.Read` | 5 (`tls13`) | Needs a platform entropy source: a syscall or a device. |
-| `encoding/binary.BigEndian` (`sha512`), `LittleEndian` (`chacha20poly1305`) | 4 + 4 | Small byte-order helpers. |
-| `bytes.Equal` | 3 | A loop. |
-| `slices.Concat` | 1 (`tls13`) | Needs `append` or `copy`. |
+| `encoding/binary.BigEndian` (`sha512`), `LittleEndian` (`chacha20poly1305`) | 4 + 4 | **Done** 2026-12-01: the compiler's own version of the package. |
+| `bytes.Equal` | 3 | **Done** 2026-12-01: the compiler's own version of the package. |
+| `slices.Concat` | 1 (`tls13`) | **Done** 2026-12-01: the compiler's own version, for `[]byte`. |
+
+**Decision (2026-12-01):** these come from the compiler's own versions
+of `bytes`, `encoding/binary` and `slices`, which it loads in place of
+the standard packages, keeping their import paths. The TLS code is
+unchanged and still builds with the Go toolchain (see `SUBSET.md`).
+`crypto/chacha20poly1305` now compiles. `crypto/sha512` still stops at
+`error`, which is section 1.
 
 ## 4. Memory: allocation in the math code
 
@@ -366,8 +373,9 @@ makes the memory problem in section 4 apply on both sides.
    trap primop). **Decision (2026-12-01):** string concatenation and
    `panic` wait for the `error` work in step 1, which decides what the
    messages look like.
-3. Library: byte-order helpers, `bytes.Equal`, `slices.Concat`, and
-   integer-to-decimal or a simple non-variadic formatter. A device
+3. Library: byte-order helpers, `bytes.Equal`, `slices.Concat`
+   (**done** 2026-12-01), and integer-to-decimal or a simple
+   non-variadic formatter. A device
    root store in the subset.
 4. Platform: a secure random source and a real-time clock (both
    required, for both roles), and a way to provision the certificate,

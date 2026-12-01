@@ -124,6 +124,14 @@ func runtimeSourceDir() string {
 	return filepath.Join(filepath.Dir(file), "runtime")
 }
 
+// The standard packages that the compiler has its own versions of,
+// written in the subset, in the runtime module's std directory.  They
+// are used in place of the standard ones, keeping their import paths
+// (see AddSubstituteDirectory in the front end), so that code such as
+// the TLS code can use them unchanged and still be built by the Go
+// toolchain.
+var substitutePackages = []string{"bytes", "encoding/binary", "slices"}
+
 // Compiles the runtime package, adds the library routines to its object,
 // and writes it to the -runtime file.
 func BuildRuntime() {
@@ -162,6 +170,9 @@ func compilePackage(sourceDir string, entryPointName string) *moduleT {
 // simplifies them.
 func (module *moduleT) convert(sourceDir string, entryPointName string) {
 	frontEnd := front.MakeFrontEnd([]string{primitivesPackage}, nil)
+	for _, importPath := range substitutePackages {
+		frontEnd.AddSubstituteDirectory(importPath, filepath.Join(runtimeSourceDir(), "std", importPath))
+	}
 	module.frontEnd = frontEnd
 	frontEnd.LoadPackage(sourceDir)
 	frontEnd.ParseAndTypeCheck()

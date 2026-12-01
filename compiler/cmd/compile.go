@@ -188,6 +188,7 @@ var tests = []*testT{
 	{"copyBuiltin", []uint64{3}, []uint64{3, 6, 3, 6, 4, 1, 1, 2, 3, 4, 3, 3, 4, 5, 4, 5, 3, 102, 116, 0, 0, 0, 2, 0, 10, 20, 2, 7, 2, 1}, 0},
 	{"appendBuiltin", []uint64{3}, []uint64{3, 6, 7, 9, 121, 300, 44850, 1, 6, 6, 2, 6, 12, 3, 6, 7, 3, 7, 3, 2, 4, 4}, 0},
 	{"sliceToArray", []uint64{3}, []uint64{10, 1, 9, 18, 50, 20, 0}, 0},
+	{"stdPackages", []uint64{3}, []uint64{1, 0, 0, 1, 1, 8, 16909060, 84281096, 1800, 3, 205, 18, 136, 17, 30600, 171, 3, 939, 22136, 8, 254, 1, 1}, 0},
 	{"collectBasics", []uint64{10}, []uint64{45, 1, 25, 5, 0, 11, 7, 1, 45, 100, 11, 7}, 0},
 	{"collectLoop", []uint64{10}, []uint64{0, 0, 0, 44, 10, 1665, 106, 74, 57, 7}, 0},
 	{"collectStress", []uint64{300}, []uint64{0, 0, 0, 2364, 300, 150995, 110, 78, 57, 7}, 0},
@@ -233,6 +234,7 @@ var trapTests = []*testT{
 	{"makeNegative", []uint64{uint64(-1 & 0xFFFFFFFFFFFFFFFF)}, []uint64{0}, 0},
 	{"primitiveTrap", []uint64{3}, []uint64{3}, 0},
 	{"sliceToArrayShort", []uint64{3}, []uint64{3}, 0},
+	{"stdBinaryShort", []uint64{3}, []uint64{3}, 0},
 }
 
 // Tests of programs that must fail to compile, most of them in error.go.  Each test
