@@ -231,7 +231,9 @@ pointer dereference. An example is `if a || x.isZero()`. The test is
   by zero each trap with `ebreak`.
 - Every heap object has a header with its type's descriptor, and
   allocation sets its bit in an object-start bitmap, for the garbage
-  collector (see `GC_DESIGN.md`).
+  collector (see `GC_DESIGN.md`). Each module also has a table of its
+  package variables that can hold heap addresses, the collector's
+  roots.
 - There is no garbage collector yet. Allocation bumps a pointer in a
   64 KB emulator block, shared with the thread object, and running
   out traps (`heapOverflow`). Every aggregate (array, struct, slice

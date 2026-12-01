@@ -19,6 +19,7 @@ import (
 
 	"github.com/s48/riscv/emulator"
 	"github.com/s48/transform/cps"
+	"github.com/s48/transform/front"
 )
 
 // A module is compiled to a relocatable ELF object, which a standard
@@ -134,9 +135,15 @@ func (object *objectBuilderT) relocateAddress(at int, symbol string, target int)
 // its package variables, and returns its contents.
 func buildObject(module *moduleT) *emulator.ObjectT {
 	object := makeObjectBuilder()
-	object.data = makeDataSection(module.generator.data, module.generator.strings,
-		module.frontEnd.PackageVars())
-	object.addRodata(module.generator.descriptors)
+	packageVars := module.frontEnd.PackageVars()
+	object.data = makeDataSection(module.generator.data, module.generator.strings, packageVars)
+	roots := gcRoots(packageVars)
+	descriptors := slices.Clone(module.generator.descriptors)
+	for _, root := range roots {
+		descriptors = append(descriptors, root.descriptor)
+	}
+	object.addRodata(descriptors)
+	object.addGcRoots(roots)
 	object.makeLabels(module)
 	object.writeText(module)
 	object.writeData()
@@ -164,6 +171,59 @@ func (object *objectBuilderT) addRodata(descriptors [][]byte) {
 		Flags: elf.SHF_ALLOC,
 		Align: 8,
 		Data:  rodata,
+	})
+}
+
+// A package variable that can hold heap addresses, which makes it one
+// of the garbage collector's roots, and its descriptor.
+type gcRootT struct {
+	vart       *cps.VariableT
+	descriptor []byte
+}
+
+// The variables in 'packageVars' that are roots.
+func gcRoots(packageVars []front.PackageVarT) []gcRootT {
+	roots := []gcRootT{}
+	for _, packageVar := range packageVars {
+		typ := convertType(packageVar.Var.Type)
+		if 0 < len(pointerOffsets(typ)) {
+			roots = append(roots, gcRootT{vart: packageVar.Var, descriptor: objectDescriptor(typ)})
+		}
+	}
+	return roots
+}
+
+// Puts the module's root table in .gcroots: for each root, the address
+// of the variable, in .data, and the address of its descriptor, in
+// .rodata, which the linker fills in.  The linker collects the modules'
+// tables into one (see linkerScript).
+func (object *objectBuilderT) addGcRoots(roots []gcRootT) {
+	if len(roots) == 0 {
+		return
+	}
+	relocs := []*emulator.RelocT{}
+	for i, root := range roots {
+		offset, _ := object.data.varOffset(root.vart)
+		relocs = append(relocs,
+			&emulator.RelocT{
+				Offset: uint64(i * 16),
+				Type:   elf.R_RISCV_64,
+				Symbol: ".data",
+				Addend: int64(offset),
+			},
+			&emulator.RelocT{
+				Offset: uint64(i*16 + 8),
+				Type:   elf.R_RISCV_64,
+				Symbol: ".rodata",
+				Addend: int64(object.rodataOffsets[string(root.descriptor)]),
+			})
+	}
+	object.contents.AddSection(&emulator.ObjectSectionT{
+		Name:   ".gcroots",
+		Flags:  elf.SHF_ALLOC,
+		Align:  8,
+		Data:   make([]byte, len(roots)*16),
+		Relocs: relocs,
 	})
 }
 
@@ -431,8 +491,10 @@ func link(objects []*emulator.ObjectT, entry string, executableName string) *emu
 }
 
 // The code starts at the emulator's MemoryStart, followed by the
-// read-only data, the heap objects' descriptors, and the data is on the
-// page after them, as it is a separate segment.  The packages' .init_array
+// read-only data: the heap objects' descriptors, and then the modules'
+// root tables, collected into one between __gcroots_start and
+// __gcroots_end.  The data is on the page after them, as it is a
+// separate segment.  The packages' .init_array
 // entries follow the data, sorted by their priorities.  The thread
 // object, and the heap after it, are in the emulator's block at
 // MemoryStart+0x50000.
@@ -443,6 +505,11 @@ SECTIONS
 	. = 0x80000000;
 	.text : { *(.text) }
 	.rodata : ALIGN(8) { *(.rodata) }
+	.gcroots : ALIGN(8) {
+		__gcroots_start = .;
+		KEEP(*(.gcroots))
+		__gcroots_end = .;
+	}
 	. = ALIGN(0x1000);
 	.data : { *(.data) }
 	.init_array : ALIGN(8) {
@@ -463,8 +530,8 @@ const (
 	bitmapSize    = heapBlockSize / 64 // enough for the whole block
 )
 
-// The runtime: _start initializes the thread object, the heap, and the
-// object-start bitmap, which fill the thread object's 64KB block, with
+// The runtime: _start initializes the thread object, including the root
+// table's bounds, the heap, and the object-start bitmap, which fill the thread object's 64KB block, with
 // the bitmap at its end (see library.go), calls the packages'
 // initialization procedures, in .init_array, calls the entry point, the
 // symbol 'entry', and exits with the value that it returns, in a0.  The
@@ -505,6 +572,10 @@ func runtimeObject(entry string) *emulator.ObjectT {
 	insts.addImm(rTemp, rTemp, -bitmapSize)          // the bitmap ends the block
 	insts.store(rTemp, rThread, threadHeapLimit)
 	insts.store(rTemp, rThread, ThreadBitmap)
+	loadAddress("__gcroots_start", rTemp)
+	insts.store(rTemp, rThread, ThreadRootsStart)
+	loadAddress("__gcroots_end", rTemp)
+	insts.store(rTemp, rThread, ThreadRootsEnd)
 
 	// The entry point's arguments, in a frame that keeps the stack
 	// aligned.

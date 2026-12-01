@@ -192,6 +192,7 @@ var varTests = []*testT{
 	{"initOrder", nil, []uint64{123}, 0},
 	{"stringVars", nil, []uint64{3, 103, 2, 1, 2}, 0},
 	{"packageVars", []uint64{5}, []uint64{0, 7, uint64(-3 & 0xFFFFFFFFFFFFFFFF), 1, 22, 32, 80, 8, 11, 14, 25, 1, 2, 40, 10, 0, 100}, 0},
+	{"rootVars", []uint64{5}, []uint64{11, 7, 4, 11, 3, 10, 5, 20, 10, 500}, 0},
 }
 
 // Tests in multitests of programs of more than one package, which are

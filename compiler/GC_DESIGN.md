@@ -138,6 +138,16 @@ elements, one after another, rounded up to 8 bytes.
   as it does `.init_array`, so the collector reads one table for the
   whole program. The addresses are `R_RISCV_64` relocations against
   `.data` or the variables' symbols.
+  - **As implemented in step 2** (`gcRoots` and `addGcRoots` in
+    `object.go`): each entry is two words, the variable's address and
+    its descriptor's address, relocated against `.data` and `.rodata`.
+    A variable's descriptor is the one a heap object of its type would
+    have, so an array variable is its element's layout and a count.
+  - The linker script puts `.gcroots` after `.rodata`, in the
+    read-only segment, between `__gcroots_start` and `__gcroots_end`.
+  - **Decision (2026-12-01):** `_start` stores the two bounds in the
+    thread object, as it does the heap's, so neither the collector nor
+    the test driver needs the linker's symbols.
 - **The frame of the procedure that asks for the collection.** This is
   your answer 5, which is more flexible than forbidding live pointers
   across the call.
@@ -246,9 +256,9 @@ to be large enough for the worst single event.
   bitmap's address and the heap base that bit indexes count from, set
   up by `_start`. Allocation reads the bitmap fields as it reads the
   heap pointer and limit.
-  - **As of step 1:** the thread object is heap base (0), heap
-    pointer (8), limit (16), zero-size object (24) and bitmap address
-    (32). It sits at the start of the emulator's 64 KB block, and the
+  - **As of step 2:** the thread object is heap base (0), heap
+    pointer (8), limit (16), zero-size object (24), bitmap address
+    (32), and the root table's start (40) and end (48). It sits at the start of the emulator's 64 KB block, and the
     bitmap takes the block's last 1 KB. The heap is between them, so
     it is 1 KB smaller than before. Both semispaces and the bitmap are
     outside the area the program allocates from.
@@ -257,8 +267,8 @@ to be large enough for the worst single event.
   routines written in Go):
   - load and store a 64-bit word at an address held in a `uint64`;
   - copy words;
-  - the addresses of linker symbols: the root table's bounds, and the
-    thread object;
+  - the address of the thread object, which holds the heap's and the
+    root table's bounds;
   - the collector call that clobbers every register and passes the
     frame descriptor and stack pointer.
 - **No allocation in the collector.** It keeps its state in package
@@ -281,7 +291,18 @@ to be large enough for the worst single event.
    - The test `heapObjects` makes every kind of object. Leaving slice
      pointers out of descriptors, listing integer words as pointers, and
      not setting a bitmap bit were each caught by the check.
-2. Root tables and the linker script.
+2. **Done.** Root tables and the linker script.
+   - Each module writes a `.gcroots` table with an entry for each
+     package variable that can hold a heap address, and the linker
+     collects the tables into one.
+   - `_start` stores the table's bounds in the thread object.
+   - `checkHeap` also checks each root's words as it does a heap
+     object's: a listed word holds zero or an address, in some object's
+     data if it is in the heap, and no unlisted word holds such an
+     address.
+   - The test `rootVars` gives package variables of every kind heap
+     values. Root descriptors with no pointer offsets, and root
+     addresses off by a word, were each caught by the check.
 3. The raw-memory primops, and the runtime package compiled into the
    runtime object.
 4. The collector call, with its frame descriptor.
@@ -319,5 +340,9 @@ Made on 2026-11-30:
    that and `.text`).
 7. Root tables have one entry per package variable.
 
-Still open: whether allocation stays inline or becomes a library
-routine, to be settled by code size when it is written.
+Made later:
+
+8. Allocation calls library routines rather than being inline (step 1,
+   by code size).
+9. `_start` stores the root table's bounds in the thread object
+   (2026-12-01).

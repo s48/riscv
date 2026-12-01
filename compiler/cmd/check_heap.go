@@ -11,12 +11,13 @@ import (
 	"github.com/s48/riscv/emulator"
 )
 
-// Checking a finished run's heap (see compiler/library.go and
-// compiler/heap_descriptor.go for the heap's layout).
+// Checking a finished run's heap and roots (see compiler/library.go,
+// compiler/heap_descriptor.go, and addGcRoots in compiler/object.go for
+// their layout).
 
-// A heap object found by checkHeap.
+// A heap object, or a root, a package variable, found by checkHeap.
 type heapObjectT struct {
-	start      uint64 // the header
+	name       string // for errors
 	dataStart  uint64
 	dataEnd    uint64
 	descriptor uint64
@@ -25,10 +26,15 @@ type heapObjectT struct {
 	offsets    []uint64
 }
 
-// checkHeap checks the heap of a program that has run in 'cpu'.  Each
-// object, from the start of the heap to the heap pointer, must have a
-// well-formed descriptor; its bit, and no other, must be set in the
-// bitmap; each word that its descriptor lists must be zero or an
+// checkHeap checks the heap and the roots of a program that has run in
+// 'cpu'.
+//
+// Each object, from the start of the heap to the heap pointer, must have
+// a well-formed descriptor, and its bit, and no other, must be set in
+// the bitmap.  Each root-table entry must have a well-formed descriptor
+// and the address of a variable outside the heap.
+//
+// In both, each word that the descriptor lists must be zero or an
 // address, and, if it is in the heap, an address in some object's data
 // (or just past its end); and no word that is not listed may hold the
 // address of an object's data.  The last is a heuristic, as an integer
@@ -37,9 +43,11 @@ type heapObjectT struct {
 func checkHeap(cpu *emulator.CpuT) error {
 	read := cpu.ReadDoubleWord
 	thread := cpu.Registers[compiler.ThreadRegister]
-	heapPointer := read(thread + compiler.ThreadHeapPointer)
 	heapBase := read(thread + compiler.ThreadHeapBase)
+	heapPointer := read(thread + compiler.ThreadHeapPointer)
 	bitmap := read(thread + compiler.ThreadBitmap)
+	rootsStart := read(thread + compiler.ThreadRootsStart)
+	rootsEnd := read(thread + compiler.ThreadRootsEnd)
 	if heapBase == 0 {
 		return nil // the program never set up its heap
 	}
@@ -48,28 +56,38 @@ func checkHeap(cpu *emulator.CpuT) error {
 		return read(bitmap+index/64*8)>>(index%64)&1 != 0
 	}
 
-	objects := []*heapObjectT{}
-	for at := heapBase; at < heapPointer; {
-		object := &heapObjectT{start: at, descriptor: read(at)}
+	// Fills in the element size, count, and offsets of 'object' from
+	// its descriptor.
+	readDescriptor := func(object *heapObjectT) error {
 		if object.descriptor < emulator.MemoryStart || object.descriptor%8 != 0 || thread <= object.descriptor {
-			return fmt.Errorf("object at %X has descriptor %X", at, object.descriptor)
+			return fmt.Errorf("%s has descriptor %X", object.name, object.descriptor)
 		}
 		object.elemSize = read(object.descriptor)
 		object.count = read(object.descriptor + 8)
 		nOffsets := read(object.descriptor + 16)
 		if 1<<20 < object.elemSize || 1<<20 < nOffsets {
-			return fmt.Errorf("object at %X has a malformed descriptor at %X", at, object.descriptor)
+			return fmt.Errorf("%s has a malformed descriptor at %X", object.name, object.descriptor)
 		}
 		for i := range nOffsets {
 			offset := read(object.descriptor + 24 + i*8)
 			if offset%8 != 0 || object.elemSize < offset+8 {
-				return fmt.Errorf("object at %X: descriptor %X has offset %d in a %d-byte element",
-					at, object.descriptor, offset, object.elemSize)
+				return fmt.Errorf("%s: descriptor %X has offset %d in a %d-byte element",
+					object.name, object.descriptor, offset, object.elemSize)
 			}
 			if 0 < i && offset <= object.offsets[i-1] {
-				return fmt.Errorf("object at %X: descriptor %X's offsets are not increasing", at, object.descriptor)
+				return fmt.Errorf("%s: descriptor %X's offsets are not increasing", object.name, object.descriptor)
 			}
 			object.offsets = append(object.offsets, offset)
+		}
+		return nil
+	}
+
+	objects := []*heapObjectT{}
+	for at := heapBase; at < heapPointer; {
+		object := &heapObjectT{name: fmt.Sprintf("object at %X", at), descriptor: read(at)}
+		err := readDescriptor(object)
+		if err != nil {
+			return err
 		}
 		object.dataStart = at + compiler.ObjectHeaderSize
 		if object.count == 0 {
@@ -95,6 +113,31 @@ func checkHeap(cpu *emulator.CpuT) error {
 		at = object.dataEnd
 	}
 
+	if rootsStart == 0 || rootsEnd < rootsStart || (rootsEnd-rootsStart)%16 != 0 {
+		return fmt.Errorf("the root table is from %X to %X", rootsStart, rootsEnd)
+	}
+	roots := []*heapObjectT{}
+	for entry := rootsStart; entry < rootsEnd; entry += 16 {
+		address := read(entry)
+		root := &heapObjectT{
+			name:       fmt.Sprintf("root at %X (table entry %X)", address, entry),
+			dataStart:  address,
+			descriptor: read(entry + 8),
+		}
+		err := readDescriptor(root)
+		if err != nil {
+			return err
+		}
+		if root.count == 0 {
+			return fmt.Errorf("%s has a made array's descriptor", root.name)
+		}
+		root.dataEnd = address + (root.elemSize*root.count+7)&^7
+		if address < emulator.MemoryStart || address%8 != 0 || thread <= root.dataEnd {
+			return fmt.Errorf("%s is not a package variable's address", root.name)
+		}
+		roots = append(roots, root)
+	}
+
 	// The object whose data contains 'address', or ends at it, if any.
 	find := func(address uint64) *heapObjectT {
 		i, _ := slices.BinarySearchFunc(objects, address, func(object *heapObjectT, address uint64) int {
@@ -111,7 +154,7 @@ func checkHeap(cpu *emulator.CpuT) error {
 		}
 		return nil
 	}
-	for _, object := range objects {
+	for _, object := range slices.Concat(objects, roots) {
 		listed := map[uint64]bool{}
 		for element := range object.count {
 			for _, offset := range object.offsets {
@@ -123,16 +166,16 @@ func checkHeap(cpu *emulator.CpuT) error {
 			inHeap := heapBase <= value && value < heapPointer
 			if listed[address] {
 				if value != 0 && value < emulator.MemoryStart {
-					return fmt.Errorf("object at %X: pointer word at %X holds %X, which is not an address",
-						object.start, address, value)
+					return fmt.Errorf("%s: pointer word at %X holds %X, which is not an address",
+						object.name, address, value)
 				}
 				if inHeap && find(value) == nil {
-					return fmt.Errorf("object at %X: pointer word at %X holds %X, which is not in an object's data",
-						object.start, address, value)
+					return fmt.Errorf("%s: pointer word at %X holds %X, which is not in an object's data",
+						object.name, address, value)
 				}
 			} else if inHeap && find(value) != nil {
-				return fmt.Errorf("object at %X: word at %X holds the heap address %X but is not listed as a pointer",
-					object.start, address, value)
+				return fmt.Errorf("%s: word at %X holds the heap address %X but is not listed as a pointer",
+					object.name, address, value)
 			}
 		}
 	}

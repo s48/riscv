@@ -121,3 +121,55 @@ func stringVars() int {
 	print(len(pvSub))
 	return 0
 }
+
+// Package variables of each kind that can hold heap addresses, which
+// are the garbage collector's roots, and one that can't.  The driver
+// checks every pointer word of the roots after each test.
+type rvNodeT struct {
+	value int
+	next  *rvNodeT
+}
+
+type rvMixedT struct {
+	count int
+	node  *rvNodeT
+	name  string
+	items []int
+	nodes [2]*rvNodeT
+}
+
+var rvNode *rvNodeT
+var rvSlice []int
+var rvString string
+var rvMixed rvMixedT
+var rvArray [3]*rvNodeT
+var rvProc func() int
+var rvCount int
+
+func rootVars(n int) int {
+	rvNode = &rvNodeT{value: n}
+	rvNode.next = &rvNodeT{value: n + 1}
+	rvSlice = make([]int, n)
+	rvSlice[n-1] = 7
+	rvString = string([]byte("root"))
+	rvMixed.count = n
+	rvMixed.node = rvNode.next
+	rvMixed.name = rvString[1:]
+	rvMixed.items = rvSlice[2:]
+	rvMixed.nodes[1] = rvNode
+	rvArray[2] = &rvNodeT{value: 3 * n, next: rvNode}
+	k := n
+	rvProc = func() int { return k * 2 }
+	rvCount = n * 100
+	print(rvNode.value + rvNode.next.value)
+	print(rvSlice[n-1])
+	print(len(rvString))
+	print(rvMixed.count + rvMixed.node.value)
+	print(len(rvMixed.name))
+	print(len(rvMixed.items) + rvMixed.items[n-3])
+	print(rvMixed.nodes[1].value)
+	print(rvArray[2].value + rvArray[2].next.value)
+	print(rvProc())
+	print(rvCount)
+	return 0
+}

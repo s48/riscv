@@ -130,9 +130,9 @@ const (
 )
 
 // The thread object, pointed to by rThread, holds the start of the
-// heap, the heap pointer, the heap limit, and the address of the
-// object-start bitmap.  The runtime's _start sets them (see
-// runtimeObject).
+// heap, the heap pointer, the heap limit, the address of the
+// object-start bitmap, and the bounds of the program's root table (see
+// addGcRoots).  The runtime's _start sets them (see runtimeObject).
 //
 // Every object of size zero, such as a struct{} or the data of a
 // make([]int, 0), is at threadZeroObject in the thread object.  Nothing
@@ -146,7 +146,9 @@ const (
 	threadHeapLimit   = 16
 	threadZeroObject  = 24
 	ThreadBitmap      = 32
-	threadSize        = 40
+	ThreadRootsStart  = 40
+	ThreadRootsEnd    = 48
+	threadSize        = 56
 )
 
 // Allocate 'size' bytes of data with the descriptor 'descriptor',
