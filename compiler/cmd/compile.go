@@ -184,6 +184,7 @@ var tests = []*testT{
 	{"longBranches", []uint64{5}, []uint64{8031671586867412405, 0, 6085568255178243377, 12174711871120577682, 7414512084063924273, 6, 11664140551058845484}, 0},
 	{"heapObjects", []uint64{5}, []uint64{26, 234, 1, 114, 23}, 0},
 	{"primitiveOps", []uint64{5}, []uint64{24, 16, 1, 8, 52, 0, 5}, 0},
+	{"collectBasics", []uint64{10}, []uint64{45, 1, 25, 5, 0, 11, 7, 1, 45, 100, 11, 7}, 0},
 
 	// strings.go
 	{"stringBasics", []uint64{5}, []uint64{5, 101, 111, 3, 108, 0, 0, 6, 104, 106, 101, 5, 0, 1, 2, 3, 4, 5, 6, 7, 6, 5, 8}, 0},
@@ -369,7 +370,7 @@ func runTest(test *testT, panic bool) (result string) {
 	if !slices.Equal(cpu.Output, test.outputs) {
 		return fmt.Sprintf("Output is %v instead of %v.", cpu.Output, test.outputs)
 	}
-	err := checkHeap(cpu.ReadDoubleWord, cpu.Registers[compiler.ThreadRegister])
+	_, err := checkHeap(cpu.ReadDoubleWord, cpu.Registers[compiler.ThreadRegister])
 	if err != nil {
 		return fmt.Sprintf("bad heap: %s", err)
 	}
@@ -394,16 +395,17 @@ func runTest(test *testT, panic bool) (result string) {
 }
 
 // Checks the heap in 'dump', of the run in 'cpu', natively, as the
-// collector will see it: the dump goes through a file's encoding, and
-// the simulated primitives read it.  The runtime package, run natively
-// on it, must also agree with the emulator on the heap's size.
+// collector sees it: the dump goes through a file's encoding, and the
+// simulated primitives read it.  The runtime package, run natively on
+// it, must also agree with the emulator on the heap's size.  Then the
+// collector is run on it natively (see collectNatively).
 func checkNatively(dump *heapDumpT, cpu *emulator.CpuT) error {
 	dump, err := decodeHeapDump(dump.encode())
 	if err != nil {
 		return err
 	}
 	dump.simulate()
-	err = checkHeap(primitives.Load, dump.thread)
+	_, err = checkHeap(primitives.Load, dump.thread)
 	if err != nil {
 		return err
 	}
@@ -412,10 +414,34 @@ func checkNatively(dump *heapDumpT, cpu *emulator.CpuT) error {
 	if runtime.HeapUsed() != used {
 		return fmt.Errorf("the native runtime finds %d bytes of heap instead of %d", runtime.HeapUsed(), used)
 	}
+	return collectNatively(dump)
+}
+
+// Runs the collector natively on 'dump', which the simulated primitives
+// are using, twice, so that the spaces are swapped and swapped back.
+// After each collection the heap is checked, and compared with a copy
+// of the heap from before it (see compareHeaps).
+func collectNatively(dump *heapDumpT) error {
+	for i := range 2 {
+		before, err := checkHeap(dump.copy().read, dump.thread)
+		if err != nil || before == nil {
+			return err
+		}
+		runtime.Collect()
+		after, err := checkHeap(primitives.Load, dump.thread)
+		if err != nil {
+			return fmt.Errorf("after collection %d: %w", i+1, err)
+		}
+		err = compareHeaps(before, after)
+		if err != nil {
+			return fmt.Errorf("collection %d: %w", i+1, err)
+		}
+	}
 	return nil
 }
 
-// Checks the heap in the heap dump in 'file', natively.
+// Checks the heap in the heap dump in 'file', natively, and collects it
+// (see collectNatively).
 func checkDump(file string) string {
 	bytes, err := os.ReadFile(file)
 	if err != nil {
@@ -426,9 +452,14 @@ func checkDump(file string) string {
 		return err.Error()
 	}
 	dump.simulate()
-	err = checkHeap(primitives.Load, dump.thread)
+	_, err = checkHeap(primitives.Load, dump.thread)
 	if err != nil {
 		return fmt.Sprintf("bad heap: %s", err)
 	}
-	return fmt.Sprintf("good heap, %d bytes in use", runtime.HeapUsed())
+	used := runtime.HeapUsed()
+	err = collectNatively(dump)
+	if err != nil {
+		return fmt.Sprintf("bad collection: %s", err)
+	}
+	return fmt.Sprintf("good heap, %d bytes in use, %d after collecting", used, runtime.HeapUsed())
 }

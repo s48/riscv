@@ -246,13 +246,16 @@ pointer dereference. An example is `if a || x.isZero()`. The test is
   collector (see `GC_DESIGN.md`). Each module also has a table of its
   package variables that can hold heap addresses, the collector's
   roots.
-- There is no garbage collector yet. The heap has two 64 KB spaces,
-  for the collector, and allocation bumps a pointer in the first one.
-  Running out traps (`heapOverflow`). Every aggregate (array, struct, slice
-  header, closure) is heap-allocated, so long loops that make new
-  values run out of memory.
-- A garbage collector is planned, but it will be much simpler than
-  Go's. The TLS math routines (`crypto/bignum` and the curve code)
+- The heap has two 64 KB spaces, and allocation bumps a pointer in
+  the current one. Running out traps (`heapOverflow`). Every aggregate
+  (array, struct, slice header, closure) is heap-allocated.
+- The garbage collector, `runtime.Collect()`, is a two-space copying
+  collector written in Go (`runtime/collector.go`), much simpler than
+  Go's. A program calls it as an ordinary procedure. Its only roots
+  are the package variables, so nothing live across the call may be
+  in a local variable: the program saves its live values in package
+  variables first. Nothing calls it automatically, so running out of
+  heap between calls still traps. The TLS math routines (`crypto/bignum` and the curve code)
   should be changed to reuse at least some of their space instead of
   allocating new values in their inner loops.
 

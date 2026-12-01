@@ -397,7 +397,40 @@ to be large enough for the worst single event.
        `-checkdump <file>` checks a dump file. A dump with a corrupted
        header, and a truncated one, were each caught.
      - `ThreadSize` is exported, for the dump.
-6. The collector itself.
+6. **Done.** The collector itself, `Collect` in
+   `runtime/collector.go`.
+   - It follows **The collector** above. After swapping the spaces it
+     also zeroes the old space's allocated part, so that the free part
+     of each space is always zeros, which allocation relies on.
+   - Its state is in package variables, and it doesn't allocate. The
+     runtime package has the header sizes, which `thread_test.go`
+     checks against the compiler's.
+   - `&^` isn't in the subset, so the collector doesn't use it.
+   - After every test, the driver runs the collector natively on the
+     test's heap dump twice, so the spaces swap and swap back. After
+     each collection it checks the heap with `checkHeap`, and compares
+     it with a copy of the heap from before (`compareHeaps` in
+     `cmd/check_heap.go`):
+     - each root keeps its words;
+     - each reachable object has one copy, with the same descriptor,
+       count and words;
+     - a pointer refers to the same place in the copy, so sharing is
+       kept;
+     - nothing else is left.
+   - `checkHeap` also checks that the free memory, the rest of the
+     current space and all of the other one, is zeros.
+   - The test `collectBasics` calls the collector twice in the
+     emulator. It has a list, garbage, an array and a struct that are
+     reached only through interior pointers, two slices sharing the
+     array, and a slice just past the array's end that points to the
+     start of a garbage object.
+   - Faults put into the collector were each caught: skipping the
+     roots or the scan, ignoring forwarding pointers, losing a
+     pointer's offset, not zeroing the old space, not clearing its
+     bitmap, not setting a copy's bit, and searching the bitmap from
+     the pointer itself rather than strictly below it. The last was
+     caught only by `collectBasics` in the emulator: in the native run
+     the garbage after the array is already gone.
 7. Tests: a top-level loop alternating collections with code that
    builds and changes structures, checking them afterwards. Cases to
    cover:
@@ -411,6 +444,11 @@ to be large enough for the worst single event.
 
    The tests' main code saves all of its live values in package
    variables before each collection (decision 10).
+8. A primitive for zeroing large blocks of memory. After each
+   collection the collector zeroes the old space's allocated part and
+   clears its bitmap words, a word at a time, which is expensive. The
+   primitive's loop can be unrolled even where the hardware has no
+   support for zeroing blocks.
 
    A stress mode would make the emulator's heap small enough that every
    iteration collects.

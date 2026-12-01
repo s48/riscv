@@ -204,9 +204,10 @@ func allocateObjectClobbers(size int) []cps.RegisterT {
 // data in a0, and traps if the heap runs out.  allocateArray is the same
 // for an array made by make, with the element count in a2, which goes
 // in the second header word; a size of zero gives the thread's zero-size
-// object, with no header.  Both change a0-a3.  The heap is never
-// reused, so the new object is zeros, as the emulator's memory starts
-// out zeroed.
+// object, with no header.  Both change a0-a3.  The new object is
+// zeros, as the free part of the current space always is: the
+// emulator's memory starts out zeroed, and the garbage collector zeroes
+// the space that it has collected (see runtime/collector.go).
 func allocateClobbers() []cps.RegisterT {
 	return []cps.RegisterT{rReturn, reg(10), reg(11), reg(12), reg(13)}
 }

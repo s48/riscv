@@ -9,8 +9,8 @@ import (
 	"github.com/s48/riscv/compiler/runtime"
 )
 
-// The runtime package's copies of the thread object's offsets must
-// match the compiler's.
+// The runtime package's copies of the thread object's offsets, and of
+// the header sizes, must match the compiler's.
 func TestThreadLayout(t *testing.T) {
 	fields := []struct {
 		name     string
@@ -27,10 +27,12 @@ func TestThreadLayout(t *testing.T) {
 		{"other limit", ThreadOtherLimit, runtime.ThreadOtherLimit},
 		{"roots start", ThreadRootsStart, runtime.ThreadRootsStart},
 		{"roots end", ThreadRootsEnd, runtime.ThreadRootsEnd},
+		{"object header size", ObjectHeaderSize, runtime.ObjectHeaderSize},
+		{"array header size", ArrayHeaderSize, runtime.ArrayHeaderSize},
 	}
 	for _, field := range fields {
 		if field.compiler != field.runtime {
-			t.Errorf("the thread's %s is at %d in the compiler and %d in the runtime",
+			t.Errorf("the %s is %d in the compiler and %d in the runtime",
 				field.name, field.compiler, field.runtime)
 		}
 	}

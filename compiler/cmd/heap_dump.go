@@ -6,6 +6,7 @@ package main
 import (
 	"encoding/binary"
 	"fmt"
+	"slices"
 
 	"github.com/s48/riscv/compiler"
 	"github.com/s48/riscv/compiler/runtime/primitives"
@@ -98,6 +99,27 @@ func decodeHeapDump(bytes []byte) (*heapDumpT, error) {
 		at += 2 + count
 	}
 	return dump, nil
+}
+
+// A copy of the dump, which shares none of its words.
+func (dump *heapDumpT) copy() *heapDumpT {
+	result := &heapDumpT{thread: dump.thread}
+	for _, region := range dump.regions {
+		region.Words = slices.Clone(region.Words)
+		result.regions = append(result.regions, region)
+	}
+	return result
+}
+
+// The word at 'address' in the dump, which must be in one of its
+// regions.
+func (dump *heapDumpT) read(address uint64) uint64 {
+	for _, region := range dump.regions {
+		if region.Address <= address && address-region.Address < uint64(len(region.Words))*8 {
+			return region.Words[(address-region.Address)/8]
+		}
+	}
+	panic(fmt.Sprintf("the heap dump has no word at %X", address))
 }
 
 // Makes the dump the simulated primitives' memory, which they change.
