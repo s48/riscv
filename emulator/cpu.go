@@ -785,6 +785,12 @@ func (cpu *CpuT) copyFromMemory(address uint64, data []uint8) {
 	}
 }
 
+// ReadDoubleWord returns the 64-bit word at 'address', for programs that
+// check a run's memory afterwards, such as the compiler's heap checks.
+func (cpu *CpuT) ReadDoubleWord(address uint64) uint64 {
+	return cpu.readDoubleWord(address)
+}
+
 func (cpu *CpuT) readByte(address uint64) uint8 {
 	return cpu.addressLookup(address)[0]
 }

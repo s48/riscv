@@ -43,11 +43,13 @@ var objectDir = flag.String("objdir", "", "Keep the objects and the linker scrip
 // of each instruction, the symbols in other objects that it refers to,
 // and the labels for the listing.
 type objectBuilderT struct {
-	contents  *emulator.ObjectT
-	data      *dataSectionT
-	lines     []emulator.LineRecord
-	externals map[string]bool
-	labels    map[uint64]string // by offset in .text
+	contents *emulator.ObjectT
+	data     *dataSectionT
+	// The offsets of the heap objects' descriptors in .rodata.
+	rodataOffsets map[string]int
+	lines         []emulator.LineRecord
+	externals     map[string]bool
+	labels        map[uint64]string // by offset in .text
 }
 
 func makeObjectBuilder() *objectBuilderT {
@@ -134,12 +136,35 @@ func buildObject(module *moduleT) *emulator.ObjectT {
 	object := makeObjectBuilder()
 	object.data = makeDataSection(module.generator.data, module.generator.strings,
 		module.frontEnd.PackageVars())
+	object.addRodata(module.generator.descriptors)
 	object.makeLabels(module)
 	object.writeText(module)
 	object.writeData()
 	object.addModuleSymbols(module)
 	object.addInitArray(module)
 	return object.contents
+}
+
+// Puts the heap objects' descriptors in .rodata, each once.
+func (object *objectBuilderT) addRodata(descriptors [][]byte) {
+	object.rodataOffsets = map[string]int{}
+	rodata := []byte{}
+	for _, descriptor := range descriptors {
+		_, found := object.rodataOffsets[string(descriptor)]
+		if !found {
+			object.rodataOffsets[string(descriptor)] = len(rodata)
+			rodata = append(rodata, descriptor...)
+		}
+	}
+	if len(rodata) == 0 {
+		return
+	}
+	object.contents.AddSection(&emulator.ObjectSectionT{
+		Name:  ".rodata",
+		Flags: elf.SHF_ALLOC,
+		Align: 8,
+		Data:  rodata,
+	})
 }
 
 // The labels for the listing.
@@ -233,6 +258,8 @@ func (object *objectBuilderT) addressTarget(module *moduleT, inst instT) (string
 		return ".data", offset, true
 	} else if inst.isString {
 		return ".data", object.data.stringOffset(inst.stringValue), true
+	} else if inst.descriptor != nil {
+		return ".rodata", object.rodataOffsets[string(inst.descriptor)], true
 	} else if inst.codeOf != nil && inst.codeOf.proc == nil {
 		return object.external(inst.codeOf.symbol), inst.codeOffset, true
 	} else if inst.codeOf != nil {
@@ -403,8 +430,9 @@ func link(objects []*emulator.ObjectT, entry string, executableName string) *emu
 	return cpu
 }
 
-// The code starts at the emulator's MemoryStart, and the data on the
-// page after it, as it is a separate segment.  The packages' .init_array
+// The code starts at the emulator's MemoryStart, followed by the
+// read-only data, the heap objects' descriptors, and the data is on the
+// page after them, as it is a separate segment.  The packages' .init_array
 // entries follow the data, sorted by their priorities.  The thread
 // object, and the heap after it, are in the emulator's block at
 // MemoryStart+0x50000.
@@ -414,6 +442,7 @@ SECTIONS
 {
 	. = 0x80000000;
 	.text : { *(.text) }
+	.rodata : ALIGN(8) { *(.rodata) }
 	. = ALIGN(0x1000);
 	.data : { *(.data) }
 	.init_array : ALIGN(8) {
@@ -426,8 +455,17 @@ SECTIONS
 }
 `
 
-// The runtime: _start initializes the thread object and the heap, which
-// is the rest of the thread object's 64KB block, calls the packages'
+// The emulator's block for the thread object, the heap, and the
+// bitmap: the thread object at its start, the bitmap at its end, and
+// the heap between them.
+const (
+	heapBlockSize = 0x10000
+	bitmapSize    = heapBlockSize / 64 // enough for the whole block
+)
+
+// The runtime: _start initializes the thread object, the heap, and the
+// object-start bitmap, which fill the thread object's 64KB block, with
+// the bitmap at its end (see library.go), calls the packages'
 // initialization procedures, in .init_array, calls the entry point, the
 // symbol 'entry', and exits with the value that it returns, in a0.  The
 // entry point's arguments, in a1-a7, are saved on the stack while the
@@ -460,10 +498,13 @@ func runtimeObject(entry string) *emulator.ObjectT {
 	}
 	loadAddress("__thread", rThread)
 	insts.addImm(rThread, rTemp, threadSize) // the heap starts after the thread object
-	insts.store(rTemp, rThread, threadHeapPointer)
-	insts.lui(0x10, rTemp)                           // 64KB
+	insts.store(rTemp, rThread, ThreadHeapPointer)
+	insts.store(rTemp, rThread, ThreadHeapBase)
+	insts.lui(heapBlockSize>>12, rTemp)
 	insts.rFormat(0, rThread, rTemp, 0, rTemp, 0x33) // add
+	insts.addImm(rTemp, rTemp, -bitmapSize)          // the bitmap ends the block
 	insts.store(rTemp, rThread, threadHeapLimit)
+	insts.store(rTemp, rThread, ThreadBitmap)
 
 	// The entry point's arguments, in a frame that keeps the stack
 	// aligned.

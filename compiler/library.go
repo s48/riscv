@@ -30,6 +30,8 @@ var libraryRoutines = []libraryRoutineT{
 	{"copyBytes", func(insts *riscvInstsT) { generateCopyLoop(insts, 1) }},
 	{"copyDoublewords", func(insts *riscvInstsT) { generateCopyLoop(insts, 8) }},
 	{"compareStrings", generateCompareStrings},
+	{"allocateObject", generateAllocateObject},
+	{"allocateArray", generateAllocateArray},
 }
 
 // The import path of the package that the library routines are in, as
@@ -104,4 +106,118 @@ func generateCompareStrings(insts *riscvInstsT) {
 	insts.rFormat(0, xLength, yLength, 3, yByte, 0x33) // sltu: y < x
 	insts.rFormat(0x20, rTemp, yByte, 0, x, 0x33)      // sub
 	insts.iFormat(0, rReturn, 0, r0, 0x67)             // jalr zero, 0(ra)
+}
+
+//----------------------------------------------------------------
+// Heap allocation.
+//
+// Every heap object starts with a header: the address of its type's
+// descriptor (see heap_descriptor.go), and, for an array made by make,
+// its element count after that.  The object's value, its address, is
+// the address of its data, after the header, so only allocation sees
+// the header.
+//
+//   fixed-size object:  descriptor | data
+//   made array:         descriptor | count | data
+//
+// Allocation also sets the object's bit in the object-start bitmap: one
+// bit for each 8 bytes of the heap, set for the address of each object's
+// header, which is how the collector will find the object that an
+// interior pointer points into.
+
+const (
+	ObjectHeaderSize = 8  // a fixed-size object's header
+	ArrayHeaderSize  = 16 // a made array's header
+)
+
+// Allocate 'size' bytes of data with the descriptor 'descriptor',
+// leaving the object's address in a0.  An object of size zero is the
+// thread's zero-size object, with no header.
+func (insts *riscvInstsT) allocateObject(size int, descriptor []byte) {
+	insts.usesHeap = true
+	if size == 0 {
+		insts.addImm(rThread, rArg0, threadZeroObject)
+		return
+	}
+	insts.loadImmediate((size+7)&^7, rArg0)
+	insts.loadDescriptorAddress(descriptor, reg(11))
+	insts.callRoutine("allocateObject")
+}
+
+// The registers that allocating 'size' bytes changes, which are the
+// allocateObject routine's, or only a0, which holds the result, if
+// 'size' is zero.
+func allocateObjectClobbers(size int) []cps.RegisterT {
+	if size == 0 {
+		return []cps.RegisterT{rArg0}
+	}
+	return allocateClobbers()
+}
+
+// The allocateObject routine allocates an object with a one-word
+// header: a0 is the size of its data, a multiple of 8 and not zero,
+// and a1 the address of its descriptor.  It leaves the address of the
+// data in a0, and traps if the heap runs out.  allocateArray is the same
+// for an array made by make, with the element count in a2, which goes
+// in the second header word; a size of zero gives the thread's zero-size
+// object, with no header.  Both change a0-a3.  The heap is never
+// reused, so the new object is zeros, as the emulator's memory starts
+// out zeroed.
+func allocateClobbers() []cps.RegisterT {
+	return []cps.RegisterT{rReturn, reg(10), reg(11), reg(12), reg(13)}
+}
+
+func generateAllocateObject(insts *riscvInstsT) {
+	size, descriptor, next, limit := reg(10), reg(11), reg(12), reg(13)
+	start := rTemp
+	insts.load(rThread, ThreadHeapPointer, start)
+	insts.rFormat(0, size, start, 0, next, 0x33) // add
+	insts.addImm(next, next, ObjectHeaderSize)
+	insts.load(rThread, threadHeapLimit, limit)
+	insts.branch(7, limit, next, 8) // bgeu: skip the ebreak if limit >= next
+	insts.trap()
+	insts.store(next, rThread, ThreadHeapPointer)
+	insts.store(descriptor, start, 0)
+	generateSetStartBit(insts, start)
+	insts.addImm(start, reg(10), ObjectHeaderSize)
+	insts.iFormat(0, rReturn, 0, r0, 0x67) // jalr zero, 0(ra)
+}
+
+func generateAllocateArray(insts *riscvInstsT) {
+	size, descriptor, count, next := reg(10), reg(11), reg(12), reg(13)
+	start := rTemp
+	insts.branch(1, size, r0, 12) // bne: skip the next two if the size is not zero
+	insts.addImm(rThread, reg(10), threadZeroObject)
+	insts.iFormat(0, rReturn, 0, r0, 0x67) // jalr zero, 0(ra)
+	insts.load(rThread, ThreadHeapPointer, start)
+	insts.rFormat(0, size, start, 0, next, 0x33) // add
+	insts.addImm(next, next, ArrayHeaderSize)
+	insts.load(rThread, threadHeapLimit, size) // the size is no longer needed
+	insts.branch(7, size, next, 8)             // bgeu: skip the ebreak if limit >= next
+	insts.trap()
+	insts.store(next, rThread, ThreadHeapPointer)
+	insts.store(descriptor, start, 0)
+	insts.store(count, start, 8)
+	generateSetStartBit(insts, start)
+	insts.addImm(start, reg(10), ArrayHeaderSize)
+	insts.iFormat(0, rReturn, 0, r0, 0x67) // jalr zero, 0(ra)
+}
+
+// Sets the bitmap bit for 'start', an object's header address, changing
+// a1-a3.
+func generateSetStartBit(insts *riscvInstsT, start any) {
+	index, word, mask := reg(13), reg(12), reg(11)
+	insts.load(rThread, ThreadHeapBase, index)
+	insts.rFormat(0x20, index, start, 0, index, 0x33) // sub: the offset in the heap
+	insts.iFormat(3, index, 5, index, 0x13)           // srli: the bit's index
+	insts.iFormat(6, index, 5, word, 0x13)            // srli: its word's index
+	insts.iFormat(3, word, 1, word, 0x13)             // slli: its word's byte offset
+	insts.load(rThread, ThreadBitmap, mask)
+	insts.rFormat(0, mask, word, 0, word, 0x33) // add: the word's address
+	insts.iFormat(63, index, 7, index, 0x13)    // andi: the bit in the word
+	insts.addImm(r0, mask, 1)
+	insts.rFormat(0, index, mask, 1, mask, 0x33) // sll
+	insts.load(word, 0, index)
+	insts.rFormat(0, mask, index, 6, index, 0x33) // or
+	insts.store(index, word, 0)
 }

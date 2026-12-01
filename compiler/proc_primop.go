@@ -39,21 +39,28 @@ func (primop *codePointerPrimopT) generate(insts *riscvInstsT, call *cps.CallNod
 // closure with the receiver.  It is just before the method's code,
 // which it falls into.  Every method has one, so that a method value can
 // be made without knowing whether its method has one.  The closure is
-// written while x is still needed, so the output is in a different
-// register.
+// allocated by the allocateObject routine, and is in a0; the receiver is
+// in a4, which the routine does not change.
 type methodValuePrimopT struct{ cps.MethodValuePrimopT }
 
 const methodValueSize = 16
 
 func (primop *methodValuePrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
-	return uses(nil, intIn), uses(intEarlyOut) // the method is not in a register
+	// The method is not in a register.
+	return uses(nil, argSpec(4, cps.EarlyRegUse)), uses(argSpec(0, cps.LateRegUse))
+}
+
+// The register allocator requires a fixed input's register to be
+// clobbered, so a4 is listed too.
+func (primop *methodValuePrimopT) ClobberedRegisters(call *cps.CallNodeT) []cps.RegisterT {
+	return append(allocateObjectClobbers(methodValueSize), reg(14))
 }
 func (primop *methodValuePrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {
-	closure := call.Outputs[0]
-	insts.allocate(closure, methodValueSize)
+	closure := rArg0
+	insts.allocateObject(methodValueSize, methodValueDescriptor(nodeType(call.Inputs[1])))
 	insts.loadCodeAddress(knownProc(call), -methodEntrySize*4, rTemp)
 	insts.store(rTemp, closure, 0)
-	insts.store(call.Inputs[1], closure, 8)
+	insts.store(reg(14), closure, 8)
 }
 
 // The method-value entry point, which loads the receiver from the

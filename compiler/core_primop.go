@@ -27,6 +27,8 @@ type instT struct {
 	codeOf      *codeTargetT // procedure for an 'auipc', 'addi' pair to fill in
 	// the offset in bytes from the start of codeOf's code
 	codeOffset int
+	// a heap object's descriptor for an 'auipc', 'addi' pair to fill in
+	descriptor []byte
 }
 
 type codeGeneratorT struct {
@@ -35,6 +37,8 @@ type codeGeneratorT struct {
 	usesHeap   bool     // some call allocates, so the heap prelude is needed
 	data       [][]byte // templates, in the order first used
 	strings    []string // string literals, in the order first used
+	// heap objects' descriptors, in the order first used
+	descriptors [][]byte
 }
 
 // The allocation is set for each package procedure as it is compiled.
@@ -114,6 +118,10 @@ func (generator *codeGeneratorT) GenerateCall(call *cps.CallNodeT) ([]instT, int
 	if insts.codeOf != nil {
 		result[insts.codeAt].codeOf = insts.codeOf
 		result[insts.codeAt].codeOffset = insts.codeOffset
+	}
+	if insts.descriptor != nil {
+		result[insts.descriptorAt].descriptor = insts.descriptor
+		cps.Push(&generator.descriptors, insts.descriptor)
 	}
 	return result, len(result)
 }
@@ -335,10 +343,11 @@ type cellSetPrimopT struct{ cps.CellSetPrimopT }
 type pointerRefPrimopT struct{ cps.PointerRefPrimopT }
 type pointerSetPrimopT struct{ cps.PointerSetPrimopT }
 
-// A cell is a single 64-bit word allocated in the heap.  The thread
-// object, pointed to by rThread, holds the heap pointer at offset 0 and
-// the heap limit at offset 8, and the heap starts after it.  See
-// heapPrelude in compiler.go.
+// A cell is a single 64-bit word allocated in the heap, with a header
+// (see library.go).  The thread object, pointed to by rThread, holds the
+// heap pointer at offset 0, the heap limit at offset 8, the start of the
+// heap at offset 24, and the address of the object-start bitmap at
+// offset 32.  The runtime's _start sets them (see runtimeObject).
 //
 // Every object of size zero, such as a struct{} or the data of a
 // make([]int, 0), is at offset 16 in the thread object.  Nothing is
@@ -347,69 +356,27 @@ type pointerSetPrimopT struct{ cps.PointerSetPrimopT }
 // collector would take a pointer to it as a pointer to that object.  Go
 // also uses a single shared location.
 const (
-	threadHeapPointer = 0
+	ThreadHeapPointer = 0
 	threadHeapLimit   = 8
 	threadZeroObject  = 16
-	threadSize        = 24
+	ThreadHeapBase    = 24
+	ThreadBitmap      = 32
+	threadSize        = 40
 	cellSize          = 8
 )
 
+// The cell is allocated by the allocateObject routine, and is in a0.
 func (primop *makeCellPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
-	return nil, uses(intOut)
+	return nil, uses(argSpec(0, cps.LateRegUse))
+}
+
+func (primop *makeCellPrimopT) ClobberedRegisters(call *cps.CallNodeT) []cps.RegisterT {
+	return allocateObjectClobbers(cellSize)
 }
 
 func (primop *makeCellPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {
-	insts.allocate(call.Outputs[0], cellSize)
-}
-
-// Bump-allocate 'size' bytes, rounded up to a multiple of 8, leaving
-// the address in 'out'.  'out' holds the size and then the limit until
-// the result is written to it.  There is no GC yet, so running out of
-// heap traps with an ebreak.  The heap is never reused, so the new
-// object is all zeros, as the emulator's memory starts out zeroed.
-func (insts *riscvInstsT) allocate(out any, size int) {
-	if size == 0 {
-		insts.addImm(rThread, out, threadZeroObject)
-		insts.usesHeap = true
-		return
-	}
-	size = (size + 7) &^ 7
-	insts.load(rThread, threadHeapPointer, rTemp)
-	if signedLen(size) <= 12 {
-		insts.addImm(rTemp, rTemp, size)
-	} else {
-		insts.loadImmediate(size, out)
-		insts.rFormat(0, out, rTemp, 0, rTemp, 0x33) // add
-	}
-	insts.updateHeapPointer(out)
-	if signedLen(-size) <= 12 {
-		insts.addImm(rTemp, out, -size)
-	} else {
-		insts.loadImmediate(size, out)
-		insts.rFormat(0x20, out, rTemp, 0, out, 0x33) // sub
-	}
-}
-
-// Like allocate, but the size, a multiple of 8, is in the register
-// 'size', which must not be 'out'.
-func (insts *riscvInstsT) allocateDynamic(out any, size any) {
-	insts.branch(0, size, r0, 9*4) // beq: a size of zero skips to the addi
-	insts.load(rThread, threadHeapPointer, rTemp)
-	insts.rFormat(0, size, rTemp, 0, rTemp, 0x33)  // add
-	insts.updateHeapPointer(out)                   // four instructions
-	insts.rFormat(0x20, size, rTemp, 0, out, 0x33) // sub
-	insts.jFormat(8, r0, 0x6f)                     // jal zero: skip the addi
-	insts.addImm(rThread, out, threadZeroObject)
-}
-
-// rTemp is the new heap pointer.  Trap if it is past the limit, which
-// is loaded into 'out', and otherwise store it.
-func (insts *riscvInstsT) updateHeapPointer(out any) {
-	insts.load(rThread, threadHeapLimit, out)
-	insts.branch(7, out, rTemp, 8)    // bgeu: skip the ebreak if limit >= new pointer
-	insts.iFormat(1, r0, 0, r0, 0x73) // ebreak
-	insts.store(rTemp, rThread, threadHeapPointer)
-	insts.usesHeap = true
+	contents := call.Outputs[0].Type.(*nativePointerT).contents
+	insts.allocateObject(cellSize, cellDescriptor(contents))
 }
 
 func (primop *cellRefPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {

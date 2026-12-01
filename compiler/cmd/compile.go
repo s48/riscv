@@ -133,7 +133,7 @@ var tests = []*testT{
 	{"arrayLiteral", []uint64{1}, []uint64{20}, 0},
 	{"arrayLiteralNarrow", []uint64{1}, []uint64{uint64(-126 & 0xFFFFFFFFFFFFFFFF), 65535}, 0},
 	{"arrayLiteralBig", []uint64{1}, []uint64{3 + 258*3}, 0},
-	{"arrayLiteralNested", []uint64{1}, []uint64{uint64(-2 & 0xFFFFFFFFFFFFFFFF)}, 51}, // the heap prelude is in the runtime
+	{"arrayLiteralNested", []uint64{1}, []uint64{uint64(-2 & 0xFFFFFFFFFFFFFFFF)}, 50}, // allocation calls the allocateObject routine
 	{"arrayLiteralFolded", []uint64{5}, []uint64{15}, 0},
 	{"arrayLiteralCopies", []uint64{5}, []uint64{10, 8, 6, 4}, 0},
 	{"emptyLastJump", []uint64{12}, []uint64{12}, 0},
@@ -179,6 +179,7 @@ var tests = []*testT{
 	{"copyNarrow", []uint64{5}, []uint64{28, 396, 24, 3, 6, 235}, 0},
 	{"methodInCondition", []uint64{5}, []uint64{1, 2, 3}, 0},
 	{"longBranches", []uint64{5}, []uint64{8031671586867412405, 0, 6085568255178243377, 12174711871120577682, 7414512084063924273, 6, 11664140551058845484}, 0},
+	{"heapObjects", []uint64{5}, []uint64{26, 234, 1, 114, 23}, 0},
 
 	// strings.go
 	{"stringBasics", []uint64{5}, []uint64{5, 101, 111, 3, 108, 0, 0, 6, 104, 106, 101, 5, 0, 1, 2, 3, 4, 5, 6, 7, 6, 5, 8}, 0},
@@ -347,6 +348,10 @@ func runTest(test *testT, panic bool) (result string) {
 	//	}
 	if !slices.Equal(cpu.Output, test.outputs) {
 		return fmt.Sprintf("Output is %v instead of %v.", cpu.Output, test.outputs)
+	}
+	err := checkHeap(cpu)
+	if err != nil {
+		return fmt.Sprintf("bad heap: %s", err)
 	}
 	shouldTrap := slices.Contains(trapTests, test)
 	if cpu.Trapped() && !shouldTrap {

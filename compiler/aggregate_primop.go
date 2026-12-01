@@ -140,8 +140,14 @@ type newPrimopT struct{}
 func (primop *newPrimopT) Name() string                 { return "new" }
 func (primop *newPrimopT) SideEffects() bool            { return false }
 func (primop *newPrimopT) Simplify(call *cps.CallNodeT) { cps.DefaultSimplify(call) }
+
+// The object is allocated by the allocateObject routine, and is in a0.
 func (primop *newPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
-	return nil, uses(intOut)
+	return nil, uses(argSpec(0, cps.LateRegUse))
+}
+
+func (primop *newPrimopT) ClobberedRegisters(call *cps.CallNodeT) []cps.RegisterT {
+	return allocateObjectClobbers(call.Outputs[0].Type.(nativeTypeT).sizeBytes())
 }
 
 // Allocate an aggregate's data.  Parts that are themselves aggregates
@@ -151,7 +157,7 @@ func (primop *newPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {
 	if !isAggregate(typ) {
 		panicf("new of non-aggregate type %s", typ)
 	}
-	insts.allocate(call.Outputs[0], typ.sizeBytes())
+	insts.allocateObject(typ.sizeBytes(), objectDescriptor(typ))
 }
 
 // The native type of a reference or literal.

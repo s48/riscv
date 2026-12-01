@@ -76,34 +76,40 @@ and store it. Setting the bit takes about eight: the bit's index from
 the object's offset in the heap, then a load, `or` and store of its
 bitmap word. The tests with exact instruction counts will change.
 
-Allocation is inline today, about six instructions. With the header
-and the bit it would be about seventeen at every allocation site. A
-library routine would be smaller: a call plus its arguments (the size
-and the descriptor). This can be decided when the code is written, by
-comparing code sizes.
+**Done (step 1): allocation calls a library routine.** Inline, the
+header and the bit would make about seventeen instructions at every
+allocation site, and need more scratch registers than a primop has.
+The routines are `allocateObject` and `allocateArray`, in `library.go`.
+- Arguments: a0 is the data size, a1 the descriptor's address, and, for
+  `allocateArray`, a2 the element count.
+- Result: the data's address in a0.
+- Registers changed: ra and a0-a3.
+
+A call site is about five instructions: the size, the descriptor's
+`auipc`/`addi`, and the `auipc`/`jalr` call. `arrayLiteralNested` went
+from 51 instructions to 50.
 
 ## Descriptors
 
 A descriptor gives a type's size and the offsets of the words in it
 that hold pointers. Your answer 2 chose offset arrays over bitmaps, as
-faster and easier to use. In outline:
+faster and easier to use. As implemented in step 1 (`heap_descriptor.go`), it is a
+sequence of 64-bit words:
 
-```go
-type descriptorT struct {
-	size      uint64   // bytes of data, not counting the header
-	kind      uint64   // fixed or array
-	elem      *descriptorT // array: the element's descriptor
-	count     uint64   // fixed array: the number of elements
-	nOffsets  uint64
-	offsets   [nOffsets]uint64 // fixed: pointer words, in bytes from the start
-}
-```
+| Word | Contents |
+|---|---|
+| 0 | element size, in bytes |
+| 1 | element count, or 0 for a `make`'d array, whose count is in its header |
+| 2 | the number of pointer words in each element |
+| 3 … | their byte offsets in the element, in increasing order |
 
-- **Fixed** layouts (structs, cells, closures, method values, small
-  arrays) list their pointer words.
-- **Arrays** are an element descriptor and a count, either fixed or
-  taken from a `make`'d array's header. Expanding them would make
-  `[1000]T` list a thousand offsets.
+An object that is not an array has one element. Its data is its
+elements, one after another, rounded up to 8 bytes.
+
+- **Arrays**, whether fixed-size or `make`'d, are their element's
+  layout and a count, so `[1000]T` does not list a thousand offsets.
+  Arrays nested inside other types are expanded: each of their pointer
+  words is listed.
 - **Pointer words** are pointers, slices' and strings' data pointers,
   procedure values (pointers to closures), and captured references to
   cells or aggregates. A method value's receiver is one when it is an
@@ -239,7 +245,12 @@ to be large enough for the worst single event.
 - **Thread object fields:** the two semispaces' bounds, and the
   bitmap's address and the heap base that bit indexes count from, set
   up by `_start`. Allocation reads the bitmap fields as it reads the
-  heap pointer and limit now. Both semispaces and the bitmap are
+  heap pointer and limit.
+  - **As of step 1:** the thread object is heap pointer (0), limit (8),
+    zero-size object (16), heap base (24) and bitmap address (32). It
+    sits at the start of the emulator's 64 KB block, and the bitmap
+    takes the block's last 1 KB. The heap is between them, so it is
+    1 KB smaller than before. Both semispaces and the bitmap are
   outside the area the program allocates from.
 - **Primops,** usable only by the runtime package
   (`github.com/s48/riscv/compiler/runtime`, already reserved for
@@ -256,11 +267,20 @@ to be large enough for the worst single event.
 
 ## Order of work
 
-1. Headers, descriptors and the bitmap. `allocate`,
-   `allocateDynamic`, `new`, `makeCell`, `methodValue` and `make` write
-   headers and set bits, and each module writes its descriptors into
-   `.rodata`. Tests can read headers and bits back with the new
-   primops, before there is any collector.
+1. **Done.** Headers, descriptors and the bitmap.
+   - `new`, `makeCell`, `methodValue` and `newArray` (used by `make` and
+     the string conversions) call the allocation routines.
+   - Each module writes its descriptors into `.rodata`.
+   - The test driver runs `checkHeap` (`cmd/check_heap.go`) after every test,
+     instead of using new primops. It walks the heap from its base to
+     the heap pointer and checks:
+     - every header, descriptor and bitmap bit;
+     - that every word a descriptor lists holds zero or an address,
+       pointing into some object's data if it is in the heap;
+     - that no unlisted word holds such an address.
+   - The test `heapObjects` makes every kind of object. Leaving slice
+     pointers out of descriptors, listing integer words as pointers, and
+     not setting a bitmap bit were each caught by the check.
 2. Root tables and the linker script.
 3. The raw-memory primops, and the runtime package compiled into the
    runtime object.

@@ -22,10 +22,12 @@ type riscvInstsT struct {
 	variableAt   int            // index of the 'auipc' that loads it
 	// String literals whose addresses are loaded.  There can be more
 	// than one, as constants are loaded by register moves.
-	stringLoads []stringLoadT
-	codeOf      *codeTargetT // procedure whose code address is loaded
-	codeOffset  int          // bytes from the start of its code
-	codeAt      int          // index of the 'auipc' that loads it
+	stringLoads  []stringLoadT
+	codeOf       *codeTargetT // procedure whose code address is loaded
+	codeOffset   int          // bytes from the start of its code
+	codeAt       int          // index of the 'auipc' that loads it
+	descriptor   []byte       // heap object descriptor whose address is loaded
+	descriptorAt int          // index of the 'auipc' that loads it
 }
 
 // funct7:7 rs2:5 rs1:5 funct3:3 rd:5 op:7
@@ -203,6 +205,20 @@ func (insts *riscvInstsT) loadVariableAddress(vart *cps.VariableT, dest any) {
 	}
 	insts.variable = vart
 	insts.variableAt = len(insts.instructions)
+	insts.auipc(0, dest)
+	insts.addImm(dest, dest, 0)
+}
+
+// Load the address of a heap object's descriptor, which is put in
+// .rodata (see heap_descriptor.go).  As for loadDataAddress, the offsets are filled
+// in when the code is laid out, and only one address can be loaded per
+// call.
+func (insts *riscvInstsT) loadDescriptorAddress(descriptor []byte, dest any) {
+	if insts.descriptor != nil {
+		panic("loadDescriptorAddress used twice in one call")
+	}
+	insts.descriptor = descriptor
+	insts.descriptorAt = len(insts.instructions)
 	insts.auipc(0, dest)
 	insts.addImm(dest, dest, 0)
 }

@@ -303,26 +303,26 @@ func (primop *makePrimopT) ToCps(
 }
 
 // newArray(count) allocates 'count' elements of the type its output
-// points to.  The heap is never reused, so they are zeros.  It traps if
-// 'count' or the size is 2^20 or more, which also catches a negative
-// count, and if the heap runs out.  t6 holds the size, so it is
-// clobbered.
+// points to, with the allocateArray routine.  The heap is never reused,
+// so they are zeros.  It traps if 'count' or the size is 2^20 or more,
+// which also catches a negative count, and if the heap runs out.  The
+// count is in a2, the size goes in a0, and the array is in a0.
 type newArrayPrimopT struct{}
 
 func (primop *newArrayPrimopT) Name() string                 { return "newArray" }
 func (primop *newArrayPrimopT) SideEffects() bool            { return false }
 func (primop *newArrayPrimopT) Simplify(call *cps.CallNodeT) { cps.DefaultSimplify(call) }
 func (primop *newArrayPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
-	return uses(intIn), uses(intEarlyOut)
+	return uses(argSpec(2, cps.EarlyRegUse)), uses(argSpec(0, cps.LateRegUse))
 }
 func (primop *newArrayPrimopT) ClobberedRegisters(call *cps.CallNodeT) []cps.RegisterT {
-	return []cps.RegisterT{reg(31)} // t6
+	return allocateClobbers()
 }
 func (primop *newArrayPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {
-	count := call.Inputs[0]
-	out := call.Outputs[0]
-	size := reg(31) // t6
-	elementSize := call.Outputs[0].Type.(*nativePointerT).contents.sizeBytes()
+	count := reg(12)
+	size := rArg0
+	element := call.Outputs[0].Type.(*nativePointerT).contents
+	elementSize := element.sizeBytes()
 	tooBig := func(value any) {
 		insts.iFormat(20, value, 5, rTemp, 0x13) // srli
 		insts.branch(0, rTemp, r0, 8)            // beq: skip the ebreak if it is zero
@@ -334,7 +334,9 @@ func (primop *newArrayPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT)
 	tooBig(size)
 	insts.addImm(size, size, 7)
 	insts.iFormat(-8, size, 7, size, 0x13) // andi: round up to a multiple of 8
-	insts.allocateDynamic(out, size)
+	insts.loadDescriptorAddress(madeArrayDescriptor(element), reg(11))
+	insts.callRoutine("allocateArray")
+	insts.usesHeap = true
 }
 
 //----------------------------------------------------------------
