@@ -146,7 +146,7 @@ func (primop *stackArgPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, reg
 func (primop *stackArgPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {
 	offset := valueAsInt(call.Inputs[len(call.Inputs)-1])
 	if primop.isIncoming {
-		offset += insts.frame.size
+		offset += insts.generator.frame.size
 	}
 	if primop.isStore {
 		insts.store(call.Inputs[0], rStack, offset)

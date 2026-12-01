@@ -336,7 +336,7 @@ func (primop *newArrayPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT)
 	insts.iFormat(-8, size, 7, size, 0x13) // andi: round up to a multiple of 8
 	insts.loadDescriptorAddress(madeArrayDescriptor(element), reg(11))
 	insts.callRoutine("allocateArray")
-	insts.usesHeap = true
+	insts.generator.usesHeap = true
 }
 
 //----------------------------------------------------------------

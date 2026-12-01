@@ -218,7 +218,7 @@ func (object *objectBuilderT) writeInsts(module *moduleT, insts []instT, at int)
 			// Fill in the offset to the called procedure.
 			jal := &riscvInstsT{}
 			jal.jFormat(module.procOffsets[inst.callTo.proc]*4-at, rReturn, 0x6f)
-			inst.bits = jal.instructions[0]
+			inst.bits = jal.instructions[0].bits
 		} else if inst.callTo != nil {
 			object.relocateCall(at, inst.callTo.symbol)
 		}
@@ -498,8 +498,8 @@ func runtimeObject(entry string) *emulator.ObjectT {
 	}
 	loadAddress("__thread", rThread)
 	insts.addImm(rThread, rTemp, threadSize) // the heap starts after the thread object
-	insts.store(rTemp, rThread, ThreadHeapPointer)
 	insts.store(rTemp, rThread, ThreadHeapBase)
+	insts.store(rTemp, rThread, ThreadHeapPointer)
 	insts.lui(heapBlockSize>>12, rTemp)
 	insts.rFormat(0, rThread, rTemp, 0, rTemp, 0x33) // add
 	insts.addImm(rTemp, rTemp, -bitmapSize)          // the bitmap ends the block
@@ -549,7 +549,7 @@ func runtimeObject(entry string) *emulator.ObjectT {
 		routine.generate(insts)
 	}
 	object.Text = make([]byte, len(insts.instructions)*4)
-	for i, bits := range insts.instructions {
+	for i, bits := range insts.bits() {
 		binary.LittleEndian.PutUint32(object.Text[i*4:], bits)
 	}
 	return object

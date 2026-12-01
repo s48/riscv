@@ -246,12 +246,12 @@ to be large enough for the worst single event.
   bitmap's address and the heap base that bit indexes count from, set
   up by `_start`. Allocation reads the bitmap fields as it reads the
   heap pointer and limit.
-  - **As of step 1:** the thread object is heap pointer (0), limit (8),
-    zero-size object (16), heap base (24) and bitmap address (32). It
-    sits at the start of the emulator's 64 KB block, and the bitmap
-    takes the block's last 1 KB. The heap is between them, so it is
-    1 KB smaller than before. Both semispaces and the bitmap are
-  outside the area the program allocates from.
+  - **As of step 1:** the thread object is heap base (0), heap
+    pointer (8), limit (16), zero-size object (24) and bitmap address
+    (32). It sits at the start of the emulator's 64 KB block, and the
+    bitmap takes the block's last 1 KB. The heap is between them, so
+    it is 1 KB smaller than before. Both semispaces and the bitmap are
+    outside the area the program allocates from.
 - **Primops,** usable only by the runtime package
   (`github.com/s48/riscv/compiler/runtime`, already reserved for
   routines written in Go):

@@ -68,7 +68,7 @@ func (primop *methodValuePrimopT) generate(insts *riscvInstsT, call *cps.CallNod
 func methodEntry() []uint32 {
 	insts := &riscvInstsT{}
 	insts.load(reg(10), 8, reg(10)) // ld a0, 8(a0)
-	return insts.instructions
+	return insts.bits()
 }
 
 const methodEntrySize = 1 // the instructions in methodEntry()

@@ -6,152 +6,12 @@ package compiler
 import (
 	"fmt"
 	"go/constant"
-	"go/token"
 	"math"
 	"math/bits"
 	"slices"
 
 	"github.com/s48/transform/cps"
 )
-
-type instT struct {
-	bits   uint32
-	pos    token.Pos
-	callTo *codeTargetT // procedure for a call that has to be filled in
-	data   []byte       // a template for an 'auipc', 'addi' pair to fill in
-	// a package variable for an 'auipc', 'addi' pair to fill in
-	variable *cps.VariableT
-	// a string literal for an 'auipc', 'addi' pair to fill in
-	isString    bool
-	stringValue string
-	codeOf      *codeTargetT // procedure for an 'auipc', 'addi' pair to fill in
-	// the offset in bytes from the start of codeOf's code
-	codeOffset int
-	// a heap object's descriptor for an 'auipc', 'addi' pair to fill in
-	descriptor []byte
-}
-
-type codeGeneratorT struct {
-	allocation *cps.RegAllocationT
-	frame      *frameT  // for the procedure being generated
-	usesHeap   bool     // some call allocates, so the heap prelude is needed
-	data       [][]byte // templates, in the order first used
-	strings    []string // string literals, in the order first used
-	// heap objects' descriptors, in the order first used
-	descriptors [][]byte
-}
-
-// The allocation is set for each package procedure as it is compiled.
-func makeCodeGenerator() *codeGeneratorT {
-	return &codeGeneratorT{}
-}
-
-// The frame has, from the bottom up, the outgoing area, the spill
-// slots, if there are any, one more for use by parallelMove, and the
-// callee-saved registers that the procedure uses.
-//
-// The outgoing area holds the arguments and results of the procedure's
-// calls that are not passed in a0-a7, so it is as large as the most that
-// any one call needs (see passOnStack).
-type frameT struct {
-	size        int // in bytes, zero if there is no frame
-	outgoing    int // in bytes
-	scratchSlot int
-	saved       []cps.RegisterT
-	savedSlot   int // slot of the first saved register
-}
-
-// The byte offset of a slot from the bottom of the frame.
-func (frame *frameT) slotOffset(slot int) int {
-	return frame.outgoing + slot*8
-}
-
-// 'outgoing' is the size in bytes of the procedure's outgoing area (see
-// passOnStack).
-func (generator *codeGeneratorT) setProc(proc *cps.CallNodeT, outgoing int) {
-	allocation := generator.allocation.Frames[proc]
-	frame := &frameT{
-		outgoing:    outgoing,
-		scratchSlot: allocation.NumSlots,
-		savedSlot:   allocation.NumSlots,
-	}
-	if 0 < allocation.NumSlots {
-		frame.savedSlot += 1 // the scratch slot is only needed if there are slots
-	}
-	for _, register := range allocation.Registers {
-		if isCalleeSaved(register.Number()) {
-			frame.saved = append(frame.saved, register)
-		}
-	}
-	if 0 < frame.outgoing || 0 < allocation.NumSlots || 0 < len(frame.saved) {
-		// keep the stack aligned
-		frame.size = (frame.slotOffset(frame.savedSlot+len(frame.saved)) + 15) &^ 15
-	}
-	generator.frame = frame
-}
-
-func (generator *codeGeneratorT) GenerateCall(call *cps.CallNodeT) ([]instT, int) {
-	insts := &riscvInstsT{frame: generator.frame}
-	moves := generator.allocation.Moves[call]
-	if moves != nil {
-		parallelMove(insts, moves.Before)
-		parallelMove(insts, moves.At)
-	}
-	call.Primop.(riscvPrimopT).generate(insts, call)
-	generator.usesHeap = generator.usesHeap || insts.usesHeap
-	result := addSource(insts.instructions, call.Source())
-	if insts.callTo != nil {
-		result[insts.callAt].callTo = insts.callTo
-	}
-	if insts.data != nil {
-		result[insts.dataAt].data = insts.data
-		cps.Push(&generator.data, insts.data)
-	}
-	if insts.variable != nil {
-		result[insts.variableAt].variable = insts.variable
-	}
-	for _, load := range insts.stringLoads {
-		result[load.at].isString = true
-		result[load.at].stringValue = load.value
-		cps.Push(&generator.strings, load.value)
-	}
-	if insts.codeOf != nil {
-		result[insts.codeAt].codeOf = insts.codeOf
-		result[insts.codeAt].codeOffset = insts.codeOffset
-	}
-	if insts.descriptor != nil {
-		result[insts.descriptorAt].descriptor = insts.descriptor
-		cps.Push(&generator.descriptors, insts.descriptor)
-	}
-	return result, len(result)
-}
-
-func addSource(insts []uint32, pos token.Pos) []instT {
-	result := make([]instT, len(insts))
-	for i, bits := range insts {
-		result[i] = instT{bits: bits, pos: pos}
-	}
-	return result
-}
-
-func (generator *codeGeneratorT) JumpSize(
-	call *cps.CallNodeT,
-	offset int,
-	offsets []int,
-) int {
-	return call.Primop.(riscvJumpPrimopT).jumpSize(call, offset, offsets)
-}
-
-func (generator *codeGeneratorT) GenerateJump(
-	call *cps.CallNodeT,
-	offset int,
-	offsets []int,
-	jumpSize int,
-) []instT {
-	insts := &riscvInstsT{}
-	call.Primop.(riscvJumpPrimopT).generateJump(insts, call, offset, offsets, jumpSize)
-	return addSource(insts.instructions, call.Source())
-}
 
 type riscvPrimopT interface {
 	cps.PrimopT
@@ -209,7 +69,7 @@ func (primop *procLambdaPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, r
 }
 
 func (primop *procLambdaPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {
-	frame := insts.frame
+	frame := insts.generator.frame
 	if frame.size != 0 {
 		insts.addImm(rStack, rStack, -frame.size)
 	}
@@ -260,7 +120,7 @@ func (primop *returnPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUs
 // The return values and the continuation have already been moved to
 // a0-a7 and ra, and any others stored by passOnStack's calls.
 func (primop *returnPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {
-	frame := insts.frame
+	frame := insts.generator.frame
 	for i, register := range frame.saved {
 		insts.load(rStack, frame.slotOffset(frame.savedSlot+i), register)
 	}
@@ -288,14 +148,14 @@ func (primop *procCallPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT)
 		insts.iFormat(0, rTemp, 0, rReturn, 0x67) // jalr ra, 0(t0)
 		return
 	}
-	insts.callAt = len(insts.instructions)
-	insts.callTo = proc
+	at := len(insts.instructions)
 	if proc.proc != nil {
 		insts.jFormat(0, rReturn, 0x6f) // jal ra
 	} else {
 		insts.auipc(0, rReturn)
 		insts.iFormat(0, rReturn, 0, rReturn, 0x67) // jalr ra, 0(ra)
 	}
+	insts.instructions[at].callTo = proc
 }
 
 type jumpLambdaPrimopT struct{ cps.JumpLambdaPrimopT }
@@ -344,26 +204,8 @@ type pointerRefPrimopT struct{ cps.PointerRefPrimopT }
 type pointerSetPrimopT struct{ cps.PointerSetPrimopT }
 
 // A cell is a single 64-bit word allocated in the heap, with a header
-// (see library.go).  The thread object, pointed to by rThread, holds the
-// heap pointer at offset 0, the heap limit at offset 8, the start of the
-// heap at offset 24, and the address of the object-start bitmap at
-// offset 32.  The runtime's _start sets them (see runtimeObject).
-//
-// Every object of size zero, such as a struct{} or the data of a
-// make([]int, 0), is at offset 16 in the thread object.  Nothing is
-// ever stored there.  If zero-size objects were allocated from the
-// heap, each would be at the address of the next object, and a garbage
-// collector would take a pointer to it as a pointer to that object.  Go
-// also uses a single shared location.
-const (
-	ThreadHeapPointer = 0
-	threadHeapLimit   = 8
-	threadZeroObject  = 16
-	ThreadHeapBase    = 24
-	ThreadBitmap      = 32
-	threadSize        = 40
-	cellSize          = 8
-)
+// (see library.go).
+const cellSize = 8
 
 // The cell is allocated by the allocateObject routine, and is in a0.
 func (primop *makeCellPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
@@ -750,7 +592,7 @@ func parallelMove(insts *riscvInstsT, moves []cps.RegMoveT) {
 		tos[i] = move.To
 		locations[i] = inSource
 		if move.From.Register == nil && move.To.Register == nil {
-			temp = cps.RegLocationT{Slot: insts.frame.scratchSlot}
+			temp = cps.RegLocationT{Slot: insts.generator.frame.scratchSlot}
 		}
 	}
 	// Recursive function that moves the 'i'th value to its target
@@ -848,14 +690,14 @@ func (insts *riscvInstsT) moveLocation(from cps.RegLocationT, to cps.RegLocation
 		insts.loadConstant(from.Constant, to.Register)
 	} else if from.Constant != nil {
 		insts.loadConstant(from.Constant, rTemp)
-		insts.store(rTemp, rStack, insts.frame.slotOffset(to.Slot))
+		insts.store(rTemp, rStack, insts.generator.frame.slotOffset(to.Slot))
 	} else if from.Register != nil {
-		insts.store(from.Register, rStack, insts.frame.slotOffset(to.Slot))
+		insts.store(from.Register, rStack, insts.generator.frame.slotOffset(to.Slot))
 	} else if to.Register != nil {
-		insts.load(rStack, insts.frame.slotOffset(from.Slot), to.Register)
+		insts.load(rStack, insts.generator.frame.slotOffset(from.Slot), to.Register)
 	} else {
-		insts.load(rStack, insts.frame.slotOffset(from.Slot), rTemp)
-		insts.store(rTemp, rStack, insts.frame.slotOffset(to.Slot))
+		insts.load(rStack, insts.generator.frame.slotOffset(from.Slot), rTemp)
+		insts.store(rTemp, rStack, insts.generator.frame.slotOffset(to.Slot))
 	}
 }
 

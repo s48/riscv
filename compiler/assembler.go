@@ -5,29 +5,148 @@ package compiler
 
 import (
 	"fmt"
+	"go/token"
 	"math/bits"
 
 	"github.com/s48/transform/cps"
 )
 
+// The instructions for one call, as a primop generates them.
 type riscvInstsT struct {
-	instructions []uint32
-	frame        *frameT
-	callTo       *codeTargetT // procedure called by the instruction at callAt
-	callAt       int
-	usesHeap     bool           // set by makeCell, so the heap prelude is needed
-	data         []byte         // a template whose address is loaded
-	dataAt       int            // index of the 'auipc' that loads it
-	variable     *cps.VariableT // package variable whose address is loaded
-	variableAt   int            // index of the 'auipc' that loads it
-	// String literals whose addresses are loaded.  There can be more
-	// than one, as constants are loaded by register moves.
-	stringLoads  []stringLoadT
-	codeOf       *codeTargetT // procedure whose code address is loaded
-	codeOffset   int          // bytes from the start of its code
-	codeAt       int          // index of the 'auipc' that loads it
-	descriptor   []byte       // heap object descriptor whose address is loaded
-	descriptorAt int          // index of the 'auipc' that loads it
+	instructions []instT
+	// Has the frame of the procedure being generated, and records the
+	// module's templates, string literals, and descriptors, and whether
+	// it allocates.  It is nil for code that needs none of these.
+	generator *codeGeneratorT
+}
+
+// Adds the instruction 'bits'.
+func (insts *riscvInstsT) add(bits uint32) {
+	insts.instructions = append(insts.instructions, instT{bits: bits})
+}
+
+// Sets the source position of all of the instructions to 'pos'.
+func (insts *riscvInstsT) setSource(pos token.Pos) {
+	for i := range insts.instructions {
+		insts.instructions[i].pos = pos
+	}
+}
+
+// The instructions' bits, for code that needs nothing filled in.
+func (insts *riscvInstsT) bits() []uint32 {
+	result := make([]uint32, len(insts.instructions))
+	for i, inst := range insts.instructions {
+		result[i] = inst.bits
+	}
+	return result
+}
+
+type instT struct {
+	bits   uint32
+	pos    token.Pos
+	callTo *codeTargetT // procedure for a call that has to be filled in
+	data   []byte       // a template for an 'auipc', 'addi' pair to fill in
+	// a package variable for an 'auipc', 'addi' pair to fill in
+	variable *cps.VariableT
+	// a string literal for an 'auipc', 'addi' pair to fill in
+	isString    bool
+	stringValue string
+	codeOf      *codeTargetT // procedure for an 'auipc', 'addi' pair to fill in
+	// the offset in bytes from the start of codeOf's code
+	codeOffset int
+	// a heap object's descriptor for an 'auipc', 'addi' pair to fill in
+	descriptor []byte
+}
+
+type codeGeneratorT struct {
+	allocation *cps.RegAllocationT
+	frame      *frameT  // for the procedure being generated
+	usesHeap   bool     // some call allocates, so the heap prelude is needed
+	data       [][]byte // templates, in the order first used
+	strings    []string // string literals, in the order first used
+	// heap objects' descriptors, in the order first used
+	descriptors [][]byte
+}
+
+// The allocation is set for each package procedure as it is compiled.
+func makeCodeGenerator() *codeGeneratorT {
+	return &codeGeneratorT{}
+}
+
+// The frame has, from the bottom up, the outgoing area, the spill
+// slots, if there are any, one more for use by parallelMove, and the
+// callee-saved registers that the procedure uses.
+//
+// The outgoing area holds the arguments and results of the procedure's
+// calls that are not passed in a0-a7, so it is as large as the most that
+// any one call needs (see passOnStack).
+type frameT struct {
+	size        int // in bytes, zero if there is no frame
+	outgoing    int // in bytes
+	scratchSlot int
+	saved       []cps.RegisterT
+	savedSlot   int // slot of the first saved register
+}
+
+// The byte offset of a slot from the bottom of the frame.
+func (frame *frameT) slotOffset(slot int) int {
+	return frame.outgoing + slot*8
+}
+
+// 'outgoing' is the size in bytes of the procedure's outgoing area (see
+// passOnStack).
+func (generator *codeGeneratorT) setProc(proc *cps.CallNodeT, outgoing int) {
+	allocation := generator.allocation.Frames[proc]
+	frame := &frameT{
+		outgoing:    outgoing,
+		scratchSlot: allocation.NumSlots,
+		savedSlot:   allocation.NumSlots,
+	}
+	if 0 < allocation.NumSlots {
+		frame.savedSlot += 1 // the scratch slot is only needed if there are slots
+	}
+	for _, register := range allocation.Registers {
+		if isCalleeSaved(register.Number()) {
+			frame.saved = append(frame.saved, register)
+		}
+	}
+	if 0 < frame.outgoing || 0 < allocation.NumSlots || 0 < len(frame.saved) {
+		// keep the stack aligned
+		frame.size = (frame.slotOffset(frame.savedSlot+len(frame.saved)) + 15) &^ 15
+	}
+	generator.frame = frame
+}
+
+func (generator *codeGeneratorT) GenerateCall(call *cps.CallNodeT) ([]instT, int) {
+	insts := &riscvInstsT{generator: generator}
+	moves := generator.allocation.Moves[call]
+	if moves != nil {
+		parallelMove(insts, moves.Before)
+		parallelMove(insts, moves.At)
+	}
+	call.Primop.(riscvPrimopT).generate(insts, call)
+	insts.setSource(call.Source())
+	return insts.instructions, len(insts.instructions)
+}
+
+func (generator *codeGeneratorT) JumpSize(
+	call *cps.CallNodeT,
+	offset int,
+	offsets []int,
+) int {
+	return call.Primop.(riscvJumpPrimopT).jumpSize(call, offset, offsets)
+}
+
+func (generator *codeGeneratorT) GenerateJump(
+	call *cps.CallNodeT,
+	offset int,
+	offsets []int,
+	jumpSize int,
+) []instT {
+	insts := &riscvInstsT{}
+	call.Primop.(riscvJumpPrimopT).generateJump(insts, call, offset, offsets, jumpSize)
+	insts.setSource(call.Source())
+	return insts.instructions
 }
 
 // funct7:7 rs2:5 rs1:5 funct3:3 rd:5 op:7
@@ -41,7 +160,7 @@ func (insts *riscvInstsT) rFormat(
 ) {
 	inst := makeInst([]int{7, 5, 5, 3, 5, 7},
 		funct7, regNumber(rs2), regNumber(rs1), funct3, regNumber(rd), op)
-	cps.Push(&insts.instructions, inst)
+	insts.add(inst)
 }
 
 // imm7:7 rs2:5 rs1:5 funct3:3 imm5:5 op:7
@@ -54,7 +173,7 @@ func (insts *riscvInstsT) sFormat(imm12s int, rs2 any, rs1 any, funct3 uint32, o
 	imm5 := uint32(imm12s & 0x1F)
 	inst := makeInst([]int{7, 5, 5, 3, 5, 7},
 		imm7, regNumber(rs2), regNumber(rs1), funct3, imm5, op)
-	cps.Push(&insts.instructions, inst)
+	insts.add(inst)
 }
 
 // imm:12 rs1:5 funct3:3 rd:5 op:7
@@ -64,7 +183,7 @@ func (insts *riscvInstsT) iFormat(imm12s int, rs1 any, funct3 uint32, rd any, op
 	}
 	inst := makeInst([]int{12, 5, 3, 5, 7},
 		uint32(imm12s&0xFFF), regNumber(rs1), funct3, regNumber(rd), op)
-	cps.Push(&insts.instructions, inst)
+	insts.add(inst)
 }
 
 // imm7:7 rs2:5 rs1:5 funct3:3 imm5:5 op:7
@@ -81,14 +200,14 @@ func (insts *riscvInstsT) bFormat(imm13s int, rs2 any, rs1 any, funct3 uint32, o
 	imm5 := (imm13 & 0x1E) | ((imm13 >> 11) & 1)
 	inst := makeInst([]int{7, 5, 5, 3, 5, 7},
 		imm7, regNumber(rs2), regNumber(rs1), funct3, imm5, op)
-	cps.Push(&insts.instructions, inst)
+	insts.add(inst)
 }
 
 // imm:20 rd:5 op:7
 // imm:20 is bits 31:12 of the result
 func (insts *riscvInstsT) uFormat(imm20, rd, op uint32) {
 	inst := makeInst([]int{20, 5, 7}, imm20, rd, op)
-	cps.Push(&insts.instructions, inst)
+	insts.add(inst)
 }
 
 // imm21 bits are scrambled (and the low bit is dropped)
@@ -107,7 +226,7 @@ func (insts *riscvInstsT) jFormat(imm21s int, rd any, op uint32) {
 		((imm20 & 0x00400) >> 2) |
 		((imm20 & 0x7F800) >> 11)
 	inst := makeInst([]int{20, 5, 7}, imm20, regNumber(rd), op)
-	cps.Push(&insts.instructions, inst)
+	insts.add(inst)
 }
 
 func makeInst(widths []int, values ...uint32) uint32 {
@@ -182,78 +301,54 @@ func (insts *riscvInstsT) auipc(imm20 uint32, rd any) {
 	insts.uFormat(imm20, regNumber(rd), 0x17)
 }
 
-// Load the address of 'data', a template, which is put in the data
-// section after the code.  The offsets are filled in when the code is
-// laid out.  Only one address can be loaded per call.
-func (insts *riscvInstsT) loadDataAddress(data []byte, dest any) {
-	if insts.data != nil {
-		panic("loadDataAddress used twice in one call")
-	}
-	insts.data = data
-	insts.dataAt = len(insts.instructions)
+// Adds an 'auipc' and an 'addi' that load an address into 'dest', and
+// returns the 'auipc', for the caller to mark with what the address is
+// the address of.  The offsets are filled in when the code is laid
+// out, or by the linker.
+func (insts *riscvInstsT) addressLoad(dest any) *instT {
 	insts.auipc(0, dest)
 	insts.addImm(dest, dest, 0)
+	return &insts.instructions[len(insts.instructions)-2]
+}
+
+// Load the address of 'data', a template, which is put in the data
+// section after the code.
+func (insts *riscvInstsT) loadDataAddress(data []byte, dest any) {
+	insts.addressLoad(dest).data = data
+	insts.generator.data = append(insts.generator.data, data)
 }
 
 // Load the address of the package variable 'vart', which is in the data
-// section after the code.  As for loadDataAddress, the offsets are
-// filled in when the code is laid out, and only one address can be
-// loaded per call.
+// section after the code, or in another object.
 func (insts *riscvInstsT) loadVariableAddress(vart *cps.VariableT, dest any) {
-	if insts.variable != nil {
-		panic("loadVariableAddress used twice in one call")
-	}
-	insts.variable = vart
-	insts.variableAt = len(insts.instructions)
-	insts.auipc(0, dest)
-	insts.addImm(dest, dest, 0)
+	insts.addressLoad(dest).variable = vart
 }
 
 // Load the address of a heap object's descriptor, which is put in
-// .rodata (see heap_descriptor.go).  As for loadDataAddress, the offsets are filled
-// in when the code is laid out, and only one address can be loaded per
-// call.
+// .rodata (see heap_descriptor.go).
 func (insts *riscvInstsT) loadDescriptorAddress(descriptor []byte, dest any) {
-	if insts.descriptor != nil {
-		panic("loadDescriptorAddress used twice in one call")
-	}
-	insts.descriptor = descriptor
-	insts.descriptorAt = len(insts.instructions)
-	insts.auipc(0, dest)
-	insts.addImm(dest, dest, 0)
-}
-
-type stringLoadT struct {
-	at    int // index of the 'auipc' that loads it
-	value string
+	insts.addressLoad(dest).descriptor = descriptor
+	insts.generator.descriptors = append(insts.generator.descriptors, descriptor)
 }
 
 // Load the address of the record of the string literal 'value', which
-// is in the data section after the code, with its bytes.  As for
-// loadDataAddress, the offsets are filled in when the code is laid out.
+// is in the data section after the code, with its bytes.
 func (insts *riscvInstsT) loadStringAddress(value string, dest any) {
-	insts.stringLoads = append(insts.stringLoads, stringLoadT{len(insts.instructions), value})
-	insts.auipc(0, dest)
-	insts.addImm(dest, dest, 0)
+	inst := insts.addressLoad(dest)
+	inst.isString = true
+	inst.stringValue = value
+	insts.generator.strings = append(insts.generator.strings, value)
 }
 
 // Load the address 'offset' bytes from the start of the code of 'proc'
 // into 'dest'.  This is for code pointers, which procedure values'
 // closures hold: codePointer loads a procedure's address, and
 // methodValue loads the address of a method's method-value entry
-// point, which is just before the method's code.  The code is not laid
-// out yet, so the address is loaded PC-relative by an 'auipc' and an
-// 'addi', whose offsets are filled in when it is.  Only one address can
-// be loaded per call, as the instructions record only one.
+// point, which is just before the method's code.
 func (insts *riscvInstsT) loadCodeAddress(proc *codeTargetT, offset int, dest any) {
-	if insts.codeOf != nil {
-		panic("loadCodeAddress used twice in one call")
-	}
-	insts.codeOf = proc
-	insts.codeOffset = offset
-	insts.codeAt = len(insts.instructions)
-	insts.auipc(0, dest)
-	insts.addImm(dest, dest, 0)
+	inst := insts.addressLoad(dest)
+	inst.codeOf = proc
+	inst.codeOffset = offset
 }
 
 //----------------------------------------------------------------

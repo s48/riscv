@@ -48,9 +48,8 @@ const routineCallSize = 2
 // Call a library routine, with an auipc and a jalr whose offsets the
 // linker fills in.
 func (insts *riscvInstsT) callRoutine(name string) {
-	insts.callAt = len(insts.instructions)
-	insts.callTo = &codeTargetT{symbol: routineSymbol(name)}
 	insts.auipc(0, rReturn)
+	insts.instructions[len(insts.instructions)-1].callTo = &codeTargetT{symbol: routineSymbol(name)}
 	insts.iFormat(0, rReturn, 0, rReturn, 0x67) // jalr ra, 0(ra)
 }
 
@@ -130,11 +129,31 @@ const (
 	ArrayHeaderSize  = 16 // a made array's header
 )
 
+// The thread object, pointed to by rThread, holds the start of the
+// heap, the heap pointer, the heap limit, and the address of the
+// object-start bitmap.  The runtime's _start sets them (see
+// runtimeObject).
+//
+// Every object of size zero, such as a struct{} or the data of a
+// make([]int, 0), is at threadZeroObject in the thread object.  Nothing
+// is ever stored there.  If zero-size objects were allocated from the
+// heap, each would be at the address of the next object, and a garbage
+// collector would take a pointer to it as a pointer to that object.  Go
+// also uses a single shared location.
+const (
+	ThreadHeapBase    = 0
+	ThreadHeapPointer = 8
+	threadHeapLimit   = 16
+	threadZeroObject  = 24
+	ThreadBitmap      = 32
+	threadSize        = 40
+)
+
 // Allocate 'size' bytes of data with the descriptor 'descriptor',
 // leaving the object's address in a0.  An object of size zero is the
 // thread's zero-size object, with no header.
 func (insts *riscvInstsT) allocateObject(size int, descriptor []byte) {
-	insts.usesHeap = true
+	insts.generator.usesHeap = true
 	if size == 0 {
 		insts.addImm(rThread, rArg0, threadZeroObject)
 		return
