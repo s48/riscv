@@ -272,6 +272,14 @@ that works with raw memory. Addresses are `uint64`s.
 For now any package may import it. Later the ordinary primitives will
 need to be separated from the ones only the system may use.
 
+In a native Go build the functions simulate the primitives on a
+simulated memory, which `Simulate` sets up, so that code using them,
+such as the runtime package, can run as an ordinary Go program. The
+test driver uses this on heap dumps (`cmd/heap_dump.go`): after each
+test it checks the heap a second time, natively, through a dump. The
+driver's `-dumpheap` flag writes a test's dump to `<test>.heap`, and
+`-checkdump <file>` checks a dump file.
+
 ## Back-end primops with no Go syntax
 
 `syscall` (an `ecall`) and `loadReg` are primops of the back end. No

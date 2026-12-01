@@ -282,6 +282,7 @@ func LoadElf(filename string) (*CpuT, error) {
 			return nil, fmt.Errorf("reading a segment of %s: %w", filename, err)
 		}
 		cpu.CopyToMemory(prog.Vaddr, data)
+		cpu.Segments = append(cpu.Segments, SegmentT{Address: prog.Vaddr, Size: prog.Memsz})
 	}
 	return cpu, nil
 }

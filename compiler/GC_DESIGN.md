@@ -10,7 +10,8 @@ capable collector later.
 - **Event-driven.** The application handles one event at a time, and
   collection happens between events. Only the package variables, and
   the frame of the procedure that asks for the collection, can hold
-  heap pointers then (see **Roots**).
+  heap pointers then (see **Roots**). For now, only the package
+  variables can (decision 10).
 - **No polymorphism.** Every value has a static type, and there are no
   interfaces or run-time type information. The layout of every object
   is known at compile time, but it still has to be recorded in each
@@ -151,6 +152,14 @@ elements, one after another, rounded up to 8 bytes.
 - **The frame of the procedure that asks for the collection.** This is
   your answer 5, which is more flexible than forbidding live pointers
   across the call.
+  - **Superseded for now (2026-12-01, decision 10):** the compiler is
+    not involved in collector calls. The program calls the collector
+    as an ordinary procedure, and nothing live across the call holds a
+    heap pointer: a program saves its live values in package variables
+    explicitly before the call. There are few collector calls, and how
+    the real runtime will call the collector isn't known yet, so a
+    general mechanism isn't worth the effort. The rest of this item
+    is the earlier plan, kept for when frames are scanned.
   - The call to the collector is a primop that clobbers every
     allocatable register. The register allocator therefore puts every
     value live across it in a frame slot, including the procedure's
@@ -232,8 +241,8 @@ allocation time.** This covers all three cases.
 
 A Cheney two-space collector:
 
-1. Forward each root: each word at a root-table entry's offsets, and
-   each slot in the frame descriptor.
+1. Forward each root: each word at a root-table entry's offsets (and,
+   once frames are scanned, each slot in the frame descriptor).
    - A word that isn't an address in from-space is left as it is.
    - Otherwise, find the object's start from the bitmap. If its header
      is a forwarding pointer, use it. If not, copy the header and data
@@ -279,7 +288,8 @@ to be large enough for the worst single event.
   - the address of the thread object, which holds the heap's and the
     root table's bounds;
   - the collector call that clobbers every register and passes the
-    frame descriptor and stack pointer.
+    frame descriptor and stack pointer. Not needed for now
+    (decision 10).
   - **As of step 3:** `Load`, `Store`, `CopyWords`, `Thread` and
     `Trap`, declared in the package `runtime/primitives`. **Decision
     (2026-12-01):** for now any package may use them; the ordinary
@@ -341,7 +351,10 @@ to be large enough for the worst single event.
        against the compiler's, and `HeapUsed`.
      - Tests: `primitiveOps` uses each primop and `HeapUsed`, and
        `primitiveTrap` traps.
-4. The collector call, with its frame descriptor.
+4. **Not needed for now.** The collector call, with its frame
+   descriptor. Decision 10 removes the compiler's part: the collector
+   is an ordinary procedure in the runtime package that the program
+   calls, after saving its live values in package variables.
 5. Running the collector as a native Go program, so that it can be
    tested and debugged before it runs in the emulator.
    - Simulated primitives. The bodies of the functions in
@@ -367,6 +380,23 @@ to be large enough for the worst single event.
    - `checkHeap` takes a function that reads a word, instead of the
      emulator's CPU, so that it can check simulated memory as well as
      the emulator's.
+   - **Done:**
+     - `Simulate(thread, regions)` in `primitives` sets up the
+       simulated memory, whose regions are word slices at emulator
+       addresses. `Load` and `Store` panic on an unaligned address or
+       one outside the regions. The package still imports nothing.
+     - The dump (`cmd/heap_dump.go`) has the program's loaded
+       segments, which the emulator now records, the thread object,
+       the bitmap, and both spaces. Its file is little-endian words:
+       the thread's address, then each region's address, length in
+       words, and words.
+     - After every test the driver checks the heap natively as well:
+       the dump goes through the file encoding, `checkHeap` reads it
+       with `primitives.Load`, and the native `runtime.HeapUsed` must
+       agree with the emulator. `-dumpheap` writes `<test>.heap`, and
+       `-checkdump <file>` checks a dump file. A dump with a corrupted
+       header, and a truncated one, were each caught.
+     - `ThreadSize` is exported, for the dump.
 6. The collector itself.
 7. Tests: a top-level loop alternating collections with code that
    builds and changes structures, checking them afterwards. Cases to
@@ -377,8 +407,10 @@ to be large enough for the worst single event.
    - interior pointers of all three kinds;
    - closures, cells and method values;
    - strings, both literals and made at run time;
-   - package variables of every kind;
-   - live pointers in the top frame.
+   - package variables of every kind.
+
+   The tests' main code saves all of its live values in package
+   variables before each collection (decision 10).
 
    A stress mode would make the emulator's heap small enough that every
    iteration collects.
@@ -391,7 +423,7 @@ Made on 2026-11-30:
 2. Descriptors list pointer offsets, not bitmaps.
 3. The collector is written in Go, with primops for raw memory.
 4. The compiler writes a descriptor for the top stack frame at the
-   collector call.
+   collector call. (Superseded for now by decision 10.)
 5. Interior pointers are resolved with an object-start bitmap whose
    bits are set at allocation time.
 6. Descriptors go in `.rodata` (no preference was expressed between
@@ -404,3 +436,8 @@ Made later:
    by code size).
 9. `_start` stores the root table's bounds in the thread object
    (2026-12-01).
+10. The compiler is not involved in collector calls (2026-12-01). The
+    program calls the collector as an ordinary procedure and saves
+    its live values in package variables first, so no frame is
+    scanned. A general mechanism waits until it's known how the real
+    runtime will operate.

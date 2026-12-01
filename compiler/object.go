@@ -591,11 +591,11 @@ func startObject(entry string) *emulator.ObjectT {
 		insts.auipc(0, dest)
 		insts.addImm(dest, dest, 0)
 	}
-	if spacesOffset < threadSize+bitmapSize {
+	if spacesOffset < ThreadSize+bitmapSize {
 		panic("the thread object and the bitmap overlap the heap")
 	}
 	loadAddress("__thread", rThread)
-	insts.addImm(rThread, rTemp, threadSize) // the bitmap follows the thread object
+	insts.addImm(rThread, rTemp, ThreadSize) // the bitmap follows the thread object
 	insts.store(rTemp, rThread, ThreadBitmap)
 	insts.lui(spacesOffset>>12, rTemp)
 	insts.rFormat(0, rThread, rTemp, 0, rTemp, 0x33) // add: space 0

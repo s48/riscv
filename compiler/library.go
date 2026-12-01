@@ -171,7 +171,7 @@ const (
 	ThreadOtherLimit  = 56 // the end of the other space
 	ThreadRootsStart  = 64
 	ThreadRootsEnd    = 72
-	threadSize        = 80
+	ThreadSize        = 80 // in bytes
 )
 
 // Allocate 'size' bytes of data with the descriptor 'descriptor',

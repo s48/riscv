@@ -59,6 +59,15 @@ type CpuT struct {
 	Status      CpuStatusT
 	Output      []uint64
 	ExitStatus  uint8
+	// The program's loaded segments, for programs that look at a run's
+	// memory afterwards.
+	Segments []SegmentT
+}
+
+// A range of memory that a program was loaded into.
+type SegmentT struct {
+	Address uint64
+	Size    uint64 // in bytes
 }
 
 func NewCpu() *CpuT {

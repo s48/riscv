@@ -26,8 +26,9 @@ type heapObjectT struct {
 	offsets    []uint64
 }
 
-// checkHeap checks the heap and the roots of a program that has run in
-// 'cpu'.
+// checkHeap checks the heap and the roots of a program that has run,
+// reading its memory with 'read', given the address of its thread
+// object, 'thread'.
 //
 // Each object, from the start of the current space to the heap
 // pointer, must have a well-formed descriptor, and its bit must be set
@@ -40,9 +41,7 @@ type heapObjectT struct {
 // address of an object's data.  The last is a heuristic, as an integer
 // could equal such an address, but the heap's addresses are unlikely
 // integers.
-func checkHeap(cpu *emulator.CpuT) error {
-	read := cpu.ReadDoubleWord
-	thread := cpu.Registers[compiler.ThreadRegister]
+func checkHeap(read func(uint64) uint64, thread uint64) error {
 	heapBase := read(thread + compiler.ThreadHeapBase)
 	heapPointer := read(thread + compiler.ThreadHeapPointer)
 	heapLimit := read(thread + compiler.ThreadHeapLimit)

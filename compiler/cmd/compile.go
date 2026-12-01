@@ -6,10 +6,13 @@ package main
 import (
 	"flag"
 	"fmt"
+	"os"
 	"slices"
 	"strings"
 
 	"github.com/s48/riscv/compiler"
+	"github.com/s48/riscv/compiler/runtime"
+	"github.com/s48/riscv/compiler/runtime/primitives"
 	"github.com/s48/riscv/emulator"
 )
 
@@ -245,11 +248,19 @@ var writeObjectFile = flag.Bool("objectfile", false,
 	"Write the linked executable, as <test>.elf (-objdir keeps the objects).")
 var buildRuntime = flag.Bool("buildruntime", false,
 	"Compile the runtime library, to the -runtime file, and exit.")
+var writeHeapDump = flag.Bool("dumpheap", false,
+	"Write the run's heap dump, as <test>.heap (see heap_dump.go).")
+var checkDumpFile = flag.String("checkdump", "",
+	"Check the heap in this heap dump, natively, and exit.")
 
 func main() {
 	flag.Parse()
 	if *buildRuntime {
 		compiler.BuildRuntime()
+		return
+	}
+	if *checkDumpFile != "" {
+		fmt.Printf("%s\n", checkDump(*checkDumpFile))
 		return
 	}
 	if *testCase != "" {
@@ -358,9 +369,20 @@ func runTest(test *testT, panic bool) (result string) {
 	if !slices.Equal(cpu.Output, test.outputs) {
 		return fmt.Sprintf("Output is %v instead of %v.", cpu.Output, test.outputs)
 	}
-	err := checkHeap(cpu)
+	err := checkHeap(cpu.ReadDoubleWord, cpu.Registers[compiler.ThreadRegister])
 	if err != nil {
 		return fmt.Sprintf("bad heap: %s", err)
+	}
+	dump := makeHeapDump(cpu)
+	if *writeHeapDump {
+		err = os.WriteFile(test.name+".heap", dump.encode(), 0644)
+		if err != nil {
+			return fmt.Sprintf("writing the heap dump: %s", err)
+		}
+	}
+	err = checkNatively(dump, cpu)
+	if err != nil {
+		return fmt.Sprintf("bad heap dump: %s", err)
 	}
 	shouldTrap := slices.Contains(trapTests, test)
 	if cpu.Trapped() && !shouldTrap {
@@ -369,4 +391,44 @@ func runTest(test *testT, panic bool) (result string) {
 		return "did not trap."
 	}
 	return "success"
+}
+
+// Checks the heap in 'dump', of the run in 'cpu', natively, as the
+// collector will see it: the dump goes through a file's encoding, and
+// the simulated primitives read it.  The runtime package, run natively
+// on it, must also agree with the emulator on the heap's size.
+func checkNatively(dump *heapDumpT, cpu *emulator.CpuT) error {
+	dump, err := decodeHeapDump(dump.encode())
+	if err != nil {
+		return err
+	}
+	dump.simulate()
+	err = checkHeap(primitives.Load, dump.thread)
+	if err != nil {
+		return err
+	}
+	thread := cpu.Registers[compiler.ThreadRegister]
+	used := cpu.ReadDoubleWord(thread+compiler.ThreadHeapPointer) - cpu.ReadDoubleWord(thread+compiler.ThreadHeapBase)
+	if runtime.HeapUsed() != used {
+		return fmt.Errorf("the native runtime finds %d bytes of heap instead of %d", runtime.HeapUsed(), used)
+	}
+	return nil
+}
+
+// Checks the heap in the heap dump in 'file', natively.
+func checkDump(file string) string {
+	bytes, err := os.ReadFile(file)
+	if err != nil {
+		return err.Error()
+	}
+	dump, err := decodeHeapDump(bytes)
+	if err != nil {
+		return err.Error()
+	}
+	dump.simulate()
+	err = checkHeap(primitives.Load, dump.thread)
+	if err != nil {
+		return fmt.Sprintf("bad heap: %s", err)
+	}
+	return fmt.Sprintf("good heap, %d bytes in use", runtime.HeapUsed())
 }

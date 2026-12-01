@@ -3,28 +3,84 @@
 
 // Package primitives declares the operations that the compiler provides
 // directly, for code such as the runtime's that works with raw memory.
-// A call to one of these is compiled to the primop of the same name;
-// the bodies here are never used, and exist only so that the package is
-// valid Go.  Addresses are uint64s, as the compiler's subset has no
+// A call to one of these is compiled to the primop of the same name.
+// Addresses are uint64s, as the compiler's subset has no
 // unsafe.Pointer.
+//
+// The compiler never compiles the bodies here.  In a native Go build
+// they simulate the primitives on a simulated memory, which Simulate
+// sets up, so that code that uses them, such as the garbage collector,
+// can be run and tested as an ordinary Go program.  Simulate and
+// RegionT are only for native use; compiled code can't use them.
+//
+// The package imports nothing, to keep what the compiler's front end
+// has to type check for it small, so the simulation formats its own
+// messages.
 package primitives
 
 // Load returns the 64-bit word at 'address', which must be 8-byte
 // aligned.
-func Load(address uint64) uint64 { panic("primitive") }
+func Load(address uint64) uint64 { return *simulatedWord(address, "Load") }
 
 // Store puts 'value' in the 64-bit word at 'address', which must be
 // 8-byte aligned.
-func Store(address uint64, value uint64) { panic("primitive") }
+func Store(address uint64, value uint64) { *simulatedWord(address, "Store") = value }
 
 // CopyWords copies 'count' 64-bit words from 'from' to 'to', in
 // increasing order of address.  It does nothing if 'count' is zero.
-func CopyWords(to uint64, from uint64, count uint64) { panic("primitive") }
+func CopyWords(to uint64, from uint64, count uint64) {
+	for i := range count {
+		Store(to+i*8, Load(from+i*8))
+	}
+}
 
 // Thread returns the address of the thread object (see the runtime
 // package for its fields).
-func Thread() uint64 { panic("primitive") }
+func Thread() uint64 { return simulatedThread }
 
 // Trap stops the program with a breakpoint trap, for errors that it
-// can't recover from.
-func Trap() { panic("primitive") }
+// can't recover from.  The simulation panics.
+func Trap() { panic("Trap") }
+
+// A region of simulated memory: its words, the first of which is at
+// 'Address', which is 8-byte aligned.
+type RegionT struct {
+	Address uint64
+	Words   []uint64
+}
+
+var simulatedMemory []RegionT
+var simulatedThread uint64
+
+// Simulate makes the simulated memory 'memory', whose regions are used,
+// not copied, and makes 'thread' the address that Thread returns.
+func Simulate(thread uint64, memory []RegionT) {
+	simulatedThread = thread
+	simulatedMemory = memory
+}
+
+// The simulated word at 'address', which 'operation' uses.  An
+// unaligned address, or one outside the simulated memory, panics.
+func simulatedWord(address uint64, operation string) *uint64 {
+	if address%8 == 0 {
+		for i := range simulatedMemory {
+			region := &simulatedMemory[i]
+			if region.Address <= address && address-region.Address < uint64(len(region.Words))*8 {
+				return &region.Words[(address-region.Address)/8]
+			}
+		}
+	}
+	panic(operation + ": no simulated word at " + hex(address))
+}
+
+// 'value' in hexadecimal, as there is no fmt here.
+func hex(value uint64) string {
+	digits := ""
+	for {
+		digits = string("0123456789ABCDEF"[value%16]) + digits
+		value /= 16
+		if value == 0 {
+			return "0x" + digits
+		}
+	}
+}
