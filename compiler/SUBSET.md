@@ -25,7 +25,19 @@ Five do not, and they are the most important to know about (see
 - The driver converts only the procedures that the entry point
   reaches. An imported package is compiled whole, as its own ELF
   object, and GNU `ld` (`riscv64-unknown-elf-ld`) links all of the
-  objects with a small runtime.
+  objects with a start object, which has only `_start`, and the
+  runtime library.
+- The runtime library is one object holding the runtime package,
+  `github.com/s48/riscv/compiler/runtime`, which is written in the
+  subset, and the library routines written in assembly. Every
+  program links it. It is compiled once, separately from the
+  programs, by `go run . -buildruntime` in `cmd`. By default it goes
+  to `compiler/runtime/runtime.o`; the `-runtime` flag names another
+  file, both for building it and for linking. It has to be rebuilt
+  whenever the runtime package or the library routines change.
+- The runtime package is a module of its own, in `compiler/runtime`,
+  with no dependencies, so that test modules can import it with a
+  `replace`.
 - Imported packages are supported (`cmd/multitests`): cross-package
   calls, variables (read, written, and with `&`), methods, procedure
   values, and exported types.
@@ -243,6 +255,22 @@ pointer dereference. An example is `if a || x.isZero()`. The test is
   Go's. The TLS math routines (`crypto/bignum` and the curve code)
   should be changed to reuse at least some of their space instead of
   allocating new values in their inner loops.
+
+## Primitives
+
+The package `github.com/s48/riscv/compiler/runtime/primitives`
+declares functions that compile to primops of the same name, for code
+that works with raw memory. Addresses are `uint64`s.
+- `Load(address)` and `Store(address, value)` read and write a 64-bit
+  word.
+- `CopyWords(to, from, count)` copies words, and does nothing for a
+  count of zero.
+- `Thread()` returns the thread object's address. The runtime package
+  has constants for its fields.
+- `Trap()` stops the program with an `ebreak`.
+
+For now any package may import it. Later the ordinary primitives will
+need to be separated from the ones only the system may use.
 
 ## Back-end primops with no Go syntax
 

@@ -280,6 +280,11 @@ to be large enough for the worst single event.
     root table's bounds;
   - the collector call that clobbers every register and passes the
     frame descriptor and stack pointer.
+  - **As of step 3:** `Load`, `Store`, `CopyWords`, `Thread` and
+    `Trap`, declared in the package `runtime/primitives`. **Decision
+    (2026-12-01):** for now any package may use them; the ordinary
+    primitives will be separated from the system-only ones later.
+    `Trap` was added for errors the runtime can't recover from.
 - **No allocation in the collector.** It keeps its state in package
   variables. The compiler can enforce this by rejecting any
   allocation primop in the runtime package.
@@ -313,14 +318,57 @@ to be large enough for the worst single event.
      values. Root descriptors with no pointer offsets, and root
      addresses off by a word, were each caught by the check.
 3. The two spaces, then the raw-memory primops, and the runtime
-   package compiled into the runtime object.
+   package compiled into the runtime library.
    - **Done:** the two spaces. `_start` sets up both and the bitmap
      base, and allocation indexes the bitmap from that base.
      `checkHeap` also checks that no bit is set for either space
      except at an object's header.
+   - **Done:** the primops and the runtime package.
+     - The runtime package and `primitives` are a module of their own,
+       `compiler/runtime`, with no dependencies, so that test modules
+       can import them with a `replace`.
+     - **Decision (2026-12-01):** every program links the runtime
+       package, so nothing has to track which programs need it.
+     - **Decision (2026-12-01):** the runtime package and the assembly
+       library routines are compiled once, as a library: one object,
+       which `go run . -buildruntime` in `cmd` writes, by default to
+       `compiler/runtime/runtime.o` (the `-runtime` flag). It is rebuilt
+       by hand when either changes, and linking fails with a message
+       if it is missing. Only `_start` is still generated for each
+       program, in its own start object.
+     - The runtime package has the thread object's offsets as
+       constants, which a compiler test (`thread_test.go`) checks
+       against the compiler's, and `HeapUsed`.
+     - Tests: `primitiveOps` uses each primop and `HeapUsed`, and
+       `primitiveTrap` traps.
 4. The collector call, with its frame descriptor.
-5. The collector itself.
-6. Tests: a top-level loop alternating collections with code that
+5. Running the collector as a native Go program, so that it can be
+   tested and debugged before it runs in the emulator.
+   - Simulated primitives. The bodies of the functions in
+     `runtime/primitives/primitives.go` become a simulation, used only
+     when the collector is built natively. The compiler never compiles
+     those bodies, since it turns each call into a primop, so no build
+     tags are needed.
+     - The simulated memory is word arrays at their emulator
+       addresses.
+     - `Load`, `Store`, and `CopyWords` read and write that memory.
+     - `Thread` returns the simulated thread object's address.
+     - `Trap` panics.
+   - Heap dumps. A driver flag, such as `-dumpheap <file>`, writes the
+     memory that the collector reads after a test program has run:
+     - the thread object and the bitmap;
+     - both spaces;
+     - `.rodata`, which has the descriptors and the root table;
+     - `.data`, which has the roots' variables.
+
+     The file is a list of regions, each an address and its words. A
+     native test loads a dump into the simulated memory, runs the
+     collector, and checks the result.
+   - `checkHeap` takes a function that reads a word, instead of the
+     emulator's CPU, so that it can check simulated memory as well as
+     the emulator's.
+6. The collector itself.
+7. Tests: a top-level loop alternating collections with code that
    builds and changes structures, checking them afterwards. Cases to
    cover:
    - lists and trees;

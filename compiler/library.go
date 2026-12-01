@@ -9,11 +9,11 @@ import (
 
 // Library routines are code that primops call, such as code that needs
 // a loop, which a primop's straight-line code can't have.  Those here,
-// written in assembly, are in the runtime object (see runtimeObject),
-// with global symbols, and are called as procedures in other objects
-// are, by an auipc and a jalr that the linker fills in.  Routines
-// written in Go will be in a package whose path is runtimePackage, so
-// that all of the routines' symbols are named the same way.
+// written in assembly, are in the runtime library, after the runtime
+// package's code (see BuildRuntime), with global symbols, and are
+// called as procedures in other objects are, by an auipc and a jalr
+// that the linker fills in.  Their symbols have the runtime package's
+// prefix, like those of the package's own procedures.
 //
 // They do not use the standard calling convention.  Like a system
 // call, each has its arguments in fixed registers and changes only
@@ -25,13 +25,31 @@ type libraryRoutineT struct {
 	generate func(insts *riscvInstsT)
 }
 
-// In the order in which they appear in the runtime object.
+// In the order in which they appear in the runtime library.
 var libraryRoutines = []libraryRoutineT{
 	{"copyBytes", func(insts *riscvInstsT) { generateCopyLoop(insts, 1) }},
 	{"copyDoublewords", func(insts *riscvInstsT) { generateCopyLoop(insts, 8) }},
 	{"compareStrings", generateCompareStrings},
 	{"allocateObject", generateAllocateObject},
 	{"allocateArray", generateAllocateArray},
+}
+
+// Puts the library routines' code, which the runtime library has, in
+// .text after the code of the runtime package's procedures, listing it
+// if asked.
+func (object *objectBuilderT) writeRoutines(module *moduleT) {
+	bits := module.routines.bits()
+	for i, routine := range libraryRoutines {
+		// Each routine's code ends where the next routine's starts,
+		// except for the last routine's, which ends at the end of the
+		// code.
+		end := len(bits)
+		if i+1 < len(libraryRoutines) {
+			end = module.routineOffsets[libraryRoutines[i+1].name]
+		}
+		start := module.routineOffsets[routine.name]
+		object.writeWords(routineSymbol(routine.name), (module.instCount+start)*4, bits[start:end])
+	}
 }
 
 // The import path of the package that the library routines are in, as
@@ -134,8 +152,7 @@ const (
 // heap pointer in it; the address of the object-start bitmap and the
 // address that its first bit is for; the bounds of the other space,
 // which the collector copies into; and the bounds of the program's root
-// table (see addGcRoots).  The runtime's _start sets them (see
-// runtimeObject).
+// table (see addGcRoots).  _start sets them (see startObject).
 //
 // Every object of size zero, such as a struct{} or the data of a
 // make([]int, 0), is at threadZeroObject in the thread object.  Nothing

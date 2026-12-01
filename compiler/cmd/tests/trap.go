@@ -3,6 +3,8 @@
 
 package tests
 
+import "github.com/s48/riscv/compiler/runtime/primitives"
+
 // Tests of the run-time checks.  Each ends by trapping, after printing
 // whatever comes before the failing operation.  Their entries are in
 // compile.go's trapTests table.
@@ -87,5 +89,15 @@ func makeNegative(n int) int {
 	print(len(s))
 	t := make([]int, n)
 	print(len(t))
+	return 0
+}
+
+// n = 3 -> 3, then a trap
+func primitiveTrap(n int) int {
+	print(n)
+	if 0 < n {
+		primitives.Trap()
+	}
+	print(n + 1)
 	return 0
 }

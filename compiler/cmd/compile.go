@@ -180,6 +180,7 @@ var tests = []*testT{
 	{"methodInCondition", []uint64{5}, []uint64{1, 2, 3}, 0},
 	{"longBranches", []uint64{5}, []uint64{8031671586867412405, 0, 6085568255178243377, 12174711871120577682, 7414512084063924273, 6, 11664140551058845484}, 0},
 	{"heapObjects", []uint64{5}, []uint64{26, 234, 1, 114, 23}, 0},
+	{"primitiveOps", []uint64{5}, []uint64{24, 16, 1, 8, 52, 0, 5}, 0},
 
 	// strings.go
 	{"stringBasics", []uint64{5}, []uint64{5, 101, 111, 3, 108, 0, 0, 6, 104, 106, 101, 5, 0, 1, 2, 3, 4, 5, 6, 7, 6, 5, 8}, 0},
@@ -220,6 +221,7 @@ var trapTests = []*testT{
 	{"sliceHighTooBig", []uint64{3}, []uint64{2}, 0},
 	{"sliceLowAfterHigh", []uint64{2}, []uint64{1}, 0},
 	{"makeNegative", []uint64{uint64(-1 & 0xFFFFFFFFFFFFFFFF)}, []uint64{0}, 0},
+	{"primitiveTrap", []uint64{3}, []uint64{3}, 0},
 }
 
 // Tests of programs that must fail to compile, most of them in error.go.  Each test
@@ -241,9 +243,15 @@ var gdbServer = flag.Bool("gdb", false, "Run GDB server.")
 var testCase = flag.String("test", "", "Test to run.")
 var writeObjectFile = flag.Bool("objectfile", false,
 	"Write the linked executable, as <test>.elf (-objdir keeps the objects).")
+var buildRuntime = flag.Bool("buildruntime", false,
+	"Compile the runtime library, to the -runtime file, and exit.")
 
 func main() {
 	flag.Parse()
+	if *buildRuntime {
+		compiler.BuildRuntime()
+		return
+	}
 	if *testCase != "" {
 		var theTest *testT
 		for _, test := range slices.Concat(tests, trapTests, varTests, multiTests, bugTests) {

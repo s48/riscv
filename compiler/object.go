@@ -23,7 +23,8 @@ import (
 )
 
 // A module is compiled to a relocatable ELF object, which a standard
-// linker, GNU ld, links with the runtime object to make an executable.
+// linker, GNU ld, links with the start object and the runtime library
+// to make an executable.
 //
 // Jumps and code addresses within the module's .text are filled in here,
 // as the linker does not change them without relaxation, which nothing
@@ -235,10 +236,14 @@ func (object *objectBuilderT) makeLabels(module *moduleT) {
 }
 
 // Puts the code of 'module', from its code blocks and method entry
-// points, in .text, with DWARF line information for it, listing it if
-// asked.
+// points, and then its library routines, if it has them, in .text, with
+// DWARF line information for it, listing it if asked.
 func (object *objectBuilderT) writeText(module *moduleT) {
-	object.makeText(module.instCount)
+	routineCount := 0
+	if module.routines != nil {
+		routineCount = len(module.routines.instructions)
+	}
+	object.makeText(module.instCount + routineCount)
 	for k, block := range module.codeBlocks {
 		if module.entryBlocks.Contains(k) {
 			at := (module.blockOffsets[k] - methodEntrySize) * 4
@@ -251,6 +256,9 @@ func (object *objectBuilderT) writeText(module *moduleT) {
 		for _, insts := range block.Instructions {
 			at = object.writeInsts(module, insts, at)
 		}
+	}
+	if module.routines != nil {
+		object.writeRoutines(module)
 	}
 	object.addLineInfo()
 }
@@ -347,6 +355,20 @@ func (object *objectBuilderT) addModuleSymbols(module *moduleT) {
 			Type:    elf.STT_FUNC,
 		})
 	}
+	for _, routine := range libraryRoutines {
+		if module.routines == nil {
+			break
+		}
+		symbol := routineSymbol(routine.name)
+		delete(object.externals, symbol) // a call from the runtime package
+		object.contents.AddSymbol(&emulator.ObjectSymbolT{
+			Name:    symbol,
+			Section: emulator.TextSection,
+			Value:   uint64(module.instCount+module.routineOffsets[routine.name]) * 4,
+			Global:  true,
+			Type:    elf.STT_FUNC,
+		})
+	}
 	for _, name := range slices.Sorted(maps.Keys(object.externals)) {
 		object.contents.AddSymbol(&emulator.ObjectSymbolT{
 			Name:    name,
@@ -429,9 +451,9 @@ func pathToPrefix(path string) string {
 	return result.String()
 }
 
-// Writes the packages' objects and the runtime, whose _start calls
-// 'entry', links them with GNU ld, and returns a CPU with the executable
-// loaded.  The objects and the executable are in a temporary directory,
+// Writes the packages' objects and the start object, whose _start calls
+// 'entry', links them and the runtime library with GNU ld, and returns a
+// CPU with the executable loaded.  The objects and the executable are in a temporary directory,
 // or in the -objdir directory, and the executable is copied to
 // 'executableName' if that is not empty.
 func link(objects []*emulator.ObjectT, entry string, executableName string) *emulator.CpuT {
@@ -449,12 +471,16 @@ func link(objects []*emulator.ObjectT, entry string, executableName string) *emu
 		defer os.RemoveAll(temp)
 		dir = temp
 	}
-	runtimeFile := filepath.Join(dir, "runtime.o")
+	_, err := os.Stat(*runtimeLibrary)
+	if err != nil {
+		panicf("the runtime library is missing (the driver's -buildruntime makes it): %s", err)
+	}
+	startFile := filepath.Join(dir, "start.o")
 	scriptFile := filepath.Join(dir, "link.ld")
 	executable := filepath.Join(dir, "program")
-	files := []string{runtimeFile}
+	files := []string{startFile, *runtimeLibrary}
 	for _, err := range []error{
-		emulator.WriteElfObject(runtimeObject(entry), runtimeFile),
+		emulator.WriteElfObject(startObject(entry), startFile),
 		os.WriteFile(scriptFile, []byte(linkerScript), 0644),
 	} {
 		if err != nil {
@@ -533,16 +559,16 @@ const (
 	bitmapSize   = 2 * spaceSize / 64
 )
 
-// The runtime: _start initializes the thread object, including the
-// heap's spaces, the bitmap, and the root table's bounds (see
-// library.go), calls the packages' initialization procedures, in .init_array, calls the entry point, the
-// symbol 'entry', and exits with the value that it returns, in a0.  The
-// entry point's arguments, in a1-a7, are saved on the stack while the
+// The start object, which has only _start.  _start initializes the
+// thread object, including the heap's spaces, the bitmap, and the root
+// table's bounds (see library.go), calls the packages' initialization
+// procedures, in .init_array, calls the entry point, the symbol
+// 'entry', and exits with the value that it returns, in a0.  The entry
+// point's arguments, in a1-a7, are saved on the stack while the
 // initialization procedures run, which are ordinary procedures, so s1
 // and s2, which hold the place in .init_array, are preserved by them.
-// Each is passed zero as its closure.  The library routines follow
-// _start.
-func runtimeObject(entry string) *emulator.ObjectT {
+// Each is passed zero as its closure.
+func startObject(entry string) *emulator.ObjectT {
 	insts := &riscvInstsT{}
 	object := &emulator.ObjectT{
 		Symbols: []*emulator.ObjectSymbolT{
@@ -620,16 +646,6 @@ func runtimeObject(entry string) *emulator.ObjectT {
 	insts.jFormat(0, rReturn, 0x6f)       // jal ra, entry
 	insts.iFormat(93, r0, 0, rArg7, 0x13) // li a7, 93: exit with the value in a0
 	insts.iFormat(0, r0, 0, r0, 0x73)     // ecall
-	for _, routine := range libraryRoutines {
-		object.AddSymbol(&emulator.ObjectSymbolT{
-			Name:    routineSymbol(routine.name),
-			Section: emulator.TextSection,
-			Value:   uint64(len(insts.instructions) * 4),
-			Global:  true,
-			Type:    elf.STT_FUNC,
-		})
-		routine.generate(insts)
-	}
 	object.Text = make([]byte, len(insts.instructions)*4)
 	for i, bits := range insts.bits() {
 		binary.LittleEndian.PutUint32(object.Text[i*4:], bits)

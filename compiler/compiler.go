@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"go/token"
 	"go/types"
+	"path/filepath"
+	goruntime "runtime"
 	"slices"
 	"strings"
 
@@ -47,7 +49,22 @@ type moduleT struct {
 	entryBlocks  util.SetT[int]         // the first blocks of methods
 	instCount    int
 
+	// The library routines' code, which follows the procedures', and
+	// each one's offset in it, in instructions.  Only the runtime
+	// library has them.
+	routines       *riscvInstsT
+	routineOffsets map[string]int
+
 	object *emulator.ObjectT // the output
+}
+
+func makeModule() *moduleT {
+	return &moduleT{
+		debug:       parseDebugPhases(),
+		generator:   makeCodeGenerator(),
+		procOffsets: map[*cps.CallNodeT]int{},
+		entryBlocks: util.NewSet[int](),
+	}
 }
 
 // Compiles the package in 'sourceDir', whose entry point is the function
@@ -64,9 +81,12 @@ func CompileModule(
 	main := compilePackage(sourceDir, entryPointName)
 	modules := []*moduleT{main}
 	// The imported packages, which are compiled separately, each with
-	// all of its procedures.
+	// all of its procedures.  The runtime package is in the runtime
+	// library, which every program links.
 	for _, pkg := range main.frontEnd.Packages[1:] {
-		modules = append(modules, compilePackage(pkg.BuildPackage.Dir, ""))
+		if pkg.PackagePath != runtimePackage {
+			modules = append(modules, compilePackage(pkg.BuildPackage.Dir, ""))
+		}
 	}
 	// In order of import path, so that packages of the same import
 	// height are initialized in that order, as Go does.
@@ -88,17 +108,50 @@ func CompileModule(
 	return cpu, inputs, main.instCount
 }
 
+// The runtime library, which every program is linked with: the runtime
+// package and the library routines, in one object, which BuildRuntime
+// writes.  It is compiled once, not with each program, and has to be
+// built again when the runtime package or the library routines change.
+var runtimeLibrary = flag.String("runtime", filepath.Join(runtimeSourceDir(), "runtime.o"),
+	"The runtime library, which BuildRuntime (the driver's -buildruntime) writes.")
+
+// The runtime package's directory, runtime, next to this file.
+func runtimeSourceDir() string {
+	_, file, _, ok := goruntime.Caller(0)
+	if !ok {
+		panic("can't find the compiler's source directory")
+	}
+	return filepath.Join(filepath.Dir(file), "runtime")
+}
+
+// Compiles the runtime package, adds the library routines to its object,
+// and writes it to the -runtime file.
+func BuildRuntime() {
+	module := makeModule()
+	module.convert(runtimeSourceDir(), "")
+	if module.packagePath != runtimePackage {
+		panicf("the package in %s is %s, not %s", runtimeSourceDir(), module.packagePath, runtimePackage)
+	}
+	module.generateProcs()
+	module.routines = &riscvInstsT{}
+	module.routineOffsets = map[string]int{}
+	for _, routine := range libraryRoutines {
+		module.routineOffsets[routine.name] = len(module.routines.instructions)
+		routine.generate(module.routines)
+	}
+	module.object = buildObject(module)
+	err := emulator.WriteElfObject(module.object, *runtimeLibrary)
+	if err != nil {
+		panicf("writing the runtime library: %s", err)
+	}
+}
+
 // Compiles the package in 'sourceDir' to an object.  If 'entryPointName'
 // is not empty the package is a program's main one, whose procedures are
 // those that the function 'entryPointName' needs.  Otherwise they are all
 // of the package's functions, which other packages may call.
 func compilePackage(sourceDir string, entryPointName string) *moduleT {
-	module := &moduleT{
-		debug:       parseDebugPhases(),
-		generator:   makeCodeGenerator(),
-		procOffsets: map[*cps.CallNodeT]int{},
-		entryBlocks: util.NewSet[int](),
-	}
+	module := makeModule()
 	module.convert(sourceDir, entryPointName)
 	module.generateProcs()
 	module.object = buildObject(module)
@@ -108,7 +161,7 @@ func compilePackage(sourceDir string, entryPointName string) *moduleT {
 // Loads, type checks, and converts the module's procedures, and
 // simplifies them.
 func (module *moduleT) convert(sourceDir string, entryPointName string) {
-	frontEnd := front.MakeFrontEnd([]string{"github.com/s48/riscv/compiler/primitives"}, nil)
+	frontEnd := front.MakeFrontEnd([]string{primitivesPackage}, nil)
 	module.frontEnd = frontEnd
 	frontEnd.LoadPackage(sourceDir)
 	frontEnd.ParseAndTypeCheck()
