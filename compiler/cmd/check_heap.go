@@ -29,9 +29,9 @@ type heapObjectT struct {
 // checkHeap checks the heap and the roots of a program that has run in
 // 'cpu'.
 //
-// Each object, from the start of the heap to the heap pointer, must have
-// a well-formed descriptor, and its bit, and no other, must be set in
-// the bitmap.  Each root-table entry must have a well-formed descriptor
+// Each object, from the start of the current space to the heap
+// pointer, must have a well-formed descriptor, and its bit must be set
+// in the bitmap.  No other bit for either space may be set.  Each root-table entry must have a well-formed descriptor
 // and the address of a variable outside the heap.
 //
 // In both, each word that the descriptor lists must be zero or an
@@ -45,14 +45,18 @@ func checkHeap(cpu *emulator.CpuT) error {
 	thread := cpu.Registers[compiler.ThreadRegister]
 	heapBase := read(thread + compiler.ThreadHeapBase)
 	heapPointer := read(thread + compiler.ThreadHeapPointer)
+	heapLimit := read(thread + compiler.ThreadHeapLimit)
 	bitmap := read(thread + compiler.ThreadBitmap)
+	bitmapBase := read(thread + compiler.ThreadBitmapBase)
+	otherBase := read(thread + compiler.ThreadOtherBase)
+	otherLimit := read(thread + compiler.ThreadOtherLimit)
 	rootsStart := read(thread + compiler.ThreadRootsStart)
 	rootsEnd := read(thread + compiler.ThreadRootsEnd)
 	if heapBase == 0 {
 		return nil // the program never set up its heap
 	}
 	isBitSet := func(address uint64) bool {
-		index := (address - heapBase) / 8
+		index := (address - bitmapBase) / 8
 		return read(bitmap+index/64*8)>>(index%64)&1 != 0
 	}
 
@@ -83,6 +87,7 @@ func checkHeap(cpu *emulator.CpuT) error {
 	}
 
 	objects := []*heapObjectT{}
+	starts := map[uint64]bool{} // the objects' headers
 	for at := heapBase; at < heapPointer; {
 		object := &heapObjectT{name: fmt.Sprintf("object at %X", at), descriptor: read(at)}
 		err := readDescriptor(object)
@@ -104,13 +109,16 @@ func checkHeap(cpu *emulator.CpuT) error {
 		if !isBitSet(at) {
 			return fmt.Errorf("object at %X: its bitmap bit is not set", at)
 		}
-		for address := at + 8; address < object.dataEnd; address += 8 {
-			if isBitSet(address) {
-				return fmt.Errorf("object at %X: the bitmap bit for %X, inside it, is set", at, address)
+		objects = append(objects, object)
+		starts[at] = true
+		at = object.dataEnd
+	}
+	for _, space := range [][2]uint64{{heapBase, heapLimit}, {otherBase, otherLimit}} {
+		for address := space[0]; address < space[1]; address += 8 {
+			if isBitSet(address) && !starts[address] {
+				return fmt.Errorf("the bitmap bit for %X, which is not an object's header, is set", address)
 			}
 		}
-		objects = append(objects, object)
-		at = object.dataEnd
 	}
 
 	if rootsStart == 0 || rootsEnd < rootsStart || (rootsEnd-rootsStart)%16 != 0 {

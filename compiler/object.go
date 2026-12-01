@@ -494,10 +494,10 @@ func link(objects []*emulator.ObjectT, entry string, executableName string) *emu
 // read-only data: the heap objects' descriptors, and then the modules'
 // root tables, collected into one between __gcroots_start and
 // __gcroots_end.  The data is on the page after them, as it is a
-// separate segment.  The packages' .init_array
-// entries follow the data, sorted by their priorities.  The thread
-// object, and the heap after it, are in the emulator's block at
-// MemoryStart+0x50000.
+// separate segment.  The packages' .init_array entries follow the data,
+// sorted by their priorities.  The thread object is at the start of the
+// emulator's block at MemoryStart+0x50000, and the heap's two spaces
+// are in the blocks after it (see spaceSize).
 const linkerScript = `
 ENTRY(_start)
 SECTIONS
@@ -522,18 +522,20 @@ SECTIONS
 }
 `
 
-// The emulator's block for the thread object, the heap, and the
-// bitmap: the thread object at its start, the bitmap at its end, and
-// the heap between them.
+// The thread object, with the object-start bitmap after it, is at the
+// start of an emulator block, and the heap's two spaces, each
+// spaceSize bytes, follow that block, space 0 and then space 1.  The
+// program allocates from space 0 first.  The bitmap has a bit for each
+// 8 bytes of both spaces, and its first bit is for the start of space 0.
 const (
-	heapBlockSize = 0x10000
-	bitmapSize    = heapBlockSize / 64 // enough for the whole block
+	spacesOffset = 0x10000 // from the thread object to space 0
+	spaceSize    = 0x10000
+	bitmapSize   = 2 * spaceSize / 64
 )
 
-// The runtime: _start initializes the thread object, including the root
-// table's bounds, the heap, and the object-start bitmap, which fill the thread object's 64KB block, with
-// the bitmap at its end (see library.go), calls the packages'
-// initialization procedures, in .init_array, calls the entry point, the
+// The runtime: _start initializes the thread object, including the
+// heap's spaces, the bitmap, and the root table's bounds (see
+// library.go), calls the packages' initialization procedures, in .init_array, calls the entry point, the
 // symbol 'entry', and exits with the value that it returns, in a0.  The
 // entry point's arguments, in a1-a7, are saved on the stack while the
 // initialization procedures run, which are ordinary procedures, so s1
@@ -563,15 +565,24 @@ func runtimeObject(entry string) *emulator.ObjectT {
 		insts.auipc(0, dest)
 		insts.addImm(dest, dest, 0)
 	}
+	if spacesOffset < threadSize+bitmapSize {
+		panic("the thread object and the bitmap overlap the heap")
+	}
 	loadAddress("__thread", rThread)
-	insts.addImm(rThread, rTemp, threadSize) // the heap starts after the thread object
+	insts.addImm(rThread, rTemp, threadSize) // the bitmap follows the thread object
+	insts.store(rTemp, rThread, ThreadBitmap)
+	insts.lui(spacesOffset>>12, rTemp)
+	insts.rFormat(0, rThread, rTemp, 0, rTemp, 0x33) // add: space 0
 	insts.store(rTemp, rThread, ThreadHeapBase)
 	insts.store(rTemp, rThread, ThreadHeapPointer)
-	insts.lui(heapBlockSize>>12, rTemp)
-	insts.rFormat(0, rThread, rTemp, 0, rTemp, 0x33) // add
-	insts.addImm(rTemp, rTemp, -bitmapSize)          // the bitmap ends the block
-	insts.store(rTemp, rThread, threadHeapLimit)
-	insts.store(rTemp, rThread, ThreadBitmap)
+	insts.store(rTemp, rThread, ThreadBitmapBase)
+	size := reg(6) // t1
+	insts.lui(spaceSize>>12, size)
+	insts.rFormat(0, size, rTemp, 0, rTemp, 0x33) // add: space 1
+	insts.store(rTemp, rThread, ThreadHeapLimit)
+	insts.store(rTemp, rThread, ThreadOtherBase)
+	insts.rFormat(0, size, rTemp, 0, rTemp, 0x33) // add: the end of space 1
+	insts.store(rTemp, rThread, ThreadOtherLimit)
 	loadAddress("__gcroots_start", rTemp)
 	insts.store(rTemp, rThread, ThreadRootsStart)
 	loadAddress("__gcroots_end", rTemp)

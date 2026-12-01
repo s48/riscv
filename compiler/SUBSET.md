@@ -234,9 +234,9 @@ pointer dereference. An example is `if a || x.isZero()`. The test is
   collector (see `GC_DESIGN.md`). Each module also has a table of its
   package variables that can hold heap addresses, the collector's
   roots.
-- There is no garbage collector yet. Allocation bumps a pointer in a
-  64 KB emulator block, shared with the thread object, and running
-  out traps (`heapOverflow`). Every aggregate (array, struct, slice
+- There is no garbage collector yet. The heap has two 64 KB spaces,
+  for the collector, and allocation bumps a pointer in the first one.
+  Running out traps (`heapOverflow`). Every aggregate (array, struct, slice
   header, closure) is heap-allocated, so long loops that make new
   values run out of memory.
 - A garbage collector is planned, but it will be much simpler than

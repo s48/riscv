@@ -256,12 +256,21 @@ to be large enough for the worst single event.
   bitmap's address and the heap base that bit indexes count from, set
   up by `_start`. Allocation reads the bitmap fields as it reads the
   heap pointer and limit.
-  - **As of step 2:** the thread object is heap base (0), heap
-    pointer (8), limit (16), zero-size object (24), bitmap address
-    (32), and the root table's start (40) and end (48). It sits at the start of the emulator's 64 KB block, and the
-    bitmap takes the block's last 1 KB. The heap is between them, so
-    it is 1 KB smaller than before. Both semispaces and the bitmap are
-    outside the area the program allocates from.
+  - **As of step 3:** the thread object is:
+    - the current space's start (0), the heap pointer (8), and the
+      current space's end (16);
+    - the zero-size object (24);
+    - the bitmap's address (32), and the address its first bit is
+      for (40);
+    - the other space's start (48) and end (56);
+    - the root table's start (64) and end (72).
+  - **Memory, as of step 3:** the thread object, with the bitmap right
+    after it, is at the start of the emulator block at 0x80050000.
+    The two spaces, 64 KB each (`spaceSize` in `object.go`), are the
+    next two blocks, space 0 at 0x80060000 and space 1 at
+    0x80070000. The program allocates from space 0 first. The bitmap
+    covers both spaces, 2 KB, and its first bit is for space 0's
+    start, whichever space is current.
 - **Primops,** usable only by the runtime package
   (`github.com/s48/riscv/compiler/runtime`, already reserved for
   routines written in Go):
@@ -303,8 +312,12 @@ to be large enough for the worst single event.
    - The test `rootVars` gives package variables of every kind heap
      values. Root descriptors with no pointer offsets, and root
      addresses off by a word, were each caught by the check.
-3. The raw-memory primops, and the runtime package compiled into the
-   runtime object.
+3. The two spaces, then the raw-memory primops, and the runtime
+   package compiled into the runtime object.
+   - **Done:** the two spaces. `_start` sets up both and the bitmap
+     base, and allocation indexes the bitmap from that base.
+     `checkHeap` also checks that no bit is set for either space
+     except at an object's header.
 4. The collector call, with its frame descriptor.
 5. The collector itself.
 6. Tests: a top-level loop alternating collections with code that
@@ -321,9 +334,6 @@ to be large enough for the worst single event.
 
    A stress mode would make the emulator's heap small enough that every
    iteration collects.
-
-The emulator's 64 KB heap block will need to grow to hold two
-semispaces and the bitmap.
 
 ## Decisions
 

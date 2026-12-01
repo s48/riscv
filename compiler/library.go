@@ -129,10 +129,13 @@ const (
 	ArrayHeaderSize  = 16 // a made array's header
 )
 
-// The thread object, pointed to by rThread, holds the start of the
-// heap, the heap pointer, the heap limit, the address of the
-// object-start bitmap, and the bounds of the program's root table (see
-// addGcRoots).  The runtime's _start sets them (see runtimeObject).
+// The thread object, pointed to by rThread, holds the bounds of the
+// space that the program allocates from, the current space, and the
+// heap pointer in it; the address of the object-start bitmap and the
+// address that its first bit is for; the bounds of the other space,
+// which the collector copies into; and the bounds of the program's root
+// table (see addGcRoots).  The runtime's _start sets them (see
+// runtimeObject).
 //
 // Every object of size zero, such as a struct{} or the data of a
 // make([]int, 0), is at threadZeroObject in the thread object.  Nothing
@@ -141,14 +144,17 @@ const (
 // collector would take a pointer to it as a pointer to that object.  Go
 // also uses a single shared location.
 const (
-	ThreadHeapBase    = 0
+	ThreadHeapBase    = 0 // the start of the current space
 	ThreadHeapPointer = 8
-	threadHeapLimit   = 16
+	ThreadHeapLimit   = 16 // the end of the current space
 	threadZeroObject  = 24
 	ThreadBitmap      = 32
-	ThreadRootsStart  = 40
-	ThreadRootsEnd    = 48
-	threadSize        = 56
+	ThreadBitmapBase  = 40 // the address that the bitmap's first bit is for
+	ThreadOtherBase   = 48 // the start of the other space
+	ThreadOtherLimit  = 56 // the end of the other space
+	ThreadRootsStart  = 64
+	ThreadRootsEnd    = 72
+	threadSize        = 80
 )
 
 // Allocate 'size' bytes of data with the descriptor 'descriptor',
@@ -194,7 +200,7 @@ func generateAllocateObject(insts *riscvInstsT) {
 	insts.load(rThread, ThreadHeapPointer, start)
 	insts.rFormat(0, size, start, 0, next, 0x33) // add
 	insts.addImm(next, next, ObjectHeaderSize)
-	insts.load(rThread, threadHeapLimit, limit)
+	insts.load(rThread, ThreadHeapLimit, limit)
 	insts.branch(7, limit, next, 8) // bgeu: skip the ebreak if limit >= next
 	insts.trap()
 	insts.store(next, rThread, ThreadHeapPointer)
@@ -213,7 +219,7 @@ func generateAllocateArray(insts *riscvInstsT) {
 	insts.load(rThread, ThreadHeapPointer, start)
 	insts.rFormat(0, size, start, 0, next, 0x33) // add
 	insts.addImm(next, next, ArrayHeaderSize)
-	insts.load(rThread, threadHeapLimit, size) // the size is no longer needed
+	insts.load(rThread, ThreadHeapLimit, size) // the size is no longer needed
 	insts.branch(7, size, next, 8)             // bgeu: skip the ebreak if limit >= next
 	insts.trap()
 	insts.store(next, rThread, ThreadHeapPointer)
@@ -228,7 +234,7 @@ func generateAllocateArray(insts *riscvInstsT) {
 // a1-a3.
 func generateSetStartBit(insts *riscvInstsT, start any) {
 	index, word, mask := reg(13), reg(12), reg(11)
-	insts.load(rThread, ThreadHeapBase, index)
+	insts.load(rThread, ThreadBitmapBase, index)
 	insts.rFormat(0x20, index, start, 0, index, 0x33) // sub: the offset in the heap
 	insts.iFormat(3, index, 5, index, 0x13)           // srli: the bit's index
 	insts.iFormat(6, index, 5, word, 0x13)            // srli: its word's index
