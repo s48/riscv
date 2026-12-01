@@ -55,6 +55,8 @@ var (
 	toLimit     uint64
 	bitmap      uint64
 	bitmapBase  uint64 // the address that the bitmap's first bit is for
+	// The bitmap word with the bit for fromBase.
+	fromBitmapWord uint64
 )
 
 // Collect copies the objects that the roots reach to the other space,
@@ -69,6 +71,7 @@ func Collect() {
 	toLimit = primitives.Load(thread + ThreadOtherLimit)
 	bitmap = primitives.Load(thread + ThreadBitmap)
 	bitmapBase = primitives.Load(thread + ThreadBitmapBase)
+	fromBitmapWord = bitmapWord(fromBase)
 
 	rootsEnd := primitives.Load(thread + ThreadRootsEnd)
 	for entry := primitives.Load(thread + ThreadRootsStart); entry < rootsEnd; entry += 16 {
@@ -169,16 +172,21 @@ func copyObject(start uint64, descriptor uint64) uint64 {
 func objectStart(value uint64) uint64 {
 	index := (value - 8 - bitmapBase) / 8 // the highest possible start's bit
 	word := bitmap + index/64*8
-	bits := primitives.Load(word) & (^uint64(0) >> (63 - index%64))
-	first := bitmapWord(fromBase)
+	// The search starts at the highest possible start's bit, as the
+	// higher ones are masked off, and then at the top of each earlier
+	// word.  A value usually refers to the start of its object's data,
+	// in which case the first bit tried is the object's, or, for a made
+	// array, with its two-word header, the second one.
+	bit := index % 64
+	bits := primitives.Load(word) & (^uint64(0) >> (63 - bit))
 	for bits == 0 {
-		if word == first {
+		if word == fromBitmapWord {
 			primitives.Trap() // no object starts below 'value'
 		}
 		word -= 8
 		bits = primitives.Load(word)
+		bit = 63
 	}
-	bit := uint64(63)
 	for bits>>bit == 0 {
 		bit--
 	}

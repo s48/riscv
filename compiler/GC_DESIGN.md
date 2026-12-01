@@ -501,6 +501,26 @@ to be large enough for the worst single event.
        emulator: `collectStress` went from 32.5 million to 31.1
        million, and `collectLoop` from 200,305 to 184,592. Zeroing and
        copying are a small part of the cost.
+   - **Profiling** (2026-12-01) found that `objectStart`'s search for
+     the highest set bit started at bit 63 every time. On average it
+     took 33 steps per forwarded pointer, a third of all of
+     `collectStress`'s instructions. The masked-off higher bits can't be
+     set, so the search now starts at the highest possible start's bit.
+     It restarts at bit 63 only when it moves to an earlier word, which
+     is rare. `bitmapWord(fromBase)`, which was recomputed for every
+     pointer, is computed once per collection. Measured in a scratch
+     copy, `collectStress` went from 31.1 million instructions to 19.8
+     million.
+     - Faults put into the new code were each caught by the tests:
+       not restarting at bit 63, and starting one bit too low.
+     - **Decision (2026-12-01):** further efficiency work waits for a
+       more accurate emulator or real hardware. Profiling also showed
+       code-generation costs:
+       - constants loaded into registers instead of used as
+         immediates or the zero register, 12% of instructions;
+       - `mul` and `divu` by powers of two;
+       - package variable reads taking three instructions;
+       - calls to tiny procedures.
 
 ## Decisions
 
