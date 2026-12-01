@@ -431,7 +431,7 @@ to be large enough for the worst single event.
      the pointer itself rather than strictly below it. The last was
      caught only by `collectBasics` in the emulator: in the native run
      the garbage after the array is already gone.
-7. Tests: a top-level loop alternating collections with code that
+7. **Done.** Tests: a top-level loop alternating collections with code that
    builds and changes structures, checking them afterwards. Cases to
    cover:
    - lists and trees;
@@ -444,14 +444,41 @@ to be large enough for the worst single event.
 
    The tests' main code saves all of its live values in package
    variables before each collection (decision 10).
-8. A primitive for zeroing large blocks of memory. After each
-   collection the collector zeroes the old space's allocated part and
-   clears its bitmap words, a word at a time, which is expensive. The
-   primitive's loop can be unrolled even where the hardware has no
-   support for zeroing blocks.
 
    A stress mode would make the emulator's heap small enough that every
    iteration collects.
+   - **As done** (`cmd/tests/gc_loop.go`): `collectLoop` runs the loop.
+     - Each iteration has three parts. `loopBuild` builds and changes
+       the structures, and its locals are dead by the time the loop
+       calls `runtime.Collect`. Then `loopCheck` checks them, using
+       only package variables.
+     - It covers every case above, plus garbage in every iteration
+       and a slice just past an array's end, with garbage after the
+       array.
+     - It counts failed checks, and reports the first one and its
+       iteration. It also prints the final list and tree sums and the
+       string's bytes, which were computed by running the same code
+       natively without collections.
+   - Instead of a smaller heap, the stress test `collectStress` runs
+     300 iterations. That allocates several times a space's size, so
+     with the collection left out it runs out of heap.
+   - Faults put into the emulator's collector were each caught by
+     both tests:
+     - no roots, or no zeroing: the program follows a bad pointer;
+     - ignoring forwarding pointers, or dropping a pointer's offset:
+       wrong output;
+     - searching the bitmap from the pointer itself: the native
+       comparison finds a garbage object copied.
+8. Fast primitives for zeroing and copying large blocks of memory.
+   - Zeroing: after each collection the collector zeroes the old
+     space's allocated part and clears its bitmap words, a word at a
+     time, which is expensive.
+   - Copying: `CopyWords`, which the collector uses to copy each
+     object, calls the `copyDoublewords` routine, which copies one
+     word per loop iteration.
+
+   Both loops can be unrolled even where the hardware has no support
+   for block operations.
 
 ## Decisions
 
