@@ -1,0 +1,132 @@
+# Compiler improvements
+
+Possible improvements to the code that the compiler produces, both in
+code generation and in simplification. Started on 2026-12-01.
+
+None of these are planned yet:
+
+- **Wait for TLS:** they are to be done once the TLS code is running,
+  as it will give much better data about what matters than the tests
+  do.
+- **Wait for timing:** the emulator counts instructions but doesn't
+  model timing. Work whose value depends on timing waits for a more
+  accurate emulator or real hardware.
+
+Each item says where it was seen.
+
+## How the data was gathered
+
+The profile behind the numbers here came from a temporary change in a
+scratch copy, not from anything in the repository:
+- the emulator counted executions of each PC;
+- the driver wrote the counts to a file;
+- a script mapped them to symbols with `riscv64-unknown-elf-nm` and to
+  opcodes with `objdump`.
+
+The program was `collectStress`, after the collector's bitmap-search
+fix, at 19.8 million instructions. A `-profile` flag in the driver
+would make this repeatable on the TLS code.
+
+## Code generation
+
+- **Constant operands.** A constant operand is loaded into a register
+  with `li` even where an immediate form exists (`addi`, `andi`,
+  `ori`, `xori`, `slli`, `srli`, `slti`, `sltiu`). A zero is loaded
+  even where the zero register would do.
+  - In the collector, `bit--` became `li t1,-1; add`, and `x != 0`
+    became `li t1,0; bne`.
+  - `li` was 12% of `collectStress`'s executed instructions, and
+    `li rd,0` was 4.8%.
+  - Also seen in `args40`'s listing on 2026-11-29: no `addi` for adding
+    a constant.
+- **Multiplying and dividing by powers of two.** These compile to `mul`
+  and `divu`, which were 5.6% of `collectStress`'s instructions, where
+  shifts would do (and `andi` for `%` with an unsigned operand).
+  - `bitmapWord`'s `/8/64*8` is three of them.
+  - On real hardware `divu` takes many cycles, so instruction counts
+    understate the cost.
+- **Package variable reads and writes** are `auipc`, `addi`, then the
+  load or store, three instructions. With the `R_RISCV_PCREL_LO12_I`
+  or `_S` relocation on the load or store itself they would be two.
+  `auipc` was 5% of `collectStress`'s instructions.
+- **The return address is not an allocated register.** A procedure that
+  uses its continuation after a call, and some that make no calls,
+  move it out of `ra` and back (`mv t1,ra ... mv ra,t1`).
+  - An experiment on 2026-11-29 added `ra` to the allocated registers.
+    It saved two instructions in each counted test and four in
+    `args40`.
+  - `ra` should come last among the caller-saved registers, or it
+    becomes a general temporary that competes with the continuation.
+- **Small literals** shared within a lambda (`makeVarsForLiterals`)
+  stay live in callee-saved registers across calls, instead of being
+  loaded where they are used (seen in `args40`).
+- **Move-only `convertInt` calls** remain, as their output has a
+  different type. One idea is a register use that carries the input's
+  live range through to the output, which would remove the move.
+- **Register pressure.** All the stack arguments of a call are in
+  registers at once around it, which spills when there are many.
+  `args40` is 438 instructions. Storing and loading near each value's
+  definition and use took it to 354, but that isn't a general
+  approach. The real fix is a pass just before register allocation
+  that reorders calls to reduce pressure.
+- **The block-copy routines** (`copyDoublewords`, `zeroDoublewords`)
+  move each word through `t0` alone, so that call sites clobber
+  nothing more than before. On real hardware, loading several words
+  into separate registers would let the loads overlap, at the cost of
+  more clobbered registers at every copy.
+  - In `collectStress` most copies were of objects smaller than eight
+    words, so they ran the one-word loop.
+
+## Simplification
+
+- **Inlining small procedures.** Today a package procedure is inlined
+  only if it is unexported and called once. The collector's
+  `bitmapWord`, `dataSize` and `objectData` are each a few
+  instructions but are called. `jal` and `jalr` were 8% of
+  `collectStress`'s instructions.
+- **Constant folding:** `1*x` is not folded (seen in `args40`).
+- **Recursive local procedures** (`var f func...` followed by
+  `f = func...`) work through cells and indirect calls. A simplifier
+  rewrite could turn a group of once-assigned procedure cells into a
+  `letrec`, making the calls direct. Closure conversion would then
+  need a shared closure record for each group.
+- **Copy elimination.** This is about the `copyAggregate` calls that
+  implement Go's value semantics for aggregates. Assigning an array or
+  struct value, or binding one to a variable, copies it into the
+  destination's own object.
+  - `cps.RemoveFreshCopies` (transform's `cps/fresh_copy.go`) removes
+    such a copy when the source is newly made and nothing uses it
+    afterwards. The usual case is a composite literal bound to a
+    variable, which then uses the literal's object. It handles
+    literals and inlined procedures' results.
+  - Copies that are still made, because that check can't show they're
+    safe to remove:
+    - copies in `for` loops, and of values made outside a loop;
+    - the results of procedures that are not inlined;
+    - parameters, including read-only ones, which needn't be copied
+      at all, with care for aliasing such as `f(a, &a)`.
+  - Removing these needs flow and aliasing analysis: showing that the
+    source isn't used again, and that nothing else points to it.
+- **Static closures.** A procedure with no free variables that is used
+  as a value gets a new one-word closure on the heap at each use. A
+  static closure would need static data that holds code addresses,
+  with relocations. It is planned with separate compilation, as is
+  hoisting procedures with no free variables to the top level.
+- **Heap allocation of aggregates** (`TLS_GAPS.md`, "The compiler
+  route"; not decided):
+  - escape analysis, and stack allocation for aggregates that don't
+    escape;
+  - caller-provided space for aggregate results;
+  - slice headers in frame slots or registers rather than heap records.
+
+  Every aggregate is on the heap now, as an aggregate's value is its
+  address. That is an implementation choice, not something the Go spec
+  requires.
+
+  Escape analysis is separate from copy elimination. It asks whether an
+  object can outlive the procedure that makes it. If it can't, the
+  object can live in the frame instead of the heap. It removes heap
+  allocations, not copies. The two are related, as both depend on
+  knowing what can point to an aggregate. Not copying read-only
+  parameters, which is listed under copy elimination, is where they
+  meet.
