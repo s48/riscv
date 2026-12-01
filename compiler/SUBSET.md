@@ -163,11 +163,14 @@ records, and strings are `{data, len}` records.
 - Between integer types, including named integer types.
 - `string(b)` and `[]byte(s)` copy the bytes. `string(rune)` works.
   *(probe)* A string can be converted to another string type.
+- `T(nil)`, such as `[]byte(nil)`, is the nil of type `T`.
+- Slice to array, `[N]T(s)`, copies the first N elements into a new
+  array, and traps if `s` has fewer (tests `sliceToArray`,
+  `sliceToArrayShort`).
 - **Not supported** *(probe)*:
   - between named and unnamed slice types (`bytesT(b)`)
   - between struct types with identical fields
-  - slice to array (`[N]T(s)`) and slice to array pointer
-    (`(*[N]T)(s)`)
+  - slice to array pointer (`(*[N]T)(s)`)
 
 ### Builtins
 
@@ -175,10 +178,12 @@ records, and strings are `{data, len}` records.
 |---|---|
 | `len`, `cap` | yes (constant for arrays) |
 | `make([]T, n[, c])` | yes, slices only |
-| `min`, `max` | yes *(probe)* |
+| `min`, `max` | only with constant arguments, which the type checker folds; otherwise "no primop named min" |
 | `print` | one integer or bool |
 | `new` | **no**: `new(T)` fails for every `T` (use `&T{}`) *(probe)* |
-| `append`, `copy`, `clear`, `delete` | **no** ("no primop named …") *(probe)* |
+| `copy` | yes, including overlapping slices and a string source (test `copyBuiltin`) |
+| `append` | yes: elements, `x...` of a slice, and `x...` of a string onto a `[]byte` (test `appendBuiltin`). When there is no room it allocates twice the capacity, or the new length if that is more, and copies. |
+| `clear`, `delete` | **no** ("no primop named …") *(probe)* |
 | `panic`, `recover` | **no** *(probe)* |
 | `nil` | for pointers, slices and procedures. `s == nil` works for slices. |
 

@@ -30,6 +30,10 @@ var libraryRoutines = []libraryRoutineT{
 	{"copyBytes", func(insts *riscvInstsT) { generateCopyLoop(insts, 1) }},
 	{"copyDoublewords", generateCopyDoublewords},
 	{"zeroDoublewords", generateZeroDoublewords},
+	{"moveBytes", generateMoveBytes},
+	{"appendElements", func(insts *riscvInstsT) { generateAppend(insts, false) }},
+	{"appendSpread", func(insts *riscvInstsT) { generateAppend(insts, true) }},
+	{"sliceToArray", generateSliceToArray},
 	{"compareStrings", generateCompareStrings},
 	{"allocateObject", generateAllocateObject},
 	{"allocateArray", generateAllocateArray},
@@ -123,6 +127,48 @@ func generateCopyDoublewords(insts *riscvInstsT) {
 	insts.addImm(count, count, -1)
 	insts.jFormat((single-len(insts.instructions))*4, r0, 0x6f) // j: the next one
 	insts.iFormat(0, rReturn, 0, r0, 0x67)                      // jalr zero, 0(ra)
+}
+
+// The moveBytes routine copies a2 bytes from a1 to a0, where the two may
+// overlap, as Go's copy allows.  a2 may be zero.  It changes the same
+// registers as the copy routines (see copyRoutineClobbers).
+func generateMoveBytes(insts *riscvInstsT) {
+	generateMove(insts, reg(10), reg(11), reg(12))
+	insts.iFormat(0, rReturn, 0, r0, 0x67) // jalr zero, 0(ra)
+}
+
+// Copies 'count' bytes from 'src' to 'dest', which may overlap, changing
+// all three and rTemp.  If the destination is above the source it
+// copies from the end down, so that no byte is overwritten before it is
+// copied.
+func generateMove(insts *riscvInstsT, dest, src, count any) {
+	byteLoop := func(step int) *riscvInstsT {
+		loop := &riscvInstsT{}
+		if step < 0 {
+			loop.addImm(src, src, -1)
+			loop.addImm(dest, dest, -1)
+		}
+		loop.loadSized(src, 0, rTemp, 1, false)
+		loop.storeSized(rTemp, dest, 0, 1)
+		if 0 < step {
+			loop.addImm(src, src, 1)
+			loop.addImm(dest, dest, 1)
+		}
+		loop.addImm(count, count, -1)
+		// j: back to the beq that skips this loop, just before it
+		loop.jFormat(-(len(loop.instructions)+1)*4, r0, 0x6f)
+		return loop
+	}
+	up := &riscvInstsT{}
+	up.skipIf(0, count, r0, byteLoop(1)) // beq: done
+	down := &riscvInstsT{}
+	down.rFormat(0, count, src, 0, src, 0x33)   // add: the end of the source
+	down.rFormat(0, count, dest, 0, dest, 0x33) // add: the end of the destination
+	down.skipIf(0, count, r0, byteLoop(-1))     // beq: done
+	// j: past the downward copy, at the end of the upward one
+	up.jFormat((len(down.instructions)+1)*4, r0, 0x6f)
+	insts.skipIf(6, src, dest, up) // bltu: copy downward if the source is below the destination
+	insts.instructions = append(insts.instructions, down.instructions...)
 }
 
 // The zeroDoublewords routine sets a1 doublewords, starting at a0, to
@@ -277,6 +323,13 @@ func allocateClobbers() []cps.RegisterT {
 }
 
 func generateAllocateObject(insts *riscvInstsT) {
+	generateObjectAllocation(insts)
+	insts.iFormat(0, rReturn, 0, r0, 0x67) // jalr zero, 0(ra)
+}
+
+// Allocates an object, as allocateObject does, leaving its data's
+// address in a0.  It changes a0-a3 and rTemp.
+func generateObjectAllocation(insts *riscvInstsT) {
 	size, descriptor, next, limit := reg(10), reg(11), reg(12), reg(13)
 	start := rTemp
 	insts.load(rThread, ThreadHeapPointer, start)
@@ -289,15 +342,22 @@ func generateAllocateObject(insts *riscvInstsT) {
 	insts.store(descriptor, start, 0)
 	generateSetStartBit(insts, start)
 	insts.addImm(start, reg(10), ObjectHeaderSize)
-	insts.iFormat(0, rReturn, 0, r0, 0x67) // jalr zero, 0(ra)
 }
 
 func generateAllocateArray(insts *riscvInstsT) {
-	size, descriptor, count, next := reg(10), reg(11), reg(12), reg(13)
-	start := rTemp
+	size := reg(10)
 	insts.branch(1, size, r0, 12) // bne: skip the next two if the size is not zero
 	insts.addImm(rThread, reg(10), threadZeroObject)
 	insts.iFormat(0, rReturn, 0, r0, 0x67) // jalr zero, 0(ra)
+	generateArrayAllocation(insts)
+	insts.iFormat(0, rReturn, 0, r0, 0x67) // jalr zero, 0(ra)
+}
+
+// Allocates an array, as allocateArray does, for a size that is not
+// zero, leaving its data's address in a0.  It changes a0-a3 and rTemp.
+func generateArrayAllocation(insts *riscvInstsT) {
+	size, descriptor, count, next := reg(10), reg(11), reg(12), reg(13)
+	start := rTemp
 	insts.load(rThread, ThreadHeapPointer, start)
 	insts.rFormat(0, size, start, 0, next, 0x33) // add
 	insts.addImm(next, next, ArrayHeaderSize)
@@ -309,6 +369,174 @@ func generateAllocateArray(insts *riscvInstsT) {
 	insts.store(count, start, 8)
 	generateSetStartBit(insts, start)
 	insts.addImm(start, reg(10), ArrayHeaderSize)
+}
+
+// Emits a branch that skips 'block' if 'rs1 <funct3> rs2' (see branch),
+// followed by 'block'.
+func (insts *riscvInstsT) skipIf(funct3 uint32, rs1 any, rs2 any, block *riscvInstsT) {
+	insts.branch(funct3, rs1, rs2, (len(block.instructions)+1)*4)
+	insts.instructions = append(insts.instructions, block.instructions...)
+}
+
+// The append routines return a new slice record for 'append'.  Both
+// take the slice in a0, the element size in a2, the descriptor of a
+// made array of the elements in a3, and the descriptor of a slice
+// record in a4.  If the slice's capacity is too small for its elements
+// and the new ones they allocate a new array, of twice the capacity or
+// the new length, whichever is more, and copy the slice's elements to
+// it.  They then allocate the record, with the old or new data, the new
+// length, and the capacity, which is left in a0.  They trap if the new
+// capacity or the array's size is 2^20 or more, as newArray does, and if
+// the heap runs out.
+//   - appendElements takes the number of new elements in a1, and leaves
+//     the address of the first one in a1 for the caller to fill in.
+//   - appendSpread, for append(s, x...), takes the slice or string x in
+//     a1 and copies its elements, which may overlap the slice's.
+//
+// They change ra, a0-a7 and t1-t6.
+func appendClobbers() []cps.RegisterT {
+	clobbers := []cps.RegisterT{rReturn}
+	for _, i := range []int{10, 11, 12, 13, 14, 15, 16, 17, 6, 7, 28, 29, 30, 31} {
+		clobbers = append(clobbers, reg(i))
+	}
+	return clobbers
+}
+
+func generateAppend(insts *riscvInstsT, spread bool) {
+	// Registers.  The inputs in a1, a2 and a4 are moved out of the way
+	// first, as allocation changes a0-a3.  Everything that has to last
+	// across an allocation is in a4-a7 or t1-t6.
+	slice, arrayDescriptor := reg(10), reg(13)
+	elementSize, recordDescriptor := reg(6), reg(7) // t1, t2
+	oldLength, newLength := reg(28), reg(29)        // t3, t4
+	sourceData, byteCount := reg(30), reg(31)       // t5, t6
+	added, capacity, data, newCapacity := reg(14), reg(15), reg(16), reg(17)
+
+	// Get the inputs out of a1-a4, and the number of elements being
+	// added: a1 itself, or, for x..., x's length, with its data saved for
+	// the copy at the end.
+	insts.addImm(reg(12), elementSize, 0)
+	insts.addImm(reg(14), recordDescriptor, 0) // a4 is now free for 'added'
+	if spread {
+		insts.load(reg(11), sliceData, sourceData)
+		insts.load(reg(11), sliceLength, added)
+	} else {
+		insts.addImm(reg(11), added, 0)
+	}
+
+	// Read the slice, and find the new length.
+	insts.load(slice, sliceLength, oldLength)
+	insts.rFormat(0, added, oldLength, 0, newLength, 0x33) // add
+	insts.load(slice, sliceCapacity, capacity)
+	insts.load(slice, sliceData, data)
+
+	// If there isn't room, replace 'data' and 'capacity' with a new,
+	// larger array holding a copy of the old elements.  The code for
+	// each conditional part is made separately, so that skipIf knows how
+	// far to branch over it, and is then added after the branch.
+	grow := &riscvInstsT{}
+
+	// The new capacity: twice the old one, or the new length if that is
+	// more.
+	grow.rFormat(0, capacity, capacity, 0, newCapacity, 0x33) // add: twice the capacity
+	more := &riscvInstsT{}
+	more.addImm(newLength, newCapacity, 0)
+	grow.skipIf(7, newCapacity, newLength, more) // bgeu: twice is enough
+
+	// The array's size in bytes, trapping if it or the capacity is
+	// unreasonably large, as newArray does, and rounding it up to a
+	// whole number of words.
+	grow.rFormat(0x01, elementSize, newCapacity, 0, byteCount, 0x33) // mul: the array's size
+	for _, value := range []*registerT{newCapacity, byteCount} {
+		grow.iFormat(20, value, 5, rTemp, 0x13) // srli
+		trap := &riscvInstsT{}
+		trap.trap()
+		grow.skipIf(0, rTemp, r0, trap) // beq: it is less than 2^20
+	}
+	grow.addImm(byteCount, byteCount, 7)
+	grow.iFormat(-8, byteCount, 7, byteCount, 0x13) // andi: round up to a multiple of 8
+
+	// Allocate the new array and copy the old elements into it, after
+	// which 'data' is the new array.  The old elements are copied from
+	// the old 'data', so it is replaced only afterwards.
+	allocate := &riscvInstsT{}
+	allocate.addImm(byteCount, reg(10), 0)
+	allocate.addImm(arrayDescriptor, reg(11), 0)
+	allocate.addImm(newCapacity, reg(12), 0)
+	generateArrayAllocation(allocate)
+	allocate.rFormat(0x01, elementSize, oldLength, 0, byteCount, 0x33) // mul: the bytes to copy
+	allocate.addImm(data, reg(11), 0)                                  // from the old array
+	allocate.addImm(reg(10), data, 0)
+	allocate.addImm(reg(10), reg(12), 0) // to the new one
+	generateMove(allocate, reg(12), reg(11), byteCount)
+
+	// If the size is zero, as for elements of size zero, there is
+	// nothing to allocate or copy: they all share the zero-size object.
+	// This is the 'else' of the allocation, which it jumps over.
+	empty := &riscvInstsT{}
+	empty.addImm(rThread, data, threadZeroObject)
+	empty.jFormat((len(allocate.instructions)+1)*4, r0, 0x6f) // j: past the allocation
+	grow.skipIf(1, byteCount, r0, empty)                      // bne: the size is not zero
+	grow.instructions = append(grow.instructions, allocate.instructions...)
+	grow.addImm(newCapacity, capacity, 0)
+
+	// The growth is skipped if there is already room.
+	insts.skipIf(7, capacity, newLength, grow) // bgeu: there is room
+
+	// Make the result, a new slice record with the data, the new length
+	// and the capacity, which stays in a0 to be returned.
+	insts.loadImmediate(sliceRecordSize, reg(10))
+	insts.addImm(recordDescriptor, reg(11), 0)
+	generateObjectAllocation(insts)
+	insts.store(data, reg(10), sliceData)
+	insts.store(newLength, reg(10), sliceLength)
+	insts.store(capacity, reg(10), sliceCapacity)
+
+	// The address of the first new element, just past the old ones, is
+	// returned in a1 by appendElements, for the caller to fill in the
+	// elements.  appendSpread fills them in itself, by copying x's
+	// elements there.  They may overlap the slice's own elements, as
+	// in append(s[:1], s...), which generateMove allows for.
+	insts.rFormat(0x01, elementSize, oldLength, 0, oldLength, 0x33) // mul: the old elements' bytes
+	insts.rFormat(0, oldLength, data, 0, reg(11), 0x33)             // add: the first new element
+	if spread {
+		insts.rFormat(0x01, elementSize, added, 0, byteCount, 0x33) // mul: the new elements' bytes
+		generateMove(insts, reg(11), sourceData, byteCount)
+	}
+	insts.iFormat(0, rReturn, 0, r0, 0x67) // jalr zero, 0(ra)
+}
+
+// The size of a slice's record, in bytes.
+const sliceRecordSize = 24
+
+// The sliceToArray routine returns a new array with the first a1
+// elements of the slice in a0, a2 bytes in all, and traps if the slice
+// has fewer than a1 elements.  a3 is the descriptor of the array.  The
+// array is left in a0.  It changes ra and a0-a7.
+func sliceToArrayClobbers() []cps.RegisterT {
+	return []cps.RegisterT{rReturn, reg(10), reg(11), reg(12), reg(13), reg(14), reg(15), reg(16), reg(17)}
+}
+
+func generateSliceToArray(insts *riscvInstsT) {
+	slice, count, byteCount, descriptor := reg(10), reg(11), reg(12), reg(13)
+	length, sourceData, copyCount, dest := reg(14), reg(15), reg(16), reg(17)
+	insts.load(slice, sliceLength, length)
+	trap := &riscvInstsT{}
+	trap.trap()
+	insts.skipIf(7, length, count, trap) // bgeu: the slice is long enough
+	insts.load(slice, sliceData, sourceData)
+	insts.addImm(byteCount, copyCount, 0)
+	// An array of size zero is the zero-size object.
+	empty := &riscvInstsT{}
+	empty.addImm(rThread, reg(10), threadZeroObject)
+	empty.iFormat(0, rReturn, 0, r0, 0x67) // jalr zero, 0(ra)
+	insts.skipIf(1, byteCount, r0, empty)  // bne: the size is not zero
+	insts.addImm(byteCount, reg(10), 7)
+	insts.iFormat(-8, reg(10), 7, reg(10), 0x13) // andi: round up to a multiple of 8
+	insts.addImm(descriptor, reg(11), 0)
+	generateObjectAllocation(insts)
+	insts.addImm(reg(10), dest, 0)
+	generateMove(insts, dest, sourceData, copyCount)
 	insts.iFormat(0, rReturn, 0, r0, 0x67) // jalr zero, 0(ra)
 }
 

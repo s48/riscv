@@ -30,6 +30,13 @@ func init() {
 	addPrimop(&stringConversionPrimopT{"bytesToString"})
 	addPrimop(&stringConversionPrimopT{"stringToBytes"})
 	addPrimop(&copyByteCountPrimopT{})
+	addPrimop(&copyPrimopT{})
+	addPrimop(&minIntPrimopT{})
+	addPrimop(&moveByteCountPrimopT{})
+	addPrimop(&appendPrimopT{})
+	addPrimop(&appendRoutinePrimopT{"appendElements"})
+	addPrimop(&appendRoutinePrimopT{"appendSpread"})
+	addPrimop(&sliceToArrayPrimopT{})
 }
 
 // The size of the elements of the slice or string 'node'.
@@ -400,4 +407,252 @@ func (primop *copyByteCountPrimopT) ClobberedRegisters(call *cps.CallNodeT) []cp
 func (primop *copyByteCountPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {
 	insts.branch(0, reg(12), r0, 4+routineCallSize*4) // beq: skip the call if the count is zero
 	insts.callRoutine("copyBytes")
+}
+
+//----------------------------------------------------------------
+// copy(dest, source) copies min(len(dest), len(source)) elements from
+// the slice or string 'source' to the slice 'dest', and returns that
+// count.  The two may overlap.  It is a macro primop: ToCps finds the
+// count with minInt and copies the bytes with moveByteCount.  The CPS
+// code, with 'size' the element size:
+//
+//	destLength := len(dest)
+//	sourceLength := len(source)
+//	count := minInt(destLength, sourceLength)
+//	byteCount := count * size          // left out if size is 1
+//	destData := slicePointer(dest, 0)
+//	sourceData := slicePointer(source, 0)
+//	moveByteCount(destData, sourceData, byteCount)
+//
+// 'count' is the result.
+
+type copyPrimopT struct{}
+
+func (primop *copyPrimopT) Name() string                 { return "copy" }
+func (primop *copyPrimopT) SideEffects() bool            { return true }
+func (primop *copyPrimopT) Simplify(call *cps.CallNodeT) {}
+func (primop *copyPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
+	return nil, nil
+}
+func (primop *copyPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {}
+
+func (primop *copyPrimopT) ToCps(
+	args []cps.NodeT,
+	resultVars []*cps.VariableT,
+	calls *cps.CallsT) {
+
+	dest, source := args[0], args[1]
+	intType := types.Typ[types.Int]
+	destSlice, isSlice := goNodeType(dest).Underlying().(*types.Slice)
+	if !isSlice {
+		panicf("copy to unsupported type %s", goNodeType(dest))
+	}
+	count := cps.MakeVariable("v", intType)
+	if 0 < len(resultVars) {
+		count = resultVars[0]
+	}
+	destLength := cps.MakeVariable("v", intType)
+	calls.BuildVarCall("len", destLength, cps.CopyNodeTree(dest))
+	sourceLength := cps.MakeVariable("v", intType)
+	calls.BuildVarCall("len", sourceLength, cps.CopyNodeTree(source))
+	calls.BuildVarCall("minInt", count, cps.MakeReferenceNode(destLength), cps.MakeReferenceNode(sourceLength))
+	var byteCount cps.NodeT = cps.MakeReferenceNode(count)
+	elementSize := convertType(destSlice.Elem()).sizeBytes()
+	if elementSize != 1 {
+		product := cps.MakeVariable("v", intType)
+		calls.BuildVarCall("*", product, byteCount, cps.MakeLiteral(int64(elementSize), intType))
+		byteCount = cps.MakeReferenceNode(product)
+	}
+	pointerType := types.NewPointer(destSlice.Elem())
+	destData := cps.MakeVariable("v", pointerType)
+	calls.BuildVarCall("slicePointer", destData, dest, cps.MakeLiteral(int64(0), intType))
+	sourceData := cps.MakeVariable("v", pointerType)
+	calls.BuildVarCall("slicePointer", sourceData, source, cps.MakeLiteral(int64(0), intType))
+	calls.BuildNoOutputCall("moveByteCount",
+		cps.MakeReferenceNode(destData), cps.MakeReferenceNode(sourceData), byteCount)
+}
+
+// minInt(x, y) is the smaller of the integers x and y.
+type minIntPrimopT struct{}
+
+func (primop *minIntPrimopT) Name() string                 { return "minInt" }
+func (primop *minIntPrimopT) SideEffects() bool            { return false }
+func (primop *minIntPrimopT) Simplify(call *cps.CallNodeT) { cps.DefaultSimplify(call) }
+func (primop *minIntPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
+	// The output is written while the inputs are still needed.
+	return uses(intIn, intIn), uses(intEarlyOut)
+}
+func (primop *minIntPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {
+	x, y, out := call.Inputs[0], call.Inputs[1], call.Outputs[0]
+	insts.addImm(x, out, 0)
+	insts.branch(4, x, y, 8) // blt: x is the smaller
+	insts.addImm(y, out, 0)
+}
+
+// moveByteCount(dest, source, count) copies 'count' bytes from 'source'
+// to 'dest', which may overlap, with the moveBytes library routine.
+type moveByteCountPrimopT struct{}
+
+func (primop *moveByteCountPrimopT) Name() string                 { return "moveByteCount" }
+func (primop *moveByteCountPrimopT) SideEffects() bool            { return true }
+func (primop *moveByteCountPrimopT) Simplify(call *cps.CallNodeT) { cps.DefaultSimplify(call) }
+func (primop *moveByteCountPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
+	return uses(argSpec(0, cps.EarlyRegUse), argSpec(1, cps.EarlyRegUse), argSpec(2, cps.EarlyRegUse)), nil
+}
+func (primop *moveByteCountPrimopT) ClobberedRegisters(call *cps.CallNodeT) []cps.RegisterT {
+	return copyRoutineClobbers()
+}
+func (primop *moveByteCountPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {
+	insts.callRoutine("moveBytes")
+}
+
+//----------------------------------------------------------------
+// append(s, x...) and append(s, e1, e2, ...) return the slice 's' with
+// the elements of the slice 'x', or a string if 's' is a []byte, or the
+// elements e1, e2, ..., added.  It is a macro primop.  The library
+// routines do the work: appendSpread all of it for x..., and
+// appendElements all but storing the new elements, which may be
+// aggregates, for e1, ..., ek (see generateAppend).  The CPS code, with
+// 'size' the element size, is either
+//
+//	result := appendSpread(s, x)
+//
+// or
+//
+//	result, first := appendElements(s, k)
+//	p0 := first
+//	pi := aggregatePart(first, i*size) // for i > 0
+//	pointerSet(pi, ei)                 // copyAggregate(pi, ei) for an aggregate
+
+type appendPrimopT struct{}
+
+func (primop *appendPrimopT) Name() string                 { return "append" }
+func (primop *appendPrimopT) SideEffects() bool            { return true }
+func (primop *appendPrimopT) Simplify(call *cps.CallNodeT) {}
+func (primop *appendPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
+	return nil, nil
+}
+func (primop *appendPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {}
+
+func (primop *appendPrimopT) ToCps(
+	args []cps.NodeT,
+	resultVars []*cps.VariableT,
+	calls *cps.CallsT) {
+
+	slice := args[0]
+	result := resultVars[0]
+	sliceType, isSlice := goNodeType(slice).Underlying().(*types.Slice)
+	if !isSlice {
+		panicf("append to unsupported type %s", goNodeType(slice))
+	}
+	elemType := sliceType.Elem()
+	// append(s, x...) is the only form with a single argument after 's'
+	// that is a slice of the same type, or a string added to a []byte.
+	if len(args) == 2 {
+		argType := goNodeType(args[1])
+		if types.Identical(argType.Underlying(), sliceType) ||
+			(isStringNodeType(argType) && isByteType(elemType)) {
+			calls.AddPrimopVarsCall("appendSpread", []*cps.VariableT{result}, slice, args[1])
+			return
+		}
+	}
+	// An aggregate element is stored in place, so its address is its
+	// value.
+	isAggregateElement := isAggregate(convertType(elemType))
+	pointerType := types.Type(types.NewPointer(elemType))
+	if isAggregateElement {
+		pointerType = elemType
+	}
+	first := cps.MakeVariable("v", pointerType)
+	count := cps.MakeLiteral(int64(len(args)-1), types.Typ[types.Int])
+	calls.AddPrimopVarsCall("appendElements", []*cps.VariableT{result, first}, slice, count)
+	elementSize := convertType(elemType).sizeBytes()
+	for i, element := range args[1:] {
+		pointer := first
+		if 0 < i {
+			pointer = cps.MakeVariable("v", pointerType)
+			calls.BuildVarCall("aggregatePart", pointer, cps.MakeReferenceNode(first), i*elementSize)
+		}
+		if isAggregateElement {
+			calls.BuildNoOutputCall("copyAggregate", cps.MakeReferenceNode(pointer), element)
+		} else {
+			calls.BuildNoOutputCall("pointerSet", cps.MakeReferenceNode(pointer), element)
+		}
+	}
+}
+
+func isStringNodeType(typ types.Type) bool {
+	basic, isBasic := typ.Underlying().(*types.Basic)
+	return isBasic && basic.Info()&types.IsString != 0
+}
+
+func isByteType(typ types.Type) bool {
+	basic, isBasic := typ.Underlying().(*types.Basic)
+	return isBasic && basic.Kind() == types.Byte
+}
+
+// appendElements(s, k) and appendSpread(s, x) call the library routines
+// of the same names (see generateAppend).  The element type is that of
+// the first output, the new slice.
+type appendRoutinePrimopT struct{ name string }
+
+func (primop *appendRoutinePrimopT) Name() string                 { return primop.name }
+func (primop *appendRoutinePrimopT) SideEffects() bool            { return true }
+func (primop *appendRoutinePrimopT) Simplify(call *cps.CallNodeT) { cps.DefaultSimplify(call) }
+func (primop *appendRoutinePrimopT) InputKept(call *cps.CallNodeT, i int) bool {
+	return false
+}
+func (primop *appendRoutinePrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
+	inputs := uses(argSpec(0, cps.EarlyRegUse), argSpec(1, cps.EarlyRegUse))
+	if primop.name == "appendSpread" {
+		return inputs, uses(argSpec(0, cps.LateRegUse))
+	}
+	return inputs, uses(argSpec(0, cps.LateRegUse), argSpec(1, cps.LateRegUse))
+}
+func (primop *appendRoutinePrimopT) ClobberedRegisters(call *cps.CallNodeT) []cps.RegisterT {
+	return appendClobbers()
+}
+func (primop *appendRoutinePrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {
+	sliceType, isSlice := call.Outputs[0].Type.(*nativeSliceT)
+	if !isSlice {
+		panicf("%s to %s", primop.name, call.Outputs[0].Type)
+	}
+	element := sliceType.contents
+	insts.loadImmediate(element.sizeBytes(), reg(12))
+	insts.loadDescriptorAddress(madeArrayDescriptor(element), reg(13))
+	insts.loadDescriptorAddress(objectDescriptor(sliceType), reg(14))
+	insts.callRoutine(primop.name)
+	insts.generator.usesHeap = true
+}
+
+//----------------------------------------------------------------
+// sliceToArray(s) is [N]T(s): a new array with the first N elements of
+// the slice 's', trapping if s has fewer than N.  The sliceToArray
+// library routine does it all, given N, the array's size, and its
+// descriptor.
+
+type sliceToArrayPrimopT struct{}
+
+func (primop *sliceToArrayPrimopT) Name() string                 { return "sliceToArray" }
+func (primop *sliceToArrayPrimopT) SideEffects() bool            { return true }
+func (primop *sliceToArrayPrimopT) Simplify(call *cps.CallNodeT) { cps.DefaultSimplify(call) }
+func (primop *sliceToArrayPrimopT) InputKept(call *cps.CallNodeT, i int) bool {
+	return false
+}
+func (primop *sliceToArrayPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
+	return uses(argSpec(0, cps.EarlyRegUse)), uses(argSpec(0, cps.LateRegUse))
+}
+func (primop *sliceToArrayPrimopT) ClobberedRegisters(call *cps.CallNodeT) []cps.RegisterT {
+	return sliceToArrayClobbers()
+}
+func (primop *sliceToArrayPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {
+	array, isArray := call.Outputs[0].Type.(*nativeArrayT)
+	if !isArray {
+		panicf("sliceToArray to %s", call.Outputs[0].Type)
+	}
+	insts.loadImmediate(array.length, reg(11))
+	insts.loadImmediate(array.sizeBytes(), reg(12))
+	insts.loadDescriptorAddress(objectDescriptor(array), reg(13))
+	insts.callRoutine("sliceToArray")
+	insts.generator.usesHeap = true
 }

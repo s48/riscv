@@ -97,15 +97,16 @@ already seen, used to reject duplicates. A small slice or a bitset
 would do.
 
 **`[]byte(nil)`**, at `handshake.go:412` and `serverhandshake.go:335`,
-can be written as plain `nil`.
+is in `append([]byte(nil), x...)`, where plain `nil` would not
+type-check. **Done** (2026-12-01): the compiler supports `T(nil)`.
 
 ## 2. Compiler features, or rewrites in the TLS code
 
 | Feature | Uses on the device | Notes |
 |---|---|---|
-| `append` | 36: `tls13` 18, `x509` 14, `sha512` 4 | Needs growth (allocation and copying) in a library routine. |
-| `copy` | 31, in every crypto package, `tls13` and `x509` | `copyBytes` and `copyDoublewords` routines already exist for aggregate copies. |
-| slice to array conversion `[N]byte(s)` | 24: `[32]` ×20, `[8]`, `[12]`, `[16]`, `[48]`, `[64]` | Go 1.20 semantics: copies, and panics if `len(s) < N`. |
+| `append` | 36: `tls13` 18, `x509` 14, `sha512` 4 | **Done** 2026-12-01 (test `appendBuiltin`): the `appendElements` and `appendSpread` routines. 23 uses at `f52cf8d`. |
+| `copy` | 31, in every crypto package, `tls13` and `x509` | **Done** 2026-12-01 (test `copyBuiltin`): the overlap-safe `moveBytes` routine. 18 device uses at `f52cf8d`. |
+| slice to array conversion `[N]byte(s)` | 24: `[32]` ×20, `[8]`, `[12]`, `[16]`, `[48]`, `[64]` | **Done** 2026-12-01 (tests `sliceToArray`, `sliceToArrayShort`): the `sliceToArray` routine copies, and traps if `len(s) < N`. 1 use at `f52cf8d`. |
 | named results | 11 functions (list below) | **Done** 2026-11-30 (test `namedResults`). |
 | variadic calls with separate arguments | `x509.ParseTLVs`, 17 calls (`der.go:181`, `Tags` at `der.go:204`) | **TLS code** (decision): redefine `ParseTLVs` and `Tags` to take a slice. The compiler will not implement variadic calls. The other 30 variadic calls are host-only `Encode*`. |
 | string `+` | 17 (all error messages) | **Compiler** (decision), see section 1. |
@@ -360,9 +361,11 @@ makes the memory problem in section 4 apply on both sides.
    `ParseTLVs` and `Tags` non-variadic. Replace `fmt.Sprintf` with the
    formatter from step 3. Replace the `seen` maps. Write `nil` for
    `[]byte(nil)`. Remove the debugging `fmt.Printf`s.
-2. Compiler: `append`, `copy`, `[N]T(slice)`, string
-   concatenation, and `panic` (or replace the 6 panics with a trap
-   primop).
+2. Compiler: `append`, `copy`, `[N]T(slice)` (**done** 2026-12-01),
+   string concatenation, and `panic` (or replace the 6 panics with a
+   trap primop). **Decision (2026-12-01):** string concatenation and
+   `panic` wait for the `error` work in step 1, which decides what the
+   messages look like.
 3. Library: byte-order helpers, `bytes.Equal`, `slices.Concat`, and
    integer-to-decimal or a simple non-variadic formatter. A device
    root store in the subset.
