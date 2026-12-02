@@ -68,6 +68,10 @@ type CpuT struct {
 	// The program's files, by file descriptor, for the read and write
 	// system calls.
 	Files map[uint64]io.ReadWriter
+	// Procedures to call when the PC reaches their addresses, before the
+	// instructions there are executed, as for profiling.  Run looks only
+	// if there are any.
+	Hooks map[uint64]func(cpu *CpuT)
 }
 
 // A range of memory that a program was loaded into.
@@ -156,7 +160,17 @@ func (cpu *CpuT) Run() {
 		return
 	}
 	cpu.Status = cpuRunning
+	if len(cpu.Hooks) == 0 {
+		for cpu.Status == cpuRunning {
+			cpu.execute()
+		}
+		return
+	}
 	for cpu.Status == cpuRunning {
+		hook := cpu.Hooks[cpu.Pc]
+		if hook != nil {
+			hook(cpu)
+		}
 		cpu.execute()
 	}
 }

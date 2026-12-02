@@ -40,6 +40,8 @@ import (
 var role = flag.String("role", "both", "The device's role: client, server, or both.")
 var executable = flag.String("executable", "",
 	"Write the device's linked program, as <executable>-<role>, for objdump and addr2line.")
+var allocProfile = flag.Bool("allocprofile", false,
+	"Print the device's allocations by function and kind (see allocprofile.go).")
 
 // The names in the certificates, which the device's client checks
 // (see the device package).
@@ -115,9 +117,16 @@ func run(role string) error {
 		return err
 	}
 
-	cpu, err := compileDevice(role)
+	cpu, executableName, err := compileDevice(role)
 	if err != nil {
 		return err
+	}
+	var profiler *profilerT
+	if *allocProfile {
+		profiler, err = newProfiler(cpu, executableName)
+		if err != nil {
+			return err
+		}
 	}
 	timeBytes := binary.BigEndian.AppendUint64(nil, uint64(time.Now().Unix()))
 	cpu.Files = map[uint64]io.ReadWriter{
@@ -138,6 +147,9 @@ func run(role string) error {
 	deviceConn.Close()
 	peerErr := <-peerDone
 	fmt.Printf("device as %s: %s in the emulator\n", role, time.Since(start).Round(time.Second))
+	if profiler != nil {
+		profiler.report(cpu, role)
+	}
 
 	if cpu.Trapped() {
 		return fmt.Errorf("the device trapped at %X (the peer: %v)", cpu.Pc, peerErr)
@@ -148,14 +160,25 @@ func run(role string) error {
 	return peerErr
 }
 
-// Compiles the device program with 'role' as its entry point.  The
-// compiler's progress messages, which go to stdout, are discarded.
-func compileDevice(role string) (cpu *emulator.CpuT, err error) {
+// Compiles the device program with 'role' as its entry point, and
+// returns the CPU with it loaded and the name of the linked program,
+// which is written only if -executable or -allocprofile asks for it.
+// The compiler's progress messages, which go to stdout, are discarded.
+func compileDevice(role string) (cpu *emulator.CpuT, executableName string, err error) {
 	_, file, _, _ := goruntime.Caller(0)
+	if *executable != "" {
+		executableName = *executable + "-" + role
+	} else if *allocProfile {
+		dir, err := os.MkdirTemp("", "handshake-")
+		if err != nil {
+			return nil, "", err
+		}
+		executableName = filepath.Join(dir, role)
+	}
 	stdout := os.Stdout
 	devNull, err := os.Open(os.DevNull)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	os.Stdout = devNull
 	defer func() {
@@ -166,12 +189,8 @@ func compileDevice(role string) (cpu *emulator.CpuT, err error) {
 			err = fmt.Errorf("compiling the device: %v", failure)
 		}
 	}()
-	executableName := ""
-	if *executable != "" {
-		executableName = *executable + "-" + role
-	}
 	cpu, _, _ = compiler.CompileModule(filepath.Join(filepath.Dir(file), "device"), role, executableName)
-	return cpu, nil
+	return cpu, executableName, nil
 }
 
 // The crypto/tls side: the server, if the device is the client, which
