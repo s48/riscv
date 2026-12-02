@@ -5,6 +5,7 @@ package compiler
 
 import (
 	"go/token"
+	"go/types"
 
 	"github.com/s48/riscv/emulator"
 )
@@ -15,28 +16,32 @@ import (
 // nodes or the front end's types, so that what compiling the module made
 // can be discarded, and so that it could be saved.
 //
-// Another package's procedures and variables are referred to by their
-// symbols, which are made from their types.Objects (see objectSymbol),
-// so a module compiled later finds the procedure or variable that it
-// refers to here by the symbol that it makes from its own
-// types.Object.
+// A module compiled later finds a procedure or variable of this one that
+// it refers to by the import path and the name that it gets from its
+// own types.Object (see compiledModulesT).
 type moduleObjectT struct {
 	packagePath string
 	// The package's height in the import graph, which orders the
 	// packages' initialization (see addInitArray).
 	importHeight int
 
-	// The module's code, its procedures' and then its library routines',
-	// if it has them, with the source lines of its instructions, and the
-	// instructions that link fills in or relocates.  Offsets in the code
-	// are in instructions.
+	// The module's code, with the source lines of its instructions, and
+	// the instructions that link fills in or relocates.  Offsets in the
+	// code are in instructions.
 	code   []uint32
 	lines  []lineRunT
 	fixups []fixupT
 	labels []objectLabelT
 
-	procs []objectProcT // the procedures, and then the library routines
+	procs []objectProcT // the procedures, or the library routines
 	vars  []objectVarT  // the package variables, in source order
+	// The indices in 'procs' and 'vars' of the package's procedures and
+	// variables, by their names in the package (see objectName).  The
+	// procedures that the front end makes, which have no types.Object,
+	// and the library routines are not named here, as other packages
+	// cannot refer to them.
+	procNames map[string]int
+	varNames  map[string]int
 
 	// The templates, string literals, and heap objects' descriptors that
 	// the code refers to, in the order first used.
@@ -124,6 +129,38 @@ type fixupT struct {
 	stringValue string // stringAddress
 }
 
+// The modules compiled before the one being compiled, which include those
+// of the packages that it imports, by import path.
+type compiledModulesT map[string]*moduleObjectT
+
+// What is known of the procedure 'obj', of a package compiled before the
+// module being compiled, or nil if nothing is.
+func (modules compiledModulesT) proc(obj *types.Func) *objectProcT {
+	module := modules[obj.Pkg().Path()]
+	if module == nil {
+		return nil
+	}
+	i, found := module.procNames[objectName(obj)]
+	if !found {
+		return nil
+	}
+	return &module.procs[i]
+}
+
+// What is known of the package variable 'obj', of a package compiled
+// before the module being compiled, or nil if nothing is.
+func (modules compiledModulesT) variable(obj *types.Var) *objectVarT {
+	module := modules[obj.Pkg().Path()]
+	if module == nil {
+		return nil
+	}
+	i, found := module.varNames[objectName(obj)]
+	if !found {
+		return nil
+	}
+	return &module.vars[i]
+}
+
 // The module's compiled code and data, for link.
 func (module *moduleT) makeObject() *moduleObjectT {
 	object := &moduleObjectT{
@@ -134,11 +171,7 @@ func (module *moduleT) makeObject() *moduleObjectT {
 		descriptors:  module.generator.descriptors,
 		initProc:     -1,
 	}
-	size := module.instCount
-	if module.routines != nil {
-		size += len(module.routines.instructions)
-	}
-	object.code = make([]uint32, size)
+	object.code = make([]uint32, module.instCount)
 	for k, block := range module.codeBlocks {
 		at := module.blockOffsets[k]
 		if module.entryBlocks.Contains(k) {
@@ -160,10 +193,17 @@ func (module *moduleT) makeObject() *moduleObjectT {
 			global: val == module.entryPoint || token.IsExported(vart.Name),
 		})
 	}
-	if module.routines != nil {
-		object.addRoutines(module)
+	object.procNames = map[string]int{}
+	for i, vart := range module.funcVars {
+		obj, hasObject := vart.Flags["object"].(types.Object)
+		if hasObject {
+			object.procNames[objectName(obj)] = i
+		}
 	}
+	object.varNames = map[string]int{}
 	for _, packageVar := range module.frontEnd.PackageVars() {
+		obj := packageVar.Var.Flags["object"].(types.Object)
+		object.varNames[objectName(obj)] = len(object.vars)
 		object.vars = append(object.vars, makeObjectVar(packageVar))
 	}
 	if module.initProc != nil {
@@ -217,27 +257,4 @@ func (object *moduleObjectT) addInst(module *moduleT, at int, inst instT) {
 		fixup.target += module.procOffsets[inst.proc] * 4
 	}
 	object.fixups = append(object.fixups, fixup)
-}
-
-// Puts the library routines' code, which the runtime library has, after
-// the code of the runtime package's procedures.
-func (object *moduleObjectT) addRoutines(module *moduleT) {
-	bits := module.routines.bits()
-	for i, routine := range libraryRoutines {
-		// Each routine's code ends where the next routine's starts,
-		// except for the last routine's, which ends at the end of the
-		// code.
-		end := len(bits)
-		if i+1 < len(libraryRoutines) {
-			end = module.routineOffsets[libraryRoutines[i+1].name]
-		}
-		start := module.routineOffsets[routine.name]
-		symbol := routineSymbol(routine.name)
-		object.addWords(module.instCount+start, symbol, bits[start:end])
-		object.procs = append(object.procs, objectProcT{
-			symbol: symbol,
-			offset: module.instCount + start,
-			global: true,
-		})
-	}
 }

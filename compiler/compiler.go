@@ -31,6 +31,7 @@ type moduleT struct {
 	frontEnd    *front.FrontEndT
 	debug       util.SetT[string]
 	packagePath string
+	compiled    compiledModulesT // the modules compiled before this one
 
 	// The package procedures, with the entry point, if there is one,
 	// first.
@@ -49,16 +50,11 @@ type moduleT struct {
 	procOffsets  map[*cps.CallNodeT]int // in instructions
 	entryBlocks  util.SetT[int]         // the first blocks of methods
 	instCount    int
-
-	// The library routines' code, which follows the procedures', and
-	// each one's offset in it, in instructions.  Only the runtime
-	// library has them.
-	routines       *riscvInstsT
-	routineOffsets map[string]int
 }
 
-func makeModule() *moduleT {
+func makeModule(compiled compiledModulesT) *moduleT {
 	return &moduleT{
+		compiled:    compiled,
 		debug:       parseDebugPhases(),
 		generator:   makeCodeGenerator(),
 		procOffsets: map[*cps.CallNodeT]int{},
@@ -75,8 +71,9 @@ func makeModule() *moduleT {
 //
 // The packages are compiled separately, each after the packages that it
 // imports, so that what is known of those is there when it is compiled.
-// The imported packages are compiled with all of their procedures.  The
-// runtime package is in the runtime library, which every program links.
+// The imported packages, which may include the runtime package, are
+// compiled with all of their procedures.  Every program also has the
+// library routines (see routinesObject).
 func CompileModule(
 	sourceDir string,
 	entryPointName string,
@@ -88,19 +85,22 @@ func CompileModule(
 	frontEnd := makeFrontEnd()
 	frontEnd.LoadPackage(sourceDir)
 	mainPackage := frontEnd.CompiledPackage()
-	var main *moduleObjectT
 	modules := []*moduleObjectT{}
+	compiled := compiledModulesT{}
 	for _, pkg := range slices.Backward(frontEnd.Packages) {
+		entry := ""
 		if pkg == mainPackage {
-			main = compilePackage(sourceDir, entryPointName)
-			modules = append(modules, main)
-		} else if pkg.PackagePath != runtimePackage {
-			modules = append(modules, compilePackage(pkg.BuildPackage.Dir, ""))
+			entry = entryPointName
 		}
+		module := compilePackage(pkg.BuildPackage.Dir, entry, compiled)
+		modules = append(modules, module)
+		compiled[module.packagePath] = module
 	}
+	main := modules[len(modules)-1] // the main package, compiled last
 	// In order of import path, so that packages of the same import
 	// height are initialized in that order, as Go does.
 	slices.SortFunc(modules, func(x, y *moduleObjectT) int { return strings.Compare(x.packagePath, y.packagePath) })
+	modules = append(modules, routinesObject())
 	cpu := link(modules, main.entrySymbol, executableName)
 
 	// The inputs are passed in a1-a7, after the closure in a0.
@@ -108,17 +108,8 @@ func CompileModule(
 	for i := range inputs {
 		inputs[i] = emulator.Arg1 + i
 	}
-	// The main package has no library routines, so its code is only its
-	// procedures'.
 	return cpu, inputs, len(main.code)
 }
-
-// The runtime library, which every program is linked with: the runtime
-// package and the library routines, in one object, which BuildRuntime
-// writes.  It is compiled once, not with each program, and has to be
-// built again when the runtime package or the library routines change.
-var runtimeLibrary = flag.String("runtime", filepath.Join(runtimeSourceDir(), "runtime.o"),
-	"The runtime library, which BuildRuntime (the driver's -buildruntime) writes.")
 
 // The runtime package's directory, runtime, next to this file.
 func runtimeSourceDir() string {
@@ -137,34 +128,19 @@ func runtimeSourceDir() string {
 // toolchain.
 var substitutePackages = []string{"bytes", "crypto/rand", "encoding/binary", "errors", "slices", "strconv"}
 
-// Compiles the runtime package, adds the library routines to its object,
-// and writes it to the -runtime file.
-func BuildRuntime() {
-	module := makeModule()
-	module.convert(runtimeSourceDir(), "")
-	if module.packagePath != runtimePackage {
-		panicf("the package in %s is %s, not %s", runtimeSourceDir(), module.packagePath, runtimePackage)
-	}
-	module.generateProcs()
-	module.routines = &riscvInstsT{}
-	module.routineOffsets = map[string]int{}
-	for _, routine := range libraryRoutines {
-		module.routineOffsets[routine.name] = len(module.routines.instructions)
-		routine.generate(module.routines)
-	}
-	err := emulator.WriteElfObject(buildObject([]*moduleObjectT{module.makeObject()}), *runtimeLibrary)
-	if err != nil {
-		panicf("writing the runtime library: %s", err)
-	}
-}
-
 // Compiles the package in 'sourceDir' to code, which link puts in the
 // program's object.  If 'entryPointName' is not empty the package is a
 // program's main one, whose procedures are those that the function
 // 'entryPointName' needs.  Otherwise they are all of the package's
-// functions, which other packages may call.
-func compilePackage(sourceDir string, entryPointName string) *moduleObjectT {
-	module := makeModule()
+// functions, which other packages may call.  'compiled' has the modules
+// compiled before this one, which include those of the packages that it
+// imports.
+func compilePackage(
+	sourceDir string,
+	entryPointName string,
+	compiled compiledModulesT,
+) *moduleObjectT {
+	module := makeModule(compiled)
 	module.convert(sourceDir, entryPointName)
 	module.generateProcs()
 	return module.makeObject()

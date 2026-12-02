@@ -355,6 +355,12 @@ to be large enough for the worst single event.
        by hand when either changes, and linking fails with a message
        if it is missing. Only `_start` is still generated for each
        program, in its own start object.
+     - **Decision (2026-12-02), replacing the two above:** nothing is
+       prebuilt. The runtime package is compiled with each program
+       that imports it, like any other package, so that packages
+       compiled after it can know about its procedures, and the
+       library routines are generated for every program. Prebuilding
+       can come back when compiled packages are cached.
      - The runtime package has the thread object's offsets as
        constants, which a compiler test (`thread_test.go`) checks
        against the compiler's, and `HeapUsed`.

@@ -72,7 +72,6 @@ func main() {
 	if *role != "both" {
 		roles = []string{*role}
 	}
-	compiler.BuildRuntime()
 	failed := false
 	for _, role := range roles {
 		err := run(role)

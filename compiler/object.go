@@ -20,10 +20,9 @@ import (
 	"github.com/s48/transform/cps"
 )
 
-// The compiled modules of a program are put in one relocatable ELF
-// object, which a standard linker, GNU ld, links with the start object
-// and the runtime library to make an executable.  The runtime library
-// is an object of the same kind, of the one module in it.
+// The compiled modules of a program, and the library routines, are put
+// in one relocatable ELF object, which a standard linker, GNU ld, links
+// with the start object to make an executable.
 //
 // Jumps and code addresses within a module's code are filled in here,
 // as the linker does not change them without relaxation, which nothing
@@ -35,10 +34,10 @@ import (
 //
 // The package procedures and variables have symbols, named for their
 // package, which are global if they are exported.  The entry point's is
-// always global, as the runtime refers to it.  A module's references to
-// the procedures and variables of other modules are relocated against
-// their symbols, which are defined in the same object, or, for the
-// runtime package's, in the runtime library.
+// always global, as the start object refers to it.  A module's
+// references to the procedures and variables of other modules, and to
+// the library routines, are relocated against their symbols, which are
+// defined in the same object.
 
 var linker = flag.String("ld", "riscv64-unknown-elf-ld", "GNU ld for RISC-V.")
 var objectDir = flag.String("objdir", "", "Keep the objects and the linker script in this directory.")
@@ -387,22 +386,27 @@ func (object *objectBuilderT) addInitArray(modules []*moduleObjectT) {
 }
 
 // The symbol of a package procedure or variable, which is named by its
-// package's import path, as package names are not unique, and its name,
-// or, for a method, its type's name and its name.  Every object that
-// defines or refers to it must name it the same way, so this comes from
-// its types.Object, not from the name the front end gives its lambda.
+// package's import path, as package names are not unique, and its name
+// in the package.  Every object that defines or refers to it must name
+// it the same way, so this comes from its types.Object, not from the
+// name the front end gives its lambda.
 func objectSymbol(obj types.Object) string {
-	name := obj.Name()
+	return pathToPrefix(obj.Pkg().Path()) + "." + objectName(obj)
+}
+
+// The name of a package procedure or variable in its package: its name,
+// or, for a method, its type's name and its name.
+func objectName(obj types.Object) string {
 	function, isFunction := obj.(*types.Func)
-	if isFunction && function.Signature().Recv() != nil {
-		recvType := function.Signature().Recv().Type()
-		pointer, isPointer := recvType.(*types.Pointer)
-		if isPointer {
-			recvType = pointer.Elem()
-		}
-		name = recvType.(*types.Named).Obj().Name() + "." + name
+	if !isFunction || function.Signature().Recv() == nil {
+		return obj.Name()
 	}
-	return pathToPrefix(obj.Pkg().Path()) + "." + name
+	recvType := function.Signature().Recv().Type()
+	pointer, isPointer := recvType.(*types.Pointer)
+	if isPointer {
+		recvType = pointer.Elem()
+	}
+	return recvType.(*types.Named).Obj().Name() + "." + obj.Name()
 }
 
 // The symbol of the package procedure 'val', bound to 'vart'.  Those that
@@ -436,8 +440,8 @@ func pathToPrefix(path string) string {
 }
 
 // Writes the object of 'modules' and the start object, whose _start calls
-// 'entry', links them and the runtime library with GNU ld, and returns a
-// CPU with the executable loaded.  The objects and the executable are in
+// 'entry', links them with GNU ld, and returns a CPU with the executable
+// loaded.  The objects and the executable are in
 // a temporary directory, or in the -objdir directory, and the executable
 // is copied to 'executableName' if that is not empty.
 func link(modules []*moduleObjectT, entry string, executableName string) *emulator.CpuT {
@@ -455,15 +459,11 @@ func link(modules []*moduleObjectT, entry string, executableName string) *emulat
 		defer os.RemoveAll(temp)
 		dir = temp
 	}
-	_, err := os.Stat(*runtimeLibrary)
-	if err != nil {
-		panicf("the runtime library is missing (the driver's -buildruntime makes it): %s", err)
-	}
 	startFile := filepath.Join(dir, "start.o")
 	programFile := filepath.Join(dir, "packages.o")
 	scriptFile := filepath.Join(dir, "link.ld")
 	executable := filepath.Join(dir, "program")
-	files := []string{startFile, *runtimeLibrary, programFile}
+	files := []string{startFile, programFile}
 	for _, err := range []error{
 		emulator.WriteElfObject(startObject(entry), startFile),
 		emulator.WriteElfObject(buildObject(modules), programFile),

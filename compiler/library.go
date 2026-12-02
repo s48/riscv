@@ -9,11 +9,11 @@ import (
 
 // Library routines are code that primops call, such as code that needs
 // a loop, which a primop's straight-line code can't have.  Those here,
-// written in assembly, are in the runtime library, after the runtime
-// package's code (see BuildRuntime), with global symbols, and are
-// called as procedures in other objects are, by an auipc and a jalr
-// that the linker fills in.  Their symbols have the runtime package's
-// prefix, like those of the package's own procedures.
+// written in assembly, are generated for every program, as a module of
+// their own (see routinesObject), with global symbols, and are called
+// by an auipc and a jalr that the linker fills in.  Their symbols have
+// the runtime package's prefix, like those of the package's own
+// procedures.
 //
 // They do not use the standard calling convention.  Like a system
 // call, each has its arguments in fixed registers and changes only
@@ -25,7 +25,7 @@ type libraryRoutineT struct {
 	generate func(insts *riscvInstsT)
 }
 
-// In the order in which they appear in the runtime library.
+// In the order in which they appear in the routines' module.
 var libraryRoutines = []libraryRoutineT{
 	{"copyBytes", func(insts *riscvInstsT) { generateCopyLoop(insts, 1) }},
 	{"copyDoublewords", generateCopyDoublewords},
@@ -38,6 +38,37 @@ var libraryRoutines = []libraryRoutineT{
 	{"compareStrings", generateCompareStrings},
 	{"allocateObject", generateAllocateObject},
 	{"allocateArray", generateAllocateArray},
+}
+
+// The library routines, as a module of their own, with no package.
+// Their code needs nothing filled in.
+func routinesObject() *moduleObjectT {
+	insts := &riscvInstsT{}
+	starts := []int{}
+	for _, routine := range libraryRoutines {
+		starts = append(starts, len(insts.instructions))
+		routine.generate(insts)
+	}
+	for _, inst := range insts.instructions {
+		if inst.fixup != nil {
+			panic("a library routine has an instruction to be filled in")
+		}
+	}
+	bits := insts.bits()
+	object := &moduleObjectT{code: make([]uint32, len(bits)), initProc: -1}
+	for i, routine := range libraryRoutines {
+		// Each routine's code ends where the next routine's starts,
+		// except for the last routine's, which ends at the end of the
+		// code.
+		end := len(bits)
+		if i+1 < len(starts) {
+			end = starts[i+1]
+		}
+		symbol := routineSymbol(routine.name)
+		object.addWords(starts[i], symbol, bits[starts[i]:end])
+		object.procs = append(object.procs, objectProcT{symbol: symbol, offset: starts[i], global: true})
+	}
+	return object
 }
 
 // The import path of the package that the library routines are in, as

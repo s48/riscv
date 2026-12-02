@@ -23,18 +23,14 @@ Five do not, and they are the most important to know about (see
   arrive in a1-a7 (a0 holds the closure). `_start` exits with the
   value the entry point returns.
 - The driver converts only the procedures that the entry point
-  reaches. An imported package is compiled whole, as its own ELF
-  object, and GNU `ld` (`riscv64-unknown-elf-ld`) links all of the
-  objects with a start object, which has only `_start`, and the
-  runtime library.
-- The runtime library is one object holding the runtime package,
-  `github.com/s48/riscv/compiler/runtime`, which is written in the
-  subset, and the library routines written in assembly. Every
-  program links it. It is compiled once, separately from the
-  programs, by `go run . -buildruntime` in `cmd`. By default it goes
-  to `compiler/runtime/runtime.o`; the `-runtime` flag names another
-  file, both for building it and for linking. It has to be rebuilt
-  whenever the runtime package or the library routines change.
+  reaches. An imported package is compiled whole. Each package is
+  compiled after the packages that it imports, and all of them, with
+  the library routines, written in assembly, are put in one ELF
+  object, which GNU `ld` (`riscv64-unknown-elf-ld`) links with a
+  start object, which has only `_start`.
+- The runtime package, `github.com/s48/riscv/compiler/runtime`, which
+  is written in the subset, is compiled with each program that
+  imports it, as any other package is. Nothing is prebuilt.
 - The runtime package is a module of its own, in `compiler/runtime`,
   with no dependencies, so that test modules can import it with a
   `replace`.

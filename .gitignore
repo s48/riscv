@@ -1,2 +1,0 @@
-# The runtime library, which the driver's -buildruntime makes.
-/compiler/runtime/runtime.o

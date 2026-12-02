@@ -264,8 +264,6 @@ var gdbServer = flag.Bool("gdb", false, "Run GDB server.")
 var testCase = flag.String("test", "", "Test to run.")
 var writeObjectFile = flag.Bool("objectfile", false,
 	"Write the linked executable, as <test>.elf (-objdir keeps the objects).")
-var buildRuntime = flag.Bool("buildruntime", false,
-	"Compile the runtime library, to the -runtime file, and exit.")
 var writeHeapDump = flag.Bool("dumpheap", false,
 	"Write the run's heap dump, as <test>.heap (see heap_dump.go).")
 var checkDumpFile = flag.String("checkdump", "",
@@ -273,10 +271,6 @@ var checkDumpFile = flag.String("checkdump", "",
 
 func main() {
 	flag.Parse()
-	if *buildRuntime {
-		compiler.BuildRuntime()
-		return
-	}
 	if *checkDumpFile != "" {
 		fmt.Printf("%s\n", checkDump(*checkDumpFile))
 		return
