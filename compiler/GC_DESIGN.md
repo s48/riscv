@@ -282,7 +282,11 @@ to be large enough for the worst single event.
     after it, is at the start of the emulator block at 0x80050000.
     The two spaces, 64 KB each (`spaceSize` in `object.go`), are the
     next two blocks, space 0 at 0x80060000 and space 1 at
-    0x80070000. The program allocates from space 0 first. The bitmap
+    0x80070000. The program allocates from space 0 first.
+    **Since 2026-12-01** the emulator's layout has a 1 MB program
+    space and a 256 KB stack, so the thread object is at the
+    emulator's `ThreadAddress`, 0x80140000, and the spaces are at
+    0x80150000 and 0x80160000. The bitmap
     covers both spaces, 2 KB, and its first bit is for space 0's
     start, whichever space is current.
 - **Primops,** usable only by the runtime package

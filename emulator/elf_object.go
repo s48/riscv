@@ -276,6 +276,10 @@ func LoadElf(filename string) (*CpuT, error) {
 		if prog.Type != elf.PT_LOAD || prog.Memsz == 0 {
 			continue
 		}
+		if prog.Vaddr < MemoryStart || ProgramLimit < prog.Vaddr+prog.Memsz {
+			return nil, fmt.Errorf("a segment of %s, at %X-%X, is outside the program's space, %X-%X",
+				filename, prog.Vaddr, prog.Vaddr+prog.Memsz, uint64(MemoryStart), uint64(ProgramLimit))
+		}
 		data := make([]byte, prog.Memsz)
 		_, err := prog.ReadAt(data[:prog.Filesz], 0)
 		if err != nil {

@@ -521,10 +521,11 @@ func link(objects []*emulator.ObjectT, entry string, executableName string) *emu
 // root tables, collected into one between __gcroots_start and
 // __gcroots_end.  The data is on the page after them, as it is a
 // separate segment.  The packages' .init_array entries follow the data,
-// sorted by their priorities.  The thread object is at the start of the
-// emulator's block at MemoryStart+0x50000, and the heap's two spaces
-// are in the blocks after it (see spaceSize).
-const linkerScript = `
+// sorted by their priorities.  The program has to fit below the
+// emulator's ProgramLimit.  The thread object is at the emulator's
+// ThreadAddress, the start of a block, and the heap's two spaces are in
+// the blocks after it (see spaceSize).
+var linkerScript = fmt.Sprintf(`
 ENTRY(_start)
 SECTIONS
 {
@@ -544,9 +545,9 @@ SECTIONS
 		KEEP(*(.init_array))
 		__init_array_end = .;
 	}
-	__thread = 0x80050000;
+	__thread = %#x;
 }
-`
+`, emulator.ThreadAddress)
 
 // The thread object, with the object-start bitmap after it, is at the
 // start of an emulator block, and the heap's two spaces, each

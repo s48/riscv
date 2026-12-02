@@ -410,9 +410,8 @@ makes the memory problem in section 4 apply on both sides.
 `crypto/rand.Read` now comes from the compiler's own `crypto/rand`: a
 SHA-256-based generator seeded from the RISC-V `seed` CSR, which the
 emulator provides in part, pseudo-randomly (2026-12-01). A real
-entropy source remains out of scope (section 5). `tls13` now compiles
-and links, but at about 105 KB of code and data it is larger than the
-emulator's 64 KB program block.
+entropy source remains out of scope (section 5). `tls13` now compiles,
+links and loads: the emulator's program space is 1 MB (2026-12-01).
 4. Platform: a way to provision the certificate, key and roots. (The
    real-time clock and the secure random source are out of scope; see
    section 5.)

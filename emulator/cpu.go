@@ -72,23 +72,40 @@ type SegmentT struct {
 	Size    uint64 // in bytes
 }
 
+// The memory layout, in blocks of BlockSize bytes from MemoryStart:
+// the program's code and data, the stack, the block with the thread
+// object and the object-start bitmap, and the heap's two spaces.  The
+// compiler's linker script and _start follow it (see ThreadAddress).
+const (
+	BlockSize     = 0x10000
+	programBlocks = 16 // 1 MB
+	stackBlocks   = 4  // 256 KB
+	heapBlocks    = 2  // one for each space
+	// The end of the program's space, which LoadElf checks.
+	ProgramLimit = MemoryStart + programBlocks*BlockSize
+	// The stack grows down from here.
+	StackTop = ProgramLimit + stackBlocks*BlockSize
+	// The thread object is at the start of the block after the stack,
+	// and the heap's spaces are in the blocks after that.
+	ThreadAddress = StackTop
+	memoryBlocks  = programBlocks + stackBlocks + 1 + heapBlocks
+)
+
 func NewCpu() *CpuT {
 	cpu := &CpuT{}
 	cpu.memory = make([]*[65536]byte, 64)
-	cpu.memory[0] = new([65536]byte)
-	cpu.memory[2] = new([65536]byte) // stack
-	cpu.memory[5] = new([65536]byte) // thread object and bitmap
-	cpu.memory[6] = new([65536]byte) // heap space 0
-	cpu.memory[7] = new([65536]byte) // heap space 1
+	for i := range memoryBlocks {
+		cpu.memory[i] = new([65536]byte)
+	}
 	cpu.csrValues = map[*csrT]uint64{}
 	cpu.seedState = 0x9E3779B97F4A7C15 // any nonzero value
 	cpu.breakpoints = map[uint64]struct{}{}
 
 	cpu.Registers[returnAddress] = MemoryStart + 0x20000
-	cpu.Registers[stackPointer] = MemoryStart + 0x30000
+	cpu.Registers[stackPointer] = StackTop
 	cpu.Registers[globalPointer] = MemoryStart + 0x40000
-	cpu.Registers[threadPointer] = MemoryStart + 0x50000
-	cpu.Registers[framePointer] = MemoryStart + 0x30000 // x80000
+	cpu.Registers[threadPointer] = ThreadAddress
+	cpu.Registers[framePointer] = StackTop
 
 	return cpu
 }
