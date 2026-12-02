@@ -75,8 +75,9 @@ func makeDataSection(
 	return data
 }
 
-// The package variable 'packageVar' as link needs it.  A string's
-// record is made when the data is written.
+// The package variable 'packageVar' as link needs it.  A variable that
+// starts with a string points to the string literal's record, which is
+// added to the data with the others.
 func makeObjectVar(packageVar front.PackageVarT) objectVarT {
 	vart := packageVar.Var
 	nativeType := convertType(vart.Type)
@@ -177,7 +178,13 @@ func (data *dataSectionT) write(object *emulator.ObjectT) {
 	for _, packageVar := range data.packageVars {
 		at := data.varOffsets[packageVar.symbol]
 		if packageVar.isString {
-			put(at, data.stringRecord(object, string(packageVar.value), at))
+			object.AddDataReloc(&emulator.RelocT{
+				Offset: uint64(at),
+				Type:   elf.R_RISCV_64,
+				Symbol: ".data",
+				Addend: int64(data.stringOffsets[string(packageVar.value)]),
+			})
+			put(at, make([]byte, packageVar.size))
 		} else if packageVar.value != nil {
 			put(at, packageVar.value)
 		} else {

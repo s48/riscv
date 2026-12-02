@@ -67,8 +67,8 @@ type objectProcT struct {
 // A package variable: its symbol, its name, for the listing, whether
 // it is exported, its size and starting value, and, if it is one of the
 // garbage collector's roots, the descriptor of its type.  A variable
-// that starts with a string is the string's record, whose data pointer
-// link fills in.
+// that starts with a string points to the record of a string literal,
+// which link adds to the data and fills in.
 type objectVarT struct {
 	symbol string
 	name   string

@@ -31,12 +31,13 @@ capable collector later.
 
 These are the facts the design depends on.
 
-- An aggregate (array, struct, string record) is referred to by the
-  address of its data. A value of aggregate type *is* that address.
-- A slice's value is the address of its record, which is never changed
-  once made. A variable, field or element of a slice type holds that
-  address, like a pointer, and a nil slice is a null pointer
-  (2026-12-02; it was an aggregate, stored in place, before).
+- An aggregate (array, struct) is referred to by the address of its
+  data. A value of aggregate type *is* that address.
+- A slice's or a string's value is the address of its record, which is
+  never changed once made. A variable, field or element of a slice or
+  string type holds that address, like a pointer. A nil slice, or a
+  string that has never been set, is a null pointer (2026-12-02; both
+  were aggregates, stored in place, before).
 - Aggregates nested in arrays and structs are stored in place, so an
   aggregate part's value is an address inside its containing object.
 - Objects have no headers. Allocation bumps `thread.heapPointer`
@@ -114,7 +115,8 @@ elements, one after another, rounded up to 8 bytes.
   layout and a count, so `[1000]T` does not list a thousand offsets.
   Arrays nested inside other types are expanded: each of their pointer
   words is listed.
-- **Pointer words** are pointers, slices' and strings' data pointers,
+- **Pointer words** are pointers, slices and strings (pointers to
+  their records), the data pointers in slices' and strings' records,
   procedure values (pointers to closures), and captured references to
   cells or aggregates. A method value's receiver is one when it is an
   address. Code addresses are not listed: they are outside the heap,
@@ -147,8 +149,8 @@ elements, one after another, rounded up to 8 bytes.
     its descriptor's address, relocated against `.data` and `.rodata`.
     A variable's descriptor is the one a heap object of its type would
     have, so an array variable is its element's layout and a count. A
-    slice variable holds a pointer to its record, and its descriptor is
-    that of one pointer.
+    slice or string variable holds a pointer to its record, and its
+    descriptor is that of one pointer.
   - The linker script puts `.gcroots` after `.rodata`, in the
     read-only segment, between `__gcroots_start` and `__gcroots_end`.
   - **Decision (2026-12-01):** `_start` stores the two bounds in the

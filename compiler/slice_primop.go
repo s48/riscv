@@ -9,13 +9,13 @@ import (
 	"github.com/s48/transform/cps"
 )
 
-// Primops for slices.  A slice's value is a pointer to its record, of a
-// pointer to its data, its length, and its capacity, which is never
-// changed once made (see nativeSliceT).  A nil slice is a null pointer,
-// so the code that reads a record treats a null one as all zeros (see
-// loadSliceField).  Strings have records with the same first two
-// fields, which are never null, and many of these primops work for them
-// too.
+// Primops for slices and strings.  A slice's value is a pointer to its
+// record, of a pointer to its data, its length, and its capacity, which
+// is never changed once made (see nativeSliceT).  A string's is a
+// pointer to a record with the same first two fields (see
+// nativeStringT), so many of these primops work for both.  A nil slice
+// and an empty string may be null pointers, so the code that reads a
+// record treats a null one as all zeros (see loadRecordField).
 //
 // A pointer into a slice's data is not a pointer into the slice's
 // record.  Assigning to the slice replaces the record, and the pointer
@@ -86,25 +86,15 @@ func (insts *riscvInstsT) trap() {
 	insts.iFormat(1, r0, 0, r0, 0x73)
 }
 
-// Loads the field at 'offset' of the record of 'value', a slice or a
-// string, into 'out', which may be in the same register.
-func (insts *riscvInstsT) loadRecordField(value cps.NodeT, offset int, out any) {
-	if nodeType(value).kind() == sliceType {
-		insts.loadSliceField(value, offset, out)
-	} else {
-		insts.load(value, offset, out)
+// Loads the field at 'offset' of the record of 'record', a slice or a
+// string, into 'out', which may be the same register.  A nil slice or
+// an empty string may be a null pointer, whose fields are all zero.
+func (insts *riscvInstsT) loadRecordField(record any, offset int, out any) {
+	if regNumber(record) != regNumber(out) {
+		insts.addImm(record, out, 0) // zero if the pointer is null
 	}
-}
-
-// Loads the field at 'offset' of the record of the slice 'slice' into
-// 'out', which may be the same register.  A nil slice is a null
-// pointer, whose fields are all zero.
-func (insts *riscvInstsT) loadSliceField(slice any, offset int, out any) {
-	if regNumber(slice) != regNumber(out) {
-		insts.addImm(slice, out, 0) // zero if the slice is nil
-	}
-	insts.branch(0, slice, r0, 8) // beq: skip the load if the slice is nil
-	insts.load(slice, offset, out)
+	insts.branch(0, record, r0, 8) // beq: skip the load if the pointer is null
+	insts.load(record, offset, out)
 }
 
 //----------------------------------------------------------------
@@ -134,7 +124,7 @@ func (primop *capPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT
 }
 func (primop *capPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {
 	nodeSliceType(call.Inputs[0])
-	insts.loadSliceField(call.Inputs[0], sliceCapacity, call.Outputs[0])
+	insts.loadRecordField(call.Inputs[0], sliceCapacity, call.Outputs[0])
 }
 
 //----------------------------------------------------------------
@@ -263,9 +253,10 @@ func (primop *checkSliceBoundsPrimopT) generate(insts *riscvInstsT, call *cps.Ca
 }
 
 // slicePointer(x, low) returns the address of x[low], where x is an
-// array, a slice, or a string, without checking 'low', which checkSliceBounds has
-// done.  'low' may be the length.  For an array the address is into the
-// array, but for a slice it is into the slice's data, not the slice.
+// array, a slice, or a string, without checking 'low', which
+// checkSliceBounds has done.  'low' may be the length.  For an array
+// the address is into the array, but for a slice or a string it is into
+// its data, not its record.
 type slicePointerPrimopT struct{}
 
 func (primop *slicePointerPrimopT) Name() string                 { return "slicePointer" }
@@ -289,10 +280,10 @@ func (primop *slicePointerPrimopT) generate(insts *riscvInstsT, call *cps.CallNo
 	case *nativeArrayT:
 		insts.addScaledIndex(x, low, typ.contents.sizeBytes(), out)
 	case *nativeSliceT:
-		insts.loadSliceField(x, sliceData, out)
+		insts.loadRecordField(x, sliceData, out)
 		insts.addScaledIndex(out, low, typ.contents.sizeBytes(), out)
 	case *nativeStringT:
-		insts.load(x, sliceData, out)
+		insts.loadRecordField(x, sliceData, out)
 		insts.addScaledIndex(out, low, 1, out)
 	default:
 		panicf("slicePointer of %s", typ)
@@ -739,11 +730,8 @@ func (primop *sliceToArrayPrimopT) generate(insts *riscvInstsT, call *cps.CallNo
 
 //----------------------------------------------------------------
 // errorMessage(err) is err.Error(), for Go's built-in error type.  An
-// error points to a record whose first field is the message, a string
-// stored in place (see errorType), and an aggregate's value is its
-// address, so the message is the error itself, with the string type.
-// The move is there only to give the result its own variable and
-// type.
+// error points to a record whose first field is the message (see
+// errorType), a string, which is a pointer to the string's record.
 
 type errorMessagePrimopT struct{}
 
@@ -754,7 +742,7 @@ func (primop *errorMessagePrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT,
 	return uses(intIn), uses(intOut)
 }
 func (primop *errorMessagePrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {
-	insts.addImm(call.Inputs[0], call.Outputs[0], 0)
+	insts.load(call.Inputs[0], 0, call.Outputs[0])
 }
 
 //----------------------------------------------------------------

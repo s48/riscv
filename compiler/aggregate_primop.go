@@ -13,10 +13,10 @@ import (
 	"github.com/s48/transform/cps"
 )
 
-// Primops for aggregates (arrays, structs, and strings): making them,
-// indexing them, copying them, and making composite literals, which
-// include slice literals.  'new' and the literal primops also make
-// slices' records.  The primops that only slices have are in
+// Primops for aggregates (arrays and structs): making them, indexing
+// them, copying them, and making composite literals, which include
+// slice literals.  'new' and the literal primops also make slices' and
+// strings' records.  The primops for slices and strings are in
 // slice_primop.go.
 
 func init() {
@@ -152,11 +152,11 @@ func (primop *newPrimopT) ClobberedRegisters(call *cps.CallNodeT) []cps.Register
 	return allocateObjectClobbers(objectSize(call.Outputs[0].Type.(nativeTypeT)))
 }
 
-// Allocate an aggregate's data, or a slice's record.  Parts that are
-// themselves aggregates are stored in place.
+// Allocate an aggregate's data, or a slice's or a string's record.
+// Parts that are themselves aggregates are stored in place.
 func (primop *newPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {
 	typ := call.Outputs[0].Type.(nativeTypeT)
-	if !isAggregate(typ) && typ.kind() != sliceType {
+	if !isAggregate(typ) && !isRecordPointer(typ) {
 		panicf("new of non-aggregate type %s", typ)
 	}
 	insts.allocateObject(objectSize(typ), objectDescriptor(typ))
@@ -278,8 +278,9 @@ func (primop *copyAggregatePrimopT) generate(insts *riscvInstsT, call *cps.CallN
 
 // defaultValuePrimopT creates the default value for its output.  For
 // an aggregate this is a call to 'new', and for anything else it is a
-// literal zero, bound to the output with 'let'.  A nil slice, pointer,
-// or procedure value is a null pointer.
+// literal, bound to the output with 'let'.  A nil slice, pointer, or
+// procedure value is a null pointer, and a string is "", whose record
+// is static data.
 //
 // This is a macro primop, in that its ToCps method does not add a
 // call to itself.
@@ -305,10 +306,15 @@ func (primop *defaultValuePrimopT) ToCps(
 		call = cps.MakeCall(cps.LookupPrimop("new"), resultVars)
 	} else {
 		// A bool's literal is a constant.Bool; an integer 0 would be
-		// rejected wherever the literal is used as a bool.
+		// rejected wherever the literal is used as a bool.  Likewise a
+		// string's is a constant.String, so that it is compared with
+		// other string literals as a string when they are folded.
 		var zero any = int64(0)
-		if nativeType == theBoolType {
+		switch nativeType {
+		case theBoolType:
 			zero = constant.MakeBool(false)
+		case theStringType:
+			zero = constant.MakeString("")
 		}
 		value := cps.MakeLiteral(zero, nativeType)
 		call = cps.MakeCall(cps.LookupPrimop("let"), resultVars, value)
@@ -389,9 +395,9 @@ func (primop *makeLiteralPrimopT) ToCps(
 	}
 }
 
-// Makes the aggregate or slice record 'result', with values[j] in the
-// field at paths[j], a path of field indexes into nested aggregates.
-// Fields that are not given are zero.
+// Makes the aggregate, or the slice or string record, 'result', with
+// values[j] in the field at paths[j], a path of field indexes into
+// nested aggregates.  Fields that are not given are zero.
 func buildAggregate(
 	result *cps.VariableT,
 	typ nativeTypeT,

@@ -126,8 +126,8 @@ func (primop *sysReadWritePrimopT) ClobberedRegisters(call *cps.CallNodeT) []cps
 func (primop *sysReadWritePrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {
 	// The slice is in a1, which gets its data, so it is moved first.
 	insts.addImm(reg(11), rTemp, 0)
-	insts.loadSliceField(rTemp, sliceData, reg(11))
-	insts.loadSliceField(rTemp, sliceLength, reg(12))
+	insts.loadRecordField(rTemp, sliceData, reg(11))
+	insts.loadRecordField(rTemp, sliceLength, reg(12))
 	insts.loadImmediate(primop.number, rArg7)
 	insts.iFormat(0, r0, 0, r0, 0x73) // ecall
 }

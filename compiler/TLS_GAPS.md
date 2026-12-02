@@ -315,9 +315,10 @@ What it would take:
 - **Slices as values.** A slice header that doesn't escape can be a
   frame slot, or three registers. In the second case `nativeSliceT`
   stops being an aggregate, which touches every slice primop.
-  (2026-12-02: `nativeSliceT` is no longer an aggregate. A slice is a
-  pointer to a record that is never changed, so slices are never
-  copied, and a record that doesn't escape could go in the frame.)
+  (2026-12-02: `nativeSliceT` and `nativeStringT` are no longer
+  aggregates. A slice or a string is a pointer to a record that is
+  never changed, so they are never copied, and a record that doesn't
+  escape could go in the frame.)
 - **Skipping copies of read-only parameters.** A callee that never
   writes a parameter or takes its address can use the caller's data
   without copying it, if nothing can write the caller's original

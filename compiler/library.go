@@ -212,9 +212,10 @@ func generateZeroDoublewords(insts *riscvInstsT) {
 	insts.iFormat(0, rReturn, 0, r0, 0x67)                      // jalr zero, 0(ra)
 }
 
-// compareStrings compares the strings whose records are in a0 and a1,
-// byte by byte, unsigned, and leaves -1, 0, or 1 in a0 as the first is
-// less than, equal to, or greater than the second.  a0-a5 are changed.
+// compareStrings compares the strings in a0 and a1, either of which may
+// be an empty string that is a null pointer, byte by byte, unsigned,
+// and leaves -1, 0, or 1 in a0 as the first is less than, equal to, or
+// greater than the second.  a0-a5 are changed.
 func compareStringsClobbers() []cps.RegisterT {
 	return []cps.RegisterT{rReturn, reg(10), reg(11), reg(12), reg(13), reg(14), reg(15)}
 }
@@ -223,10 +224,10 @@ func generateCompareStrings(insts *riscvInstsT) {
 	x, y := reg(10), reg(11)
 	xLength, yLength, count, yByte := reg(12), reg(13), reg(14), reg(15)
 	xByte := rTemp
-	insts.load(x, sliceLength, xLength)
-	insts.load(y, sliceLength, yLength)
-	insts.load(x, sliceData, x)
-	insts.load(y, sliceData, y)
+	insts.loadRecordField(x, sliceLength, xLength)
+	insts.loadRecordField(y, sliceLength, yLength)
+	insts.loadRecordField(x, sliceData, x)
+	insts.loadRecordField(y, sliceData, y)
 	insts.addImm(xLength, count, 0)      // mv: count is the shorter length
 	insts.branch(7, yLength, xLength, 8) // bgeu: skip if y is at least as long
 	insts.addImm(yLength, count, 0)
@@ -405,8 +406,8 @@ func (insts *riscvInstsT) skipIf(funct3 uint32, rs1 any, rs2 any, block *riscvIn
 //   - appendElements takes the number of new elements in a1, and leaves
 //     the address of the first one in a1 for the caller to fill in.
 //   - appendSpread, for append(s, x...), takes the slice or string x in
-//     a1, which may also be nil, and copies its elements, which may
-//     overlap the slice's.
+//     a1, which may also be a null pointer, and copies its elements,
+//     which may overlap the slice's.
 //
 // They change ra, a0-a7 and t1-t6.
 func appendClobbers() []cps.RegisterT {
@@ -433,17 +434,17 @@ func generateAppend(insts *riscvInstsT, spread bool) {
 	insts.addImm(reg(12), elementSize, 0)
 	insts.addImm(reg(14), recordDescriptor, 0) // a4 is now free for 'added'
 	if spread {
-		insts.loadSliceField(reg(11), sliceData, sourceData)
-		insts.loadSliceField(reg(11), sliceLength, added)
+		insts.loadRecordField(reg(11), sliceData, sourceData)
+		insts.loadRecordField(reg(11), sliceLength, added)
 	} else {
 		insts.addImm(reg(11), added, 0)
 	}
 
 	// Read the slice, and find the new length.
-	insts.loadSliceField(slice, sliceLength, oldLength)
+	insts.loadRecordField(slice, sliceLength, oldLength)
 	insts.rFormat(0, added, oldLength, 0, newLength, 0x33) // add
-	insts.loadSliceField(slice, sliceCapacity, capacity)
-	insts.loadSliceField(slice, sliceData, data)
+	insts.loadRecordField(slice, sliceCapacity, capacity)
+	insts.loadRecordField(slice, sliceData, data)
 
 	// If there isn't room, replace 'data' and 'capacity' with a new,
 	// larger array holding a copy of the old elements.  The code for
@@ -528,7 +529,8 @@ const sliceRecordSize = 24
 const stringRecordSize = 16
 
 // The concatStrings routine returns a new string with the bytes of the
-// string in a0 followed by those of the string in a1.  a2 is the
+// string in a0 followed by those of the string in a1, either of which
+// may be an empty string that is a null pointer.  a2 is the
 // descriptor of a made array of bytes and a3 that of a string record.
 // It traps if the new length is 2^20 or more, as newArray does, and if
 // the heap runs out.  The new string is left in a0.  It changes the
@@ -541,10 +543,10 @@ func generateConcatStrings(insts *riscvInstsT) {
 
 	// Read the strings, and find the new length, trapping if it is
 	// unreasonably large.
-	insts.load(reg(10), sliceData, firstData)
-	insts.load(reg(10), sliceLength, firstLength)
-	insts.load(reg(11), sliceData, secondData)
-	insts.load(reg(11), sliceLength, secondLength)
+	insts.loadRecordField(reg(10), sliceData, firstData)
+	insts.loadRecordField(reg(10), sliceLength, firstLength)
+	insts.loadRecordField(reg(11), sliceData, secondData)
+	insts.loadRecordField(reg(11), sliceLength, secondLength)
 	insts.addImm(reg(13), recordDescriptor, 0)
 	insts.rFormat(0, secondLength, firstLength, 0, length, 0x33) // add
 	insts.iFormat(20, length, 5, rTemp, 0x13)                    // srli
@@ -594,11 +596,11 @@ func sliceToArrayClobbers() []cps.RegisterT {
 func generateSliceToArray(insts *riscvInstsT) {
 	slice, count, byteCount, descriptor := reg(10), reg(11), reg(12), reg(13)
 	length, sourceData, copyCount, dest := reg(14), reg(15), reg(16), reg(17)
-	insts.loadSliceField(slice, sliceLength, length)
+	insts.loadRecordField(slice, sliceLength, length)
 	trap := &riscvInstsT{}
 	trap.trap()
 	insts.skipIf(7, length, count, trap) // bgeu: the slice is long enough
-	insts.loadSliceField(slice, sliceData, sourceData)
+	insts.loadRecordField(slice, sliceData, sourceData)
 	insts.addImm(byteCount, copyCount, 0)
 	// An array of size zero is the zero-size object.
 	empty := &riscvInstsT{}
