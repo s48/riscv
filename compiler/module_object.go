@@ -27,11 +27,11 @@ type moduleObjectT struct {
 	importHeight int
 
 	// The module's code, its procedures' and then its library routines',
-	// if it has them, with the source line of each instruction, and the
+	// if it has them, with the source lines of its instructions, and the
 	// instructions that link fills in or relocates.  Offsets in the code
 	// are in instructions.
 	code   []uint32
-	lines  []emulator.LineRecord
+	lines  []lineRunT
 	fixups []fixupT
 	labels []objectLabelT
 
@@ -74,6 +74,13 @@ type objectVarT struct {
 	value      []byte
 	isString   bool
 	descriptor []byte
+}
+
+// The source line of 'count' instructions in a row, the next ones in
+// the code after those of the previous run.
+type lineRunT struct {
+	line  emulator.LineRecord
+	count int
 }
 
 // A label in the listing, before the instruction at 'offset'.
@@ -132,7 +139,6 @@ func (module *moduleT) makeObject() *moduleObjectT {
 		size += len(module.routines.instructions)
 	}
 	object.code = make([]uint32, size)
-	object.lines = make([]emulator.LineRecord, size)
 	for k, block := range module.codeBlocks {
 		at := module.blockOffsets[k]
 		if module.entryBlocks.Contains(k) {
@@ -172,21 +178,35 @@ func (module *moduleT) makeObject() *moduleObjectT {
 	return object
 }
 
-// Puts 'words', instructions that need nothing filled in, at 'at' in the
-// code, labeled 'name'.
+// Puts 'words', instructions that need nothing filled in and have no
+// source line, at 'at' in the code, labeled 'name'.
 func (object *moduleObjectT) addWords(at int, name string, words []uint32) {
 	object.labels = append(object.labels, objectLabelT{at, name})
 	copy(object.code[at:], words)
+	object.addLine(emulator.LineRecord{}, len(words))
+}
+
+// Adds the line of the next 'count' instructions, which are added in
+// order.
+func (object *moduleObjectT) addLine(line emulator.LineRecord, count int) {
+	last := len(object.lines) - 1
+	if 0 <= last && object.lines[last].line == line {
+		object.lines[last].count += count
+	} else {
+		object.lines = append(object.lines, lineRunT{line, count})
+	}
 }
 
 // Puts 'inst', of 'module', at 'at' in the code, with its source line
 // and its fixup, if it has one.
 func (object *moduleObjectT) addInst(module *moduleT, at int, inst instT) {
 	object.code[at] = inst.bits
+	line := emulator.LineRecord{}
 	if inst.pos != token.NoPos {
 		position := module.frontEnd.FileSet.Position(inst.pos)
-		object.lines[at] = emulator.LineRecord{Filename: position.Filename, Line: position.Line}
+		line = emulator.LineRecord{Filename: position.Filename, Line: position.Line}
 	}
+	object.addLine(line, 1)
 	if inst.fixup == nil {
 		return
 	}

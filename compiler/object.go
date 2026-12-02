@@ -272,13 +272,20 @@ func (object *objectBuilderT) writeModuleText(module *moduleObjectT) {
 			}
 		}
 	}
+	i := 0    // the next instruction
 	next := 0 // the next label to list
-	for i, bits := range code {
-		for *printListing && next < len(module.labels) && module.labels[next].offset <= i {
-			fmt.Printf("%s:\n", module.labels[next].name)
-			next++
+	for _, run := range module.lines {
+		for range run.count {
+			for *printListing && next < len(module.labels) && module.labels[next].offset <= i {
+				fmt.Printf("%s:\n", module.labels[next].name)
+				next++
+			}
+			object.putInst(base+i*4, code[i], run.line)
+			i++
 		}
-		object.putInst(base+i*4, bits, module.lines[i])
+	}
+	if i != len(code) {
+		panicf("%s has lines for %d of its %d instructions", module.packagePath, i, len(code))
 	}
 }
 
