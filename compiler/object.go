@@ -8,7 +8,6 @@ import (
 	"encoding/binary"
 	"flag"
 	"fmt"
-	"go/token"
 	"go/types"
 	"maps"
 	"os"
@@ -19,14 +18,14 @@ import (
 
 	"github.com/s48/riscv/emulator"
 	"github.com/s48/transform/cps"
-	"github.com/s48/transform/front"
 )
 
-// A module is compiled to a relocatable ELF object, which a standard
-// linker, GNU ld, links with the start object and the runtime library
-// to make an executable.
+// The compiled modules of a program are put in one relocatable ELF
+// object, which a standard linker, GNU ld, links with the start object
+// and the runtime library to make an executable.  The runtime library
+// is an object of the same kind, of the one module in it.
 //
-// Jumps and code addresses within the module's .text are filled in here,
+// Jumps and code addresses within a module's code are filled in here,
 // as the linker does not change them without relaxation, which nothing
 // here asks for.  An address in .data, which the linker places, is
 // loaded PC-relative by an auipc and an addi with R_RISCV_PCREL_HI20
@@ -36,29 +35,36 @@ import (
 //
 // The package procedures and variables have symbols, named for their
 // package, which are global if they are exported.  The entry point's is
-// always global, as the runtime refers to it.
+// always global, as the runtime refers to it.  A module's references to
+// the procedures and variables of other modules are relocated against
+// their symbols, which are defined in the same object, or, for the
+// runtime package's, in the runtime library.
 
 var linker = flag.String("ld", "riscv64-unknown-elf-ld", "GNU ld for RISC-V.")
 var objectDir = flag.String("objdir", "", "Keep the objects and the linker script in this directory.")
 
-// An object being built: its contents, its data section, the source line
-// of each instruction, the symbols in other objects that it refers to,
-// and the labels for the listing.
+// An object being built: its contents, its data section, where each
+// module's code starts, the source line of each instruction, the symbols
+// that it refers to, which may be in other objects, and the labels for
+// the listing.
 type objectBuilderT struct {
 	contents *emulator.ObjectT
 	data     *dataSectionT
 	// The offsets of the heap objects' descriptors in .rodata.
 	rodataOffsets map[string]int
-	lines         []emulator.LineRecord
-	externals     map[string]bool
-	labels        map[uint64]string // by offset in .text
+	// The byte offset in .text of each module's code.
+	textOffsets map[*moduleObjectT]int
+	lines       []emulator.LineRecord
+	externals   map[string]bool
+	labels      map[uint64]string // by offset in .text
 }
 
 func makeObjectBuilder() *objectBuilderT {
 	return &objectBuilderT{
-		contents:  &emulator.ObjectT{DataAligned: 8},
-		externals: map[string]bool{},
-		labels:    map[uint64]string{},
+		contents:    &emulator.ObjectT{DataAligned: 8},
+		textOffsets: map[*moduleObjectT]int{},
+		externals:   map[string]bool{},
+		labels:      map[uint64]string{},
 	}
 }
 
@@ -68,20 +74,18 @@ func (object *objectBuilderT) makeText(instCount int) {
 	object.lines = make([]emulator.LineRecord, instCount)
 }
 
-// Puts the instruction 'bits' at byte offset 'at' in .text, from
-// 'position' in the source if that is valid, listing it, with 'comment',
-// if asked.
-func (object *objectBuilderT) putInst(at int, bits uint32, position token.Position, comment string) {
+// Puts the instruction 'bits' at byte offset 'at' in .text, from 'line'
+// in the source if it has one, listing it, with the line number, if
+// asked.
+func (object *objectBuilderT) putInst(at int, bits uint32, line emulator.LineRecord) {
 	binary.LittleEndian.PutUint32(object.contents.Text[at:], bits)
-	if position.IsValid() {
-		object.lines[at/4] = emulator.LineRecord{Filename: position.Filename, Line: position.Line}
-	}
+	object.lines[at/4] = line
 	if *printListing {
 		inst := emulator.Disassemble(uint64(at), bits, object.labels)
-		if comment == "" {
+		if line.Line == 0 {
 			fmt.Printf("  %s\n", inst)
 		} else {
-			fmt.Printf("  %-20s %s\n", inst, comment)
+			fmt.Printf("  %-20s %d\n", inst, line.Line)
 		}
 	}
 }
@@ -91,15 +95,15 @@ func (object *objectBuilderT) addLineInfo() {
 	emulator.AddObjectLineInfo(object.contents, object.lines)
 }
 
-// Notes that 'symbol' is in another object, so that the object has it as
-// an undefined symbol, and returns it.
+// Notes that 'symbol' is in another module, so that the object has it as
+// an undefined symbol if no module in it defines it, and returns it.
 func (object *objectBuilderT) external(symbol string) string {
 	object.externals[symbol] = true
 	return symbol
 }
 
 // Adds the relocation for the auipc and jalr at 'at' in .text, which call
-// 'symbol' in another object.
+// 'symbol' in another module.
 func (object *objectBuilderT) relocateCall(at int, symbol string) {
 	object.contents.AddTextReloc(&emulator.RelocT{
 		Offset: uint64(at),
@@ -132,24 +136,36 @@ func (object *objectBuilderT) relocateAddress(at int, symbol string, target int)
 	})
 }
 
-// Builds the object of 'module' from its generated code, its data, and
-// its package variables, and returns its contents.
-func buildObject(module *moduleT) *emulator.ObjectT {
+// Builds one object of 'modules' from their code, their data, and their
+// package variables, and returns its contents.  The modules' code is in
+// .text in the order of 'modules', and their templates, string literals,
+// and descriptors are shared, each put in only once.
+func buildObject(modules []*moduleObjectT) *emulator.ObjectT {
 	object := makeObjectBuilder()
-	packageVars := module.frontEnd.PackageVars()
-	object.data = makeDataSection(module.generator.data, module.generator.strings, packageVars)
-	roots := gcRoots(packageVars)
-	descriptors := slices.Clone(module.generator.descriptors)
-	for _, root := range roots {
-		descriptors = append(descriptors, root.descriptor)
+	templates := [][]byte{}
+	literals := []string{}
+	packageVars := []objectVarT{}
+	descriptors := [][]byte{}
+	for _, module := range modules {
+		templates = append(templates, module.templates...)
+		literals = append(literals, module.strings...)
+		packageVars = append(packageVars, module.vars...)
+		descriptors = append(descriptors, module.descriptors...)
+	}
+	object.data = makeDataSection(templates, literals, packageVars)
+	roots := []objectVarT{}
+	for _, packageVar := range packageVars {
+		if packageVar.descriptor != nil {
+			roots = append(roots, packageVar)
+			descriptors = append(descriptors, packageVar.descriptor)
+		}
 	}
 	object.addRodata(descriptors)
 	object.addGcRoots(roots)
-	object.makeLabels(module)
-	object.writeText(module)
+	object.writeText(modules)
 	object.writeData()
-	object.addModuleSymbols(module)
-	object.addInitArray(module)
+	object.addSymbols(modules)
+	object.addInitArray(modules)
 	return object.contents
 }
 
@@ -175,36 +191,18 @@ func (object *objectBuilderT) addRodata(descriptors [][]byte) {
 	})
 }
 
-// A package variable that can hold heap addresses, which makes it one
-// of the garbage collector's roots, and its descriptor.
-type gcRootT struct {
-	vart       *cps.VariableT
-	descriptor []byte
-}
-
-// The variables in 'packageVars' that are roots.
-func gcRoots(packageVars []front.PackageVarT) []gcRootT {
-	roots := []gcRootT{}
-	for _, packageVar := range packageVars {
-		typ := convertType(packageVar.Var.Type)
-		if 0 < len(pointerOffsets(typ)) {
-			roots = append(roots, gcRootT{vart: packageVar.Var, descriptor: objectDescriptor(typ)})
-		}
-	}
-	return roots
-}
-
-// Puts the module's root table in .gcroots: for each root, the address
-// of the variable, in .data, and the address of its descriptor, in
-// .rodata, which the linker fills in.  The linker collects the modules'
-// tables into one (see linkerScript).
-func (object *objectBuilderT) addGcRoots(roots []gcRootT) {
+// Puts the root table in .gcroots: for each root, a package variable
+// that can hold heap addresses, the address of the variable, in .data,
+// and the address of its descriptor, in .rodata, which the linker fills
+// in.  The linker collects the objects' tables into one (see
+// linkerScript).
+func (object *objectBuilderT) addGcRoots(roots []objectVarT) {
 	if len(roots) == 0 {
 		return
 	}
 	relocs := []*emulator.RelocT{}
 	for i, root := range roots {
-		offset, _ := object.data.varOffset(root.vart)
+		offset, _ := object.data.varOffset(root.symbol)
 		relocs = append(relocs,
 			&emulator.RelocT{
 				Offset: uint64(i * 16),
@@ -228,112 +226,87 @@ func (object *objectBuilderT) addGcRoots(roots []gcRootT) {
 	})
 }
 
-// The labels for the listing.
-func (object *objectBuilderT) makeLabels(module *moduleT) {
-	for i, block := range module.codeBlocks {
-		object.labels[uint64(module.blockOffsets[i])*4] = block.String()
+// Puts the code of 'modules' in .text, one after another, with DWARF line
+// information for it, listing it if asked.
+func (object *objectBuilderT) writeText(modules []*moduleObjectT) {
+	instCount := 0
+	for _, module := range modules {
+		object.textOffsets[module] = instCount * 4
+		instCount += len(module.code)
 	}
-}
-
-// Puts the code of 'module', from its code blocks and method entry
-// points, and then its library routines, if it has them, in .text, with
-// DWARF line information for it, listing it if asked.
-func (object *objectBuilderT) writeText(module *moduleT) {
-	routineCount := 0
-	if module.routines != nil {
-		routineCount = len(module.routines.instructions)
-	}
-	object.makeText(module.instCount + routineCount)
-	for k, block := range module.codeBlocks {
-		if module.entryBlocks.Contains(k) {
-			at := (module.blockOffsets[k] - methodEntrySize) * 4
-			object.writeWords(block.String()+" method entry", at, methodEntry())
-		}
-		if *printListing {
-			fmt.Printf("%s:\n", block)
-		}
-		at := module.blockOffsets[k] * 4
-		for _, insts := range block.Instructions {
-			at = object.writeInsts(module, insts, at)
+	object.makeText(instCount)
+	for _, module := range modules {
+		base := object.textOffsets[module]
+		for _, label := range module.labels {
+			object.labels[uint64(base+label.offset*4)] = label.name
 		}
 	}
-	if module.routines != nil {
-		object.writeRoutines(module)
+	for _, module := range modules {
+		object.writeModuleText(module)
 	}
 	object.addLineInfo()
 }
 
-// Writes instructions that need nothing filled in at byte offset 'at' in
-// .text.
-func (object *objectBuilderT) writeWords(name string, at int, words []uint32) {
-	if *printListing {
-		fmt.Printf("%s:\n", name)
-	}
-	for _, bits := range words {
-		object.putInst(at, bits, token.Position{}, "")
-		at += 4
-	}
-}
-
-// Writes the instructions for one call at byte offset 'at' in .text,
-// filling in the offsets of jumps and of the addresses in .text that they
-// load, and adding relocations for those in .data.  Returns the offset
-// after them.
-func (object *objectBuilderT) writeInsts(module *moduleT, insts []instT, at int) int {
-	addiBits := uint32(0) // for the addi after an auipc that has been filled in
-	for j, inst := range insts {
-		if inst.callTo != nil && inst.callTo.proc != nil {
-			// Fill in the offset to the called procedure.
+// Puts the code of 'module' in .text, filling in the offsets of jumps
+// and of the addresses in .text and .data that they load, and adding
+// relocations for those in other objects, listing it if asked.
+func (object *objectBuilderT) writeModuleText(module *moduleObjectT) {
+	code := slices.Clone(module.code)
+	base := object.textOffsets[module]
+	for _, fixup := range module.fixups {
+		at := base + fixup.at*4
+		switch fixup.kind {
+		case callProc:
 			jal := &riscvInstsT{}
-			jal.jFormat(module.procOffsets[inst.callTo.proc]*4-at, rReturn, 0x6f)
-			inst.bits = jal.instructions[0].bits
-		} else if inst.callTo != nil {
-			object.relocateCall(at, inst.callTo.symbol)
+			jal.jFormat((fixup.target-fixup.at)*4, rReturn, 0x6f)
+			code[fixup.at] = jal.instructions[0].bits
+		case callSymbol:
+			object.relocateCall(at, fixup.symbol)
+		default:
+			symbol, target := object.addressTarget(fixup)
+			if symbol == "" {
+				// Fill in the auipc and the addi after it.
+				code[fixup.at], code[fixup.at+1] = dataAddress(code[fixup.at], code[fixup.at+1], base+target-at)
+			} else {
+				object.relocateAddress(at, symbol, target)
+			}
 		}
-		symbol, target, isAddress := object.addressTarget(module, inst)
-		if isAddress && symbol != "" {
-			object.relocateAddress(at, symbol, target)
-		} else if isAddress {
-			// Fill in the auipc and the addi after it.
-			inst.bits, addiBits = dataAddress(inst.bits, insts[j+1].bits, target-at)
-		} else if addiBits != 0 {
-			inst.bits, addiBits = addiBits, 0
-		}
-		position := token.Position{}
-		if inst.pos != 0 {
-			position = module.frontEnd.FileSet.Position(inst.pos)
-		}
-		object.putInst(at, inst.bits, position, fmt.Sprint(int(inst.pos)))
-		at += 4
 	}
-	return at
+	next := 0 // the next label to list
+	for i, bits := range code {
+		for *printListing && next < len(module.labels) && module.labels[next].offset <= i {
+			fmt.Printf("%s:\n", module.labels[next].name)
+			next++
+		}
+		object.putInst(base+i*4, bits, module.lines[i])
+	}
 }
 
-// If 'inst' is an auipc that loads an address, returns the address as a
-// symbol and a byte offset from it: .data, for a template, a package
-// variable, or a string literal's record, or the symbol of a variable or
-// procedure in another object.  An address in the .text of 'module', a
-// place in a procedure's code, has no symbol, and the offset is from the
-// start of .text.
-func (object *objectBuilderT) addressTarget(module *moduleT, inst instT) (string, int, bool) {
-	if inst.data != nil {
-		return ".data", object.data.templateOffset(inst.data), true
-	} else if inst.variable != nil {
-		offset, found := object.data.varOffset(inst.variable)
-		if !found {
-			return object.external(objectSymbol(inst.variable.Flags["object"].(types.Object))), 0, true
+// The address that the auipc and addi of 'fixup' load, as a symbol and a
+// byte offset from it: .data, for a template, a package variable here,
+// or a string literal's record, .rodata, for a descriptor, or the symbol
+// of a variable or procedure in another module.  An address in the
+// module's own code has no symbol, and the offset is from the start of
+// the module's code.
+func (object *objectBuilderT) addressTarget(fixup fixupT) (string, int) {
+	switch fixup.kind {
+	case templateAddress:
+		return ".data", object.data.templateOffset(fixup.data)
+	case stringAddress:
+		return ".data", object.data.stringOffset(fixup.stringValue)
+	case descriptorAddress:
+		return ".rodata", object.rodataOffsets[string(fixup.data)]
+	case symbolAddress:
+		offset, found := object.data.varOffset(fixup.symbol)
+		if found {
+			return ".data", offset + fixup.target
 		}
-		return ".data", offset, true
-	} else if inst.isString {
-		return ".data", object.data.stringOffset(inst.stringValue), true
-	} else if inst.descriptor != nil {
-		return ".rodata", object.rodataOffsets[string(inst.descriptor)], true
-	} else if inst.codeOf != nil && inst.codeOf.proc == nil {
-		return object.external(inst.codeOf.symbol), inst.codeOffset, true
-	} else if inst.codeOf != nil {
-		return "", module.procOffsets[inst.codeOf.proc]*4 + inst.codeOffset, true
+		return object.external(fixup.symbol), fixup.target
+	case codeAddress:
+		return "", fixup.target
 	}
-	return "", 0, false
+	panicf("unknown fixup kind %d", fixup.kind)
+	return "", 0
 }
 
 // Puts the templates, string literals, and package variables in .data,
@@ -342,32 +315,24 @@ func (object *objectBuilderT) writeData() {
 	object.data.write(object.contents)
 }
 
-// Adds symbols for the package procedures and variables of 'module', and
-// undefined ones for those in other objects that are referred to.
-func (object *objectBuilderT) addModuleSymbols(module *moduleT) {
-	for i, val := range module.funcVals {
-		vart := module.funcVars[i]
-		object.contents.AddSymbol(&emulator.ObjectSymbolT{
-			Name:    procSymbol(module.packagePath, vart, val),
-			Section: emulator.TextSection,
-			Value:   uint64(module.procOffsets[val] * 4),
-			Global:  val == module.entryPoint || token.IsExported(vart.Name),
-			Type:    elf.STT_FUNC,
-		})
-	}
-	for _, routine := range libraryRoutines {
-		if module.routines == nil {
-			break
+// Adds symbols for the procedures, library routines, and package
+// variables of 'modules', and undefined ones for those that are referred
+// to and are in other objects.
+func (object *objectBuilderT) addSymbols(modules []*moduleObjectT) {
+	for _, module := range modules {
+		for _, proc := range module.procs {
+			object.contents.AddSymbol(&emulator.ObjectSymbolT{
+				Name:    proc.symbol,
+				Section: emulator.TextSection,
+				Value:   uint64(object.textOffsets[module] + proc.offset*4),
+				Global:  proc.global,
+				Type:    elf.STT_FUNC,
+			})
 		}
-		symbol := routineSymbol(routine.name)
-		delete(object.externals, symbol) // a call from the runtime package
-		object.contents.AddSymbol(&emulator.ObjectSymbolT{
-			Name:    symbol,
-			Section: emulator.TextSection,
-			Value:   uint64(module.instCount+module.routineOffsets[routine.name]) * 4,
-			Global:  true,
-			Type:    elf.STT_FUNC,
-		})
+	}
+	object.data.addSymbols(object.contents)
+	for _, symbol := range object.contents.Symbols {
+		delete(object.externals, symbol.Name)
 	}
 	for _, name := range slices.Sorted(maps.Keys(object.externals)) {
 		object.contents.AddSymbol(&emulator.ObjectSymbolT{
@@ -376,30 +341,42 @@ func (object *objectBuilderT) addModuleSymbols(module *moduleT) {
 			Global:  true,
 		})
 	}
-	object.data.addSymbols(object.contents)
 }
 
-// Adds the entry of 'module' in the .init_array section, a pointer to its
-// initialization procedure, if it has one.  The runtime calls the entries
-// in order before the entry point.  The linker sorts the sections by the
-// priority in their names, which is the package's import height, so a
-// package is initialized after the packages that it imports.
-func (object *objectBuilderT) addInitArray(module *moduleT) {
-	if module.initProc == nil {
-		return
-	}
-	object.contents.AddSection(&emulator.ObjectSectionT{
-		Name:  fmt.Sprintf(".init_array.%05d", module.importHeight),
-		Type:  elf.SHT_INIT_ARRAY,
-		Flags: elf.SHF_ALLOC | elf.SHF_WRITE,
-		Align: 8,
-		Data:  make([]byte, 8),
-		Relocs: []*emulator.RelocT{{
+// Adds the .init_array entries of 'modules', a pointer to the
+// initialization procedure of each that has one.  The runtime calls the
+// entries in order before the entry point.  The entries of the modules of
+// each import height are in a section of their own, in the order of
+// 'modules', and the linker sorts the sections by the priority in their
+// names, which is the height, so a package is initialized after the
+// packages that it imports.
+func (object *objectBuilderT) addInitArray(modules []*moduleObjectT) {
+	sections := map[int]*emulator.ObjectSectionT{}
+	for _, module := range modules {
+		if module.initProc < 0 {
+			continue
+		}
+		section := sections[module.importHeight]
+		if section == nil {
+			section = &emulator.ObjectSectionT{
+				Name:  fmt.Sprintf(".init_array.%05d", module.importHeight),
+				Type:  elf.SHT_INIT_ARRAY,
+				Flags: elf.SHF_ALLOC | elf.SHF_WRITE,
+				Align: 8,
+			}
+			sections[module.importHeight] = section
+		}
+		section.Relocs = append(section.Relocs, &emulator.RelocT{
+			Offset: uint64(len(section.Data)),
 			Type:   elf.R_RISCV_64,
 			Symbol: ".text",
-			Addend: int64(module.procOffsets[module.initProc] * 4),
-		}},
-	})
+			Addend: int64(object.textOffsets[module] + module.initProc*4),
+		})
+		section.Data = append(section.Data, make([]byte, 8)...)
+	}
+	for _, height := range slices.Sorted(maps.Keys(sections)) {
+		object.contents.AddSection(sections[height])
+	}
 }
 
 // The symbol of a package procedure or variable, which is named by its
@@ -451,12 +428,12 @@ func pathToPrefix(path string) string {
 	return result.String()
 }
 
-// Writes the packages' objects and the start object, whose _start calls
+// Writes the object of 'modules' and the start object, whose _start calls
 // 'entry', links them and the runtime library with GNU ld, and returns a
-// CPU with the executable loaded.  The objects and the executable are in a temporary directory,
-// or in the -objdir directory, and the executable is copied to
-// 'executableName' if that is not empty.
-func link(objects []*emulator.ObjectT, entry string, executableName string) *emulator.CpuT {
+// CPU with the executable loaded.  The objects and the executable are in
+// a temporary directory, or in the -objdir directory, and the executable
+// is copied to 'executableName' if that is not empty.
+func link(modules []*moduleObjectT, entry string, executableName string) *emulator.CpuT {
 	dir := *objectDir
 	if dir != "" {
 		err := os.MkdirAll(dir, 0755)
@@ -476,24 +453,18 @@ func link(objects []*emulator.ObjectT, entry string, executableName string) *emu
 		panicf("the runtime library is missing (the driver's -buildruntime makes it): %s", err)
 	}
 	startFile := filepath.Join(dir, "start.o")
+	programFile := filepath.Join(dir, "packages.o")
 	scriptFile := filepath.Join(dir, "link.ld")
 	executable := filepath.Join(dir, "program")
-	files := []string{startFile, *runtimeLibrary}
+	files := []string{startFile, *runtimeLibrary, programFile}
 	for _, err := range []error{
 		emulator.WriteElfObject(startObject(entry), startFile),
+		emulator.WriteElfObject(buildObject(modules), programFile),
 		os.WriteFile(scriptFile, []byte(linkerScript), 0644),
 	} {
 		if err != nil {
 			panicf("writing for the linker: %s", err)
 		}
-	}
-	for i, object := range objects {
-		file := filepath.Join(dir, fmt.Sprintf("package%d.o", i))
-		err := emulator.WriteElfObject(object, file)
-		if err != nil {
-			panicf("writing for the linker: %s", err)
-		}
-		files = append(files, file)
 	}
 	args := append([]string{"-T", scriptFile, "-o", executable}, files...)
 	output, err := exec.Command(*linker, args...).CombinedOutput()

@@ -10,6 +10,7 @@ import (
 	"go/constant"
 	"go/token"
 	"go/types"
+	"slices"
 
 	"github.com/s48/riscv/emulator"
 	"github.com/s48/transform/cps"
@@ -30,9 +31,8 @@ type dataSectionT struct {
 	templateOffsets map[string]int
 	strings         []string // string literals, in the order laid out
 	stringOffsets   map[string]int
-	packageVars     []front.PackageVarT
-	varOffsets      map[*cps.VariableT]int
-	varData         map[*cps.VariableT][]byte
+	packageVars     []objectVarT
+	varOffsets      map[string]int    // by symbol
 	labels          map[uint64]string // for the listing, by offset
 }
 
@@ -41,14 +41,13 @@ type dataSectionT struct {
 func makeDataSection(
 	templates [][]byte,
 	strings []string,
-	packageVars []front.PackageVarT,
+	packageVars []objectVarT,
 ) *dataSectionT {
 	data := &dataSectionT{
 		templateOffsets: map[string]int{},
 		stringOffsets:   map[string]int{},
 		packageVars:     packageVars,
-		varOffsets:      map[*cps.VariableT]int{},
-		varData:         map[*cps.VariableT][]byte{},
+		varOffsets:      map[string]int{},
 		labels:          map[uint64]string{},
 	}
 	for _, template := range templates {
@@ -64,34 +63,47 @@ func makeDataSection(
 		data.addString(value)
 	}
 	for _, packageVar := range packageVars {
-		value, isString := stringValue(packageVar)
-		if isString {
-			data.addString(value)
+		if packageVar.isString {
+			data.addString(string(packageVar.value))
 		}
 	}
 	for _, packageVar := range packageVars {
-		vart := packageVar.Var
-		nativeType := convertType(vart.Type)
-		bytes := make([]byte, nativeType.sizeBytes())
-		_, isString := stringValue(packageVar)
-		// A string's record is made when the data is written.
-		if !isString && packageVar.Value != nil && !putInTemplate(bytes, 0, nativeType, packageVar.Value) {
-			panicf("can't put the value of package variable %s in the data", vart.Name)
-		}
-		data.labels[uint64(data.size)] = vart.Name
-		data.varOffsets[vart] = data.size
-		data.varData[vart] = bytes
-		data.size += (len(bytes) + 7) &^ 7
+		data.labels[uint64(data.size)] = packageVar.name
+		data.varOffsets[packageVar.symbol] = data.size
+		data.size += (packageVar.size + 7) &^ 7
 	}
 	return data
 }
 
-// The value of 'packageVar', if it starts with a string.
-func stringValue(packageVar front.PackageVarT) (string, bool) {
-	if packageVar.Value == nil || packageVar.Value.Constant().Kind() != constant.String {
-		return "", false
+// The package variable 'packageVar' as link needs it.  A string's
+// record is made when the data is written.
+func makeObjectVar(packageVar front.PackageVarT) objectVarT {
+	vart := packageVar.Var
+	nativeType := convertType(vart.Type)
+	result := objectVarT{
+		symbol: objectSymbol(vart.Flags["object"].(types.Object)),
+		name:   vart.Name,
+		global: token.IsExported(vart.Name),
+		size:   nativeType.sizeBytes(),
 	}
-	return constant.StringVal(packageVar.Value.Constant()), true
+	if packageVar.Value != nil && packageVar.Value.Constant().Kind() == constant.String {
+		result.isString = true
+		result.value = []byte(constant.StringVal(packageVar.Value.Constant()))
+	} else if packageVar.Value != nil {
+		value := make([]byte, result.size)
+		if !putInTemplate(value, 0, nativeType, packageVar.Value) {
+			panicf("can't put the value of package variable %s in the data", vart.Name)
+		}
+		if slices.ContainsFunc(value, func(b byte) bool { return b != 0 }) {
+			result.value = value
+		}
+	}
+	// A variable that can hold heap addresses is one of the garbage
+	// collector's roots.
+	if 0 < len(pointerOffsets(nativeType)) {
+		result.descriptor = objectDescriptor(nativeType)
+	}
+	return result
 }
 
 // Adds the string literal 'value', with its record and bytes, if it is
@@ -132,10 +144,10 @@ func (data *dataSectionT) stringOffset(value string) int {
 	return data.stringOffsets[value]
 }
 
-// The offset of the package variable 'vart', if it is in this section,
-// and not in another package's.
-func (data *dataSectionT) varOffset(vart *cps.VariableT) (int, bool) {
-	offset, found := data.varOffsets[vart]
+// The offset of the package variable whose symbol is 'symbol', if it is
+// in this section, and not in another object.
+func (data *dataSectionT) varOffset(symbol string) (int, bool) {
+	offset, found := data.varOffsets[symbol]
 	return offset, found
 }
 
@@ -163,12 +175,13 @@ func (data *dataSectionT) write(object *emulator.ObjectT) {
 		put(at, append(data.stringRecord(object, value, at), value...))
 	}
 	for _, packageVar := range data.packageVars {
-		at := data.varOffsets[packageVar.Var]
-		value, isString := stringValue(packageVar)
-		if isString {
-			put(at, data.stringRecord(object, value, at))
+		at := data.varOffsets[packageVar.symbol]
+		if packageVar.isString {
+			put(at, data.stringRecord(object, string(packageVar.value), at))
+		} else if packageVar.value != nil {
+			put(at, packageVar.value)
 		} else {
-			put(at, data.varData[packageVar.Var])
+			put(at, make([]byte, packageVar.size))
 		}
 	}
 	object.Data = bytes
@@ -177,13 +190,12 @@ func (data *dataSectionT) write(object *emulator.ObjectT) {
 // Adds the symbols for the package variables to 'object'.
 func (data *dataSectionT) addSymbols(object *emulator.ObjectT) {
 	for _, packageVar := range data.packageVars {
-		vart := packageVar.Var
 		object.AddSymbol(&emulator.ObjectSymbolT{
-			Name:    objectSymbol(vart.Flags["object"].(types.Object)),
+			Name:    packageVar.symbol,
 			Section: emulator.DataSection,
-			Value:   uint64(data.varOffsets[vart]),
-			Size:    uint64(len(data.varData[vart])),
-			Global:  token.IsExported(vart.Name),
+			Value:   uint64(data.varOffsets[packageVar.symbol]),
+			Size:    uint64(packageVar.size),
+			Global:  packageVar.global,
 			Type:    elf.STT_OBJECT,
 		})
 	}

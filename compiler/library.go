@@ -40,24 +40,6 @@ var libraryRoutines = []libraryRoutineT{
 	{"allocateArray", generateAllocateArray},
 }
 
-// Puts the library routines' code, which the runtime library has, in
-// .text after the code of the runtime package's procedures, listing it
-// if asked.
-func (object *objectBuilderT) writeRoutines(module *moduleT) {
-	bits := module.routines.bits()
-	for i, routine := range libraryRoutines {
-		// Each routine's code ends where the next routine's starts,
-		// except for the last routine's, which ends at the end of the
-		// code.
-		end := len(bits)
-		if i+1 < len(libraryRoutines) {
-			end = module.routineOffsets[libraryRoutines[i+1].name]
-		}
-		start := module.routineOffsets[routine.name]
-		object.writeWords(routineSymbol(routine.name), (module.instCount+start)*4, bits[start:end])
-	}
-}
-
 // The import path of the package that the library routines are in, as
 // far as their symbols are concerned.
 const runtimePackage = "github.com/s48/riscv/compiler/runtime"

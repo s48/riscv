@@ -42,10 +42,10 @@ func (insts *riscvInstsT) bits() []uint32 {
 }
 
 type instT struct {
-	bits   uint32
-	pos    token.Pos
-	callTo *codeTargetT // procedure for a call that has to be filled in
-	data   []byte       // a template for an 'auipc', 'addi' pair to fill in
+	bits     uint32
+	pos      token.Pos
+	callTo   *codeTargetT // procedure for a call that has to be filled in
+	template []byte       // a template for an 'auipc', 'addi' pair to fill in
 	// a package variable for an 'auipc', 'addi' pair to fill in
 	variable *cps.VariableT
 	// a string literal for an 'auipc', 'addi' pair to fill in
@@ -62,7 +62,7 @@ type codeGeneratorT struct {
 	allocation *cps.RegAllocationT
 	frame      *frameT  // for the procedure being generated
 	usesHeap   bool     // some call allocates, so the heap prelude is needed
-	data       [][]byte // templates, in the order first used
+	templates  [][]byte // in the order first used
 	strings    []string // string literals, in the order first used
 	// heap objects' descriptors, in the order first used
 	descriptors [][]byte
@@ -311,11 +311,10 @@ func (insts *riscvInstsT) addressLoad(dest any) *instT {
 	return &insts.instructions[len(insts.instructions)-2]
 }
 
-// Load the address of 'data', a template, which is put in the data
-// section after the code.
-func (insts *riscvInstsT) loadDataAddress(data []byte, dest any) {
-	insts.addressLoad(dest).data = data
-	insts.generator.data = append(insts.generator.data, data)
+// Load the address of 'template', which is put in the data section.
+func (insts *riscvInstsT) loadDataAddress(template []byte, dest any) {
+	insts.addressLoad(dest).template = template
+	insts.generator.templates = append(insts.generator.templates, template)
 }
 
 // Load the address of the package variable 'vart', which is in the data

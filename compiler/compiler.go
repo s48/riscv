@@ -22,9 +22,10 @@ import (
 var printListing = flag.Bool("listing", false, "Print listing.")
 
 // The state of compiling a module, which CompileModule's phases share.
-// The module becomes a relocatable object, with its code in .text and its
-// data in .data, which the linker puts in an executable with the runtime
-// (see object.go).  Instruction offsets are in instructions, and the
+// What link needs of it is then put in a moduleObjectT, and the rest is
+// discarded.  The modules of a program are put in one relocatable
+// object, with their code in .text and their data in .data, which the
+// linker puts in an executable with the runtime (see object.go).  Instruction offsets are in instructions, and the
 // other offsets in bytes, from the start of their sections.
 type moduleT struct {
 	frontEnd    *front.FrontEndT
@@ -54,8 +55,6 @@ type moduleT struct {
 	// library has them.
 	routines       *riscvInstsT
 	routineOffsets map[string]int
-
-	object *emulator.ObjectT // the output
 }
 
 func makeModule() *moduleT {
@@ -78,34 +77,28 @@ func CompileModule(
 	entryPointName string,
 	executableName string,
 ) (*emulator.CpuT, []int, int) {
-	main := compilePackage(sourceDir, entryPointName)
-	modules := []*moduleT{main}
+	main, imported := compilePackage(sourceDir, entryPointName)
+	modules := []*moduleObjectT{main}
 	// The imported packages, which are compiled separately, each with
 	// all of its procedures.  The runtime package is in the runtime
 	// library, which every program links.
-	for _, pkg := range main.frontEnd.Packages[1:] {
-		if pkg.PackagePath != runtimePackage {
-			modules = append(modules, compilePackage(pkg.BuildPackage.Dir, ""))
-		}
+	for _, dir := range imported {
+		module, _ := compilePackage(dir, "")
+		modules = append(modules, module)
 	}
 	// In order of import path, so that packages of the same import
 	// height are initialized in that order, as Go does.
-	slices.SortFunc(modules, func(x, y *moduleT) int { return strings.Compare(x.packagePath, y.packagePath) })
-	objects := []*emulator.ObjectT{}
-	for _, module := range modules {
-		objects = append(objects, module.object)
-	}
-	entry := procSymbol(main.packagePath, main.funcVars[0], main.entryPoint)
-	cpu := link(objects, entry, executableName)
+	slices.SortFunc(modules, func(x, y *moduleObjectT) int { return strings.Compare(x.packagePath, y.packagePath) })
+	cpu := link(modules, main.entrySymbol, executableName)
 
-	// The inputs are passed in a1-a7, after the closure in a0.  The
-	// entry point's outputs are its continuation, its closure, and its
-	// inputs.
-	inputs := make([]int, len(main.entryPoint.Outputs)-2)
+	// The inputs are passed in a1-a7, after the closure in a0.
+	inputs := make([]int, main.entryInputs)
 	for i := range inputs {
 		inputs[i] = emulator.Arg1 + i
 	}
-	return cpu, inputs, main.instCount
+	// The main package has no library routines, so its code is only its
+	// procedures'.
+	return cpu, inputs, len(main.code)
 }
 
 // The runtime library, which every program is linked with: the runtime
@@ -147,23 +140,30 @@ func BuildRuntime() {
 		module.routineOffsets[routine.name] = len(module.routines.instructions)
 		routine.generate(module.routines)
 	}
-	module.object = buildObject(module)
-	err := emulator.WriteElfObject(module.object, *runtimeLibrary)
+	err := emulator.WriteElfObject(buildObject([]*moduleObjectT{module.makeObject()}), *runtimeLibrary)
 	if err != nil {
 		panicf("writing the runtime library: %s", err)
 	}
 }
 
-// Compiles the package in 'sourceDir' to an object.  If 'entryPointName'
-// is not empty the package is a program's main one, whose procedures are
-// those that the function 'entryPointName' needs.  Otherwise they are all
-// of the package's functions, which other packages may call.
-func compilePackage(sourceDir string, entryPointName string) *moduleT {
+// Compiles the package in 'sourceDir' to code, which link puts in the
+// program's object.  If 'entryPointName' is not empty the package is a
+// program's main one, whose procedures are those that the function
+// 'entryPointName' needs.  Otherwise they are all of the package's
+// functions, which other packages may call.  Also returns the
+// directories of the packages that the package imports, directly or
+// not, other than the runtime package.
+func compilePackage(sourceDir string, entryPointName string) (*moduleObjectT, []string) {
 	module := makeModule()
 	module.convert(sourceDir, entryPointName)
 	module.generateProcs()
-	module.object = buildObject(module)
-	return module
+	imported := []string{}
+	for _, pkg := range module.frontEnd.Packages[1:] {
+		if pkg.PackagePath != runtimePackage {
+			imported = append(imported, pkg.BuildPackage.Dir)
+		}
+	}
+	return module.makeObject(), imported
 }
 
 // Loads, type checks, and converts the module's procedures, and
