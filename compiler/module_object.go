@@ -5,7 +5,6 @@ package compiler
 
 import (
 	"go/token"
-	"go/types"
 
 	"github.com/s48/riscv/emulator"
 )
@@ -84,11 +83,13 @@ type objectLabelT struct {
 }
 
 // What link does to the instruction at 'at', and, for an auipc, to the
-// addi after it.
+// addi after it.  The code generator makes the fixups, with the
+// instructions (see instT).
 type fixupKindT int
 
 const (
-	// A jal to the procedure at 'target' in this module's code.
+	// A jal to the procedure 'target' bytes from the start of this
+	// module's code.
 	callProc fixupKindT = iota
 	// An auipc and a jalr that call 'symbol', in another module.
 	callSymbol
@@ -110,7 +111,7 @@ const (
 type fixupT struct {
 	at          int // the instruction's offset in the code
 	kind        fixupKindT
-	target      int    // callProc, codeAddress, symbolAddress
+	target      int    // callProc, codeAddress, symbolAddress; in bytes
 	symbol      string // callSymbol, symbolAddress
 	data        []byte // templateAddress, descriptorAddress
 	stringValue string // stringAddress
@@ -178,42 +179,22 @@ func (object *moduleObjectT) addWords(at int, name string, words []uint32) {
 	copy(object.code[at:], words)
 }
 
-// Puts 'inst', of 'module', at 'at' in the code, with its source line,
-// and notes what link has to do to it, if anything.
+// Puts 'inst', of 'module', at 'at' in the code, with its source line
+// and its fixup, if it has one.
 func (object *moduleObjectT) addInst(module *moduleT, at int, inst instT) {
 	object.code[at] = inst.bits
 	if inst.pos != token.NoPos {
 		position := module.frontEnd.FileSet.Position(inst.pos)
 		object.lines[at] = emulator.LineRecord{Filename: position.Filename, Line: position.Line}
 	}
-	fixup := fixupT{at: at}
-	if inst.callTo != nil && inst.callTo.proc != nil {
-		fixup.kind = callProc
-		fixup.target = module.procOffsets[inst.callTo.proc]
-	} else if inst.callTo != nil {
-		fixup.kind = callSymbol
-		fixup.symbol = inst.callTo.symbol
-	} else if inst.template != nil {
-		fixup.kind = templateAddress
-		fixup.data = inst.template
-	} else if inst.variable != nil {
-		fixup.kind = symbolAddress
-		fixup.symbol = objectSymbol(inst.variable.Flags["object"].(types.Object))
-	} else if inst.isString {
-		fixup.kind = stringAddress
-		fixup.stringValue = inst.stringValue
-	} else if inst.descriptor != nil {
-		fixup.kind = descriptorAddress
-		fixup.data = inst.descriptor
-	} else if inst.codeOf != nil && inst.codeOf.proc == nil {
-		fixup.kind = symbolAddress
-		fixup.symbol = inst.codeOf.symbol
-		fixup.target = inst.codeOffset
-	} else if inst.codeOf != nil {
-		fixup.kind = codeAddress
-		fixup.target = module.procOffsets[inst.codeOf.proc]*4 + inst.codeOffset
-	} else {
+	if inst.fixup == nil {
 		return
+	}
+	fixup := *inst.fixup
+	fixup.at = at
+	if inst.proc != nil {
+		// The target is now an offset from the start of the module's code.
+		fixup.target += module.procOffsets[inst.proc] * 4
 	}
 	object.fixups = append(object.fixups, fixup)
 }

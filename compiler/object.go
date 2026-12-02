@@ -258,7 +258,7 @@ func (object *objectBuilderT) writeModuleText(module *moduleObjectT) {
 		switch fixup.kind {
 		case callProc:
 			jal := &riscvInstsT{}
-			jal.jFormat((fixup.target-fixup.at)*4, rReturn, 0x6f)
+			jal.jFormat(fixup.target-fixup.at*4, rReturn, 0x6f)
 			code[fixup.at] = jal.instructions[0].bits
 		case callSymbol:
 			object.relocateCall(at, fixup.symbol)

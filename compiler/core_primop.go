@@ -151,11 +151,13 @@ func (primop *procCallPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT)
 	at := len(insts.instructions)
 	if proc.proc != nil {
 		insts.jFormat(0, rReturn, 0x6f) // jal ra
+		insts.instructions[at].fixup = &fixupT{kind: callProc}
+		insts.instructions[at].proc = proc.proc
 	} else {
 		insts.auipc(0, rReturn)
 		insts.iFormat(0, rReturn, 0, rReturn, 0x67) // jalr ra, 0(ra)
+		insts.instructions[at].fixup = &fixupT{kind: callSymbol, symbol: proc.symbol}
 	}
-	insts.instructions[at].callTo = proc
 }
 
 type jumpLambdaPrimopT struct{ cps.JumpLambdaPrimopT }

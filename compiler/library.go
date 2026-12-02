@@ -55,7 +55,7 @@ const routineCallSize = 2
 // linker fills in.
 func (insts *riscvInstsT) callRoutine(name string) {
 	insts.auipc(0, rReturn)
-	insts.instructions[len(insts.instructions)-1].callTo = &codeTargetT{symbol: routineSymbol(name)}
+	insts.instructions[len(insts.instructions)-1].fixup = &fixupT{kind: callSymbol, symbol: routineSymbol(name)}
 	insts.iFormat(0, rReturn, 0, rReturn, 0x67) // jalr ra, 0(ra)
 }
 

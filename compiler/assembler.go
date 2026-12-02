@@ -6,6 +6,7 @@ package compiler
 import (
 	"fmt"
 	"go/token"
+	"go/types"
 	"math/bits"
 
 	"github.com/s48/transform/cps"
@@ -42,20 +43,15 @@ func (insts *riscvInstsT) bits() []uint32 {
 }
 
 type instT struct {
-	bits     uint32
-	pos      token.Pos
-	callTo   *codeTargetT // procedure for a call that has to be filled in
-	template []byte       // a template for an 'auipc', 'addi' pair to fill in
-	// a package variable for an 'auipc', 'addi' pair to fill in
-	variable *cps.VariableT
-	// a string literal for an 'auipc', 'addi' pair to fill in
-	isString    bool
-	stringValue string
-	codeOf      *codeTargetT // procedure for an 'auipc', 'addi' pair to fill in
-	// the offset in bytes from the start of codeOf's code
-	codeOffset int
-	// a heap object's descriptor for an 'auipc', 'addi' pair to fill in
-	descriptor []byte
+	bits uint32
+	pos  token.Pos
+	// What link has to do to the instruction, if anything.  The fixup's
+	// 'at' is set when the code is laid out (see makeObject).
+	fixup *fixupT
+	// For a callProc or codeAddress fixup, the procedure in this module
+	// that it refers to.  Until the code is laid out the fixup's target
+	// is an offset from the start of this procedure's code.
+	proc *cps.CallNodeT
 }
 
 type codeGeneratorT struct {
@@ -301,41 +297,41 @@ func (insts *riscvInstsT) auipc(imm20 uint32, rd any) {
 	insts.uFormat(imm20, regNumber(rd), 0x17)
 }
 
-// Adds an 'auipc' and an 'addi' that load an address into 'dest', and
-// returns the 'auipc', for the caller to mark with what the address is
-// the address of.  The offsets are filled in when the code is laid
-// out, or by the linker.
-func (insts *riscvInstsT) addressLoad(dest any) *instT {
+// Adds an 'auipc' and an 'addi' that load an address into 'dest', with
+// 'fixup' on the 'auipc', and returns the 'auipc'.  The offsets are
+// filled in by link, or by the linker.
+func (insts *riscvInstsT) addressLoad(dest any, fixup *fixupT) *instT {
 	insts.auipc(0, dest)
 	insts.addImm(dest, dest, 0)
-	return &insts.instructions[len(insts.instructions)-2]
+	auipc := &insts.instructions[len(insts.instructions)-2]
+	auipc.fixup = fixup
+	return auipc
 }
 
 // Load the address of 'template', which is put in the data section.
 func (insts *riscvInstsT) loadDataAddress(template []byte, dest any) {
-	insts.addressLoad(dest).template = template
+	insts.addressLoad(dest, &fixupT{kind: templateAddress, data: template})
 	insts.generator.templates = append(insts.generator.templates, template)
 }
 
 // Load the address of the package variable 'vart', which is in the data
-// section after the code, or in another object.
+// section, and may be another module's.
 func (insts *riscvInstsT) loadVariableAddress(vart *cps.VariableT, dest any) {
-	insts.addressLoad(dest).variable = vart
+	symbol := objectSymbol(vart.Flags["object"].(types.Object))
+	insts.addressLoad(dest, &fixupT{kind: symbolAddress, symbol: symbol})
 }
 
 // Load the address of a heap object's descriptor, which is put in
 // .rodata (see heap_descriptor.go).
 func (insts *riscvInstsT) loadDescriptorAddress(descriptor []byte, dest any) {
-	insts.addressLoad(dest).descriptor = descriptor
+	insts.addressLoad(dest, &fixupT{kind: descriptorAddress, data: descriptor})
 	insts.generator.descriptors = append(insts.generator.descriptors, descriptor)
 }
 
 // Load the address of the record of the string literal 'value', which
-// is in the data section after the code, with its bytes.
+// is in the data section, with its bytes.
 func (insts *riscvInstsT) loadStringAddress(value string, dest any) {
-	inst := insts.addressLoad(dest)
-	inst.isString = true
-	inst.stringValue = value
+	insts.addressLoad(dest, &fixupT{kind: stringAddress, stringValue: value})
 	insts.generator.strings = append(insts.generator.strings, value)
 }
 
@@ -345,9 +341,11 @@ func (insts *riscvInstsT) loadStringAddress(value string, dest any) {
 // methodValue loads the address of a method's method-value entry
 // point, which is just before the method's code.
 func (insts *riscvInstsT) loadCodeAddress(proc *codeTargetT, offset int, dest any) {
-	inst := insts.addressLoad(dest)
-	inst.codeOf = proc
-	inst.codeOffset = offset
+	if proc.proc == nil {
+		insts.addressLoad(dest, &fixupT{kind: symbolAddress, symbol: proc.symbol, target: offset})
+	} else {
+		insts.addressLoad(dest, &fixupT{kind: codeAddress, target: offset}).proc = proc.proc
+	}
 }
 
 //----------------------------------------------------------------
