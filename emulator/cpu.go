@@ -6,6 +6,7 @@ package emulator
 import (
 	"encoding/binary"
 	"fmt"
+	"io"
 	"math/big"
 )
 
@@ -64,6 +65,9 @@ type CpuT struct {
 	Segments []SegmentT
 	// The state of the pseudo-random generator behind the seed CSR.
 	seedState uint64
+	// The program's files, by file descriptor, for the read and write
+	// system calls.
+	Files map[uint64]io.ReadWriter
 }
 
 // A range of memory that a program was loaded into.
@@ -76,11 +80,13 @@ type SegmentT struct {
 // the program's code and data, the stack, the block with the thread
 // object and the object-start bitmap, and the heap's two spaces.  The
 // compiler's linker script and _start follow it (see ThreadAddress).
+// The program sets the size of the spaces, up to MaxHeapSpaceSize.
 const (
-	BlockSize     = 0x10000
-	programBlocks = 16 // 1 MB
-	stackBlocks   = 4  // 256 KB
-	heapBlocks    = 2  // one for each space
+	BlockSize        = 0x10000
+	programBlocks    = 16 // 1 MB
+	stackBlocks      = 4  // 256 KB
+	MaxHeapSpaceSize = 16 * BlockSize
+	heapBlocks       = 2 * MaxHeapSpaceSize / BlockSize
 	// The end of the program's space, which LoadElf checks.
 	ProgramLimit = MemoryStart + programBlocks*BlockSize
 	// The stack grows down from here.
@@ -645,6 +651,37 @@ func init() {
 	addCsr(seedCsr, "seed", 0)
 }
 
+// The read (63) and write (64) system calls, with the Linux convention:
+// the file descriptor in a0, the buffer's address in a1, and its size
+// in a2.  The result, which goes in a0, is the number of bytes read or
+// written, 0 for the end of a file, or -1 for an error, including a
+// file descriptor with no file in Files.  A read returns what one read
+// of the file gives, which may be less than was asked for.  A buffer
+// outside the emulator's memory panics, as other bad addresses do.
+func (cpu *CpuT) readOrWrite(isWrite bool) uint64 {
+	failed := ^uint64(0) // -1
+	file, found := cpu.Files[cpu.Registers[Arg0]]
+	if !found {
+		return failed
+	}
+	buffer := make([]byte, cpu.Registers[Arg1+1])
+	address := cpu.Registers[Arg1]
+	if isWrite {
+		cpu.copyFromMemory(address, buffer)
+		n, err := file.Write(buffer)
+		if err != nil {
+			return failed
+		}
+		return uint64(n)
+	}
+	n, err := file.Read(buffer)
+	if err != nil && err != io.EOF {
+		return failed
+	}
+	cpu.CopyToMemory(address, buffer[:n])
+	return uint64(n)
+}
+
 // The number of the seed CSR.
 const seedCsr = 0x015
 
@@ -683,6 +720,9 @@ func (cpu *CpuT) executeSystemCall(inst uint32) uint64 {
 		value := cpu.Registers[Arg0]
 		cpu.Output = append(cpu.Output, value)
 		fmt.Printf("print(%d)\n", value)
+		return cpu.Pc + 4
+	} else if cpu.Registers[Arg7] == 63 || cpu.Registers[Arg7] == 64 {
+		cpu.Registers[Arg0] = cpu.readOrWrite(cpu.Registers[Arg7] == 64)
 		return cpu.Pc + 4
 	} else {
 		// List of syscalls, including writing integers and such like:

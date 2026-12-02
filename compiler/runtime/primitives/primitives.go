@@ -46,6 +46,28 @@ func ZeroWords(address uint64, count uint64) {
 // package for its fields).
 func Thread() uint64 { return simulatedThread }
 
+// SysRead reads up to len(buffer) bytes from the file descriptor 'fd'
+// into buffer, with the read system call (63), and returns the number
+// read, 0 at the end of the file, or -1 for an error.  The emulator's
+// files are set up by whatever runs it.  The simulation reads from
+// files that start empty.
+func SysRead(fd uint64, buffer []byte) int {
+	n := copy(buffer, simulatedFiles[fd])
+	simulatedFiles[fd] = simulatedFiles[fd][n:]
+	return n
+}
+
+// SysWrite writes buffer to the file descriptor 'fd', with the write
+// system call (64), and returns the number of bytes written, or -1 for
+// an error.  The simulation appends to the file.
+func SysWrite(fd uint64, buffer []byte) int {
+	simulatedFiles[fd] = append(simulatedFiles[fd], buffer...)
+	return len(buffer)
+}
+
+// The simulated files' contents, by file descriptor.
+var simulatedFiles = map[uint64][]byte{}
+
 // ReadCSR returns the value of the control and status register 'csr',
 // which must be a constant, without writing it (csrrs rd, csr, zero).
 func ReadCSR(csr uint64) uint64 {

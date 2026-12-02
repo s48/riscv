@@ -76,9 +76,14 @@ Five do not, and they are the most important to know about (see
   The test `stdPackages` checks them against the standard ones, which
   it uses when run natively, and `stdBinaryShort` checks that a short
   buffer traps.
-- The only I/O is the `print` builtin, which prints one integer
-  (bools print as 0/1). Printing a string prints its address.
-  *(probe)*
+- The `print` builtin prints one integer (bools print as 0/1).
+  Printing a string prints its address. *(probe)* Otherwise, programs
+  read and write files with the primitives `SysRead` and `SysWrite`,
+  the read (63) and write (64) system calls, which the emulator
+  connects to the files that whatever runs it sets up (`CpuT.Files`).
+- The heap's two spaces are 64 KB each by default. The compiler's
+  `-heapspace` flag sets their size, in multiples of 64 KB, up to the
+  emulator's 1 MB.
 
 ## Types
 

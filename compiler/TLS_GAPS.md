@@ -423,15 +423,21 @@ links and loads: the emulator's program space is 1 MB (2026-12-01).
 
    Still to do:
    - Measure each public-key operation's heap use, and the worst
-     single event, on the real code, against the 64 KB spaces. As of
-     2026-12-01 the curve packages don't compile:
-     `crypto/curve25519` and `crypto/ecdsa` stop at `panic` (in
-     `bignum.MustMontCtx`), and `crypto/ed25519` at `error`. This
-     waits for step 1 and `panic`.
+     single event, on the real code. **Partly done** (2026-12-01):
+     `cmd/handshake` runs a whole TLS 1.3 connection, with mTLS,
+     between `tls13` in the emulator and Go's `crypto/tls`, with the
+     device as client and as server, collecting between events. The
+     most heap in use at the end of an event, before the collection,
+     was 398,264 bytes as the client and 232,928 as the server. Each
+     run takes about 70 seconds in the emulator. The heap use of each
+     public-key operation is not measured separately yet.
    - Move the per-block arrays in `sha256`, `sha512` and `chacha20`
      into the digest or cipher state.
    - Decide the heap size. Records of up to 16 KB and certificate
-     chains of several KB alone strain a 64 KB space.
+     chains of several KB alone strain a 64 KB space, and a handshake
+     needs about 400 KB (above). For now the compiler's `-heapspace`
+     flag sets it, and `cmd/handshake` uses the emulator's 1 MB
+     maximum.
    - Optionally, the compiler route: escape analysis and stack
      allocation (see also `IMPROVEMENTS.md`).
 6. Tests: new tests to replace the `_test.go` files, as `testing` is

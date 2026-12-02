@@ -551,14 +551,22 @@ SECTIONS
 
 // The thread object, with the object-start bitmap after it, is at the
 // start of an emulator block, and the heap's two spaces, each
-// spaceSize bytes, follow that block, space 0 and then space 1.  The
+// -heapspace bytes, follow that block, space 0 and then space 1.  The
 // program allocates from space 0 first.  The bitmap has a bit for each
 // 8 bytes of both spaces, and its first bit is for the start of space 0.
-const (
-	spacesOffset = 0x10000 // from the thread object to space 0
-	spaceSize    = 0x10000
-	bitmapSize   = 2 * spaceSize / 64
-)
+const spacesOffset = emulator.BlockSize // from the thread object to space 0
+
+var heapSpaceSize = flag.Int("heapspace", 0x10000,
+	"The size of each of the heap's two spaces, in bytes: a multiple of 64 KB, up to 1 MB.")
+
+// The size of each space, checked.
+func spaceSize() int {
+	size := *heapSpaceSize
+	if size <= 0 || size%emulator.BlockSize != 0 || emulator.MaxHeapSpaceSize < size {
+		panicf("-heapspace %d is not a multiple of %d up to %d", size, emulator.BlockSize, emulator.MaxHeapSpaceSize)
+	}
+	return size
+}
 
 // The start object, which has only _start.  _start initializes the
 // thread object, including the heap's spaces, the bitmap, and the root
@@ -592,7 +600,8 @@ func startObject(entry string) *emulator.ObjectT {
 		insts.auipc(0, dest)
 		insts.addImm(dest, dest, 0)
 	}
-	if spacesOffset < ThreadSize+bitmapSize {
+	spaceSize := spaceSize()
+	if spacesOffset < ThreadSize+2*spaceSize/64 {
 		panic("the thread object and the bitmap overlap the heap")
 	}
 	loadAddress("__thread", rThread)
@@ -604,7 +613,7 @@ func startObject(entry string) *emulator.ObjectT {
 	insts.store(rTemp, rThread, ThreadHeapPointer)
 	insts.store(rTemp, rThread, ThreadBitmapBase)
 	size := reg(6) // t1
-	insts.lui(spaceSize>>12, size)
+	insts.lui(uint32(spaceSize>>12), size)
 	insts.rFormat(0, size, rTemp, 0, rTemp, 0x33) // add: space 1
 	insts.store(rTemp, rThread, ThreadHeapLimit)
 	insts.store(rTemp, rThread, ThreadOtherBase)
