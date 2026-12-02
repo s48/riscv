@@ -76,3 +76,15 @@ func primitiveBlocks(n int) int {
 	print(sumWords(scratch, 48))
 	return 0
 }
+
+// ReadCSR and SwapCSR, on mhartid (0xF14), whose number is too large
+// for a signed 12-bit immediate, and on mscratch (0x340).
+// n = 3 -> 0, 0, 3, 3, 0
+func primitiveCSRs(n int) int {
+	print(int(primitives.ReadCSR(0xF14)))
+	print(int(primitives.SwapCSR(0x340, uint64(n))))
+	print(int(primitives.ReadCSR(0x340)))
+	print(int(primitives.SwapCSR(0x340, 0)))
+	print(int(primitives.ReadCSR(0x340)))
+	return 0
+}

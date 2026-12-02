@@ -20,6 +20,8 @@ func init() {
 	addPrimop(&copyWordsPrimopT{})
 	addPrimop(&zeroWordsPrimopT{})
 	addPrimop(&threadPrimopT{})
+	addPrimop(&csrPrimopT{"ReadCSR"})
+	addPrimop(&csrPrimopT{"SwapCSR"})
 	addPrimop(&trapPrimopT{})
 }
 
@@ -95,6 +97,55 @@ func (primop *threadPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUs
 }
 func (primop *threadPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {
 	insts.addImm(rThread, call.Outputs[0], 0)
+}
+
+// ReadCSR(csr) is csrrs rd, csr, zero, which reads the CSR without
+// writing it, and SwapCSR(csr, value) is csrrw rd, csr, rs1, which
+// writes 'value' and returns the old value.  The CSR number is part of
+// the instruction, so it must be a constant.  A SwapCSR value that is a
+// constant zero is the zero register.
+type csrPrimopT struct{ name string }
+
+func (primop *csrPrimopT) Name() string                 { return primop.name }
+func (primop *csrPrimopT) SideEffects() bool            { return true } // reads can have effects, as seed's do
+func (primop *csrPrimopT) Simplify(call *cps.CallNodeT) { cps.DefaultSimplify(call) }
+func (primop *csrPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
+	// The CSR number is not in a register, nor is a zero value.
+	if primop.name == "ReadCSR" {
+		return uses(nil), uses(intOut)
+	}
+	if isZeroLiteral(call.Inputs[1]) {
+		return uses(nil, nil), uses(intOut)
+	}
+	return uses(nil, intIn), uses(intOut)
+}
+func (primop *csrPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {
+	if !cps.IsLiteralNode(call.Inputs[0]) {
+		panicf("%s: the CSR number is not a constant", primop.name)
+	}
+	csr := valueAsInt(call.Inputs[0])
+	if csr < 0 || 0xFFF < csr {
+		panicf("%s: there is no CSR number %d", primop.name, csr)
+	}
+	// The instruction's 12 bits are the CSR number, which iFormat takes
+	// as a signed immediate.
+	if 0x800 <= csr {
+		csr -= 0x1000
+	}
+	if primop.name == "ReadCSR" {
+		insts.iFormat(csr, r0, 2, call.Outputs[0], 0x73) // csrrs rd, csr, zero
+		return
+	}
+	value := any(r0)
+	if !isZeroLiteral(call.Inputs[1]) {
+		value = call.Inputs[1]
+	}
+	insts.iFormat(csr, value, 1, call.Outputs[0], 0x73) // csrrw rd, csr, rs1
+}
+
+// Whether 'node' is the literal zero.
+func isZeroLiteral(node cps.NodeT) bool {
+	return cps.IsLiteralNode(node) && valueAsInt(node) == 0
 }
 
 // Trap() stops the program with an ebreak.

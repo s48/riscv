@@ -46,6 +46,46 @@ func ZeroWords(address uint64, count uint64) {
 // package for its fields).
 func Thread() uint64 { return simulatedThread }
 
+// ReadCSR returns the value of the control and status register 'csr',
+// which must be a constant, without writing it (csrrs rd, csr, zero).
+func ReadCSR(csr uint64) uint64 {
+	if csr == simulatedSeedCSR {
+		return simulatedSeed()
+	}
+	return simulatedCSRs[csr]
+}
+
+// SwapCSR sets the control and status register 'csr', which must be a
+// constant, to 'value', and returns its old value (csrrw rd, csr, rs1).
+// A constant zero value is the zero register, which is how the Zkr
+// extension's seed CSR has to be read.
+func SwapCSR(csr uint64, value uint64) uint64 {
+	if csr == simulatedSeedCSR {
+		return simulatedSeed()
+	}
+	old := simulatedCSRs[csr]
+	simulatedCSRs[csr] = value
+	return old
+}
+
+// The simulated CSRs, which start as zeros.
+var simulatedCSRs = map[uint64]uint64{}
+
+// The seed CSR, which, as in the emulator, has only 16 pseudo-random
+// bits, from the same generator, starting the same way.
+const simulatedSeedCSR = 0x015
+
+var simulatedSeedState uint64 = 0x9E3779B97F4A7C15
+
+func simulatedSeed() uint64 {
+	x := simulatedSeedState
+	x ^= x << 13
+	x ^= x >> 7
+	x ^= x << 17
+	simulatedSeedState = x
+	return x >> 48
+}
+
 // Trap stops the program with a breakpoint trap, for errors that it
 // can't recover from.  The simulation panics.
 func Trap() { panic("Trap") }

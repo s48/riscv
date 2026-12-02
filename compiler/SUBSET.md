@@ -55,14 +55,17 @@ Five do not, and they are the most important to know about (see
   In practice, programs can import only packages written in the
   subset.
 - **Substitute standard packages.** The compiler has its own versions
-  of `bytes`, `encoding/binary`, `errors`, `slices` and `strconv`,
-  written in the subset, in
+  of `bytes`, `crypto/rand`, `encoding/binary`, `errors`, `slices` and
+  `strconv`, written in the subset, in
   `compiler/runtime/std`. An import of one of these loads the
   compiler's version instead (`substitutePackages` in `compiler.go`,
   and `AddSubstituteDirectory` in the front end). The import path stays the
   same, so the code that imports them still builds with the Go
   toolchain. They have only what the TLS code uses:
   - `bytes.Equal`;
+  - `crypto/rand.Read`: a SHA-256-based generator seeded from the
+    `seed` CSR (see Primitives; test `randomBytes`). It also has
+    `Seed`, which reads the CSR and is not in the standard package;
   - `binary.BigEndian` and `binary.LittleEndian`, with `Uint16`,
     `Uint32`, `Uint64` and the matching `Put` methods. There is no
     `ByteOrder` interface;
@@ -298,6 +301,14 @@ that works with raw memory. Addresses are `uint64`s.
   count of zero.
 - `ZeroWords(address, count)` sets words to zero, and does nothing for
   a count of zero.
+- `ReadCSR(csr)` reads a CSR without writing it (`csrrs rd, csr,
+  zero`), and `SwapCSR(csr, value)` writes one and returns its old
+  value (`csrrw rd, csr, rs1`, with `zero` for a constant zero). The
+  CSR number must be a constant (test `primitiveCSRs`). The emulator
+  has the RISC-V `seed` CSR, from the Zkr extension, only in part: the
+  low 16 bits are pseudo-random, the same in every run, and the rest
+  are zero. The compiler's `crypto/rand` reads it with
+  `SwapCSR(seed, 0)`, as Zkr requires.
 - `Thread()` returns the thread object's address. The runtime package
   has constants for its fields.
 - `Trap()` stops the program with an `ebreak`.

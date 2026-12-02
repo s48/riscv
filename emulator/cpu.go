@@ -62,6 +62,8 @@ type CpuT struct {
 	// The program's loaded segments, for programs that look at a run's
 	// memory afterwards.
 	Segments []SegmentT
+	// The state of the pseudo-random generator behind the seed CSR.
+	seedState uint64
 }
 
 // A range of memory that a program was loaded into.
@@ -79,6 +81,7 @@ func NewCpu() *CpuT {
 	cpu.memory[6] = new([65536]byte) // heap space 0
 	cpu.memory[7] = new([65536]byte) // heap space 1
 	cpu.csrValues = map[*csrT]uint64{}
+	cpu.seedState = 0x9E3779B97F4A7C15 // any nonzero value
 	cpu.breakpoints = map[uint64]struct{}{}
 
 	cpu.Registers[returnAddress] = MemoryStart + 0x20000
@@ -621,6 +624,24 @@ func init() {
 	// scratch register not interpreted by hardware,
 	// typically used for handling traps between modes
 	addCsr(0x340, "mscratch", 0)
+	// entropy source, from the Zkr extension (see seedValue)
+	addCsr(seedCsr, "seed", 0)
+}
+
+// The number of the seed CSR.
+const seedCsr = 0x015
+
+// The value of a read of the seed CSR.  This is not the full Zkr seed
+// CSR: the low 16 bits are pseudo-random, from a xorshift generator
+// that starts the same way in every run, so that runs can be repeated,
+// and the status bits, and the rest, are zero.
+func (cpu *CpuT) seedValue() uint64 {
+	x := cpu.seedState
+	x ^= x << 13
+	x ^= x >> 7
+	x ^= x << 17
+	cpu.seedState = x
+	return x >> 48
 }
 
 func (cpu *CpuT) executeSystemCall(inst uint32) uint64 {
@@ -677,6 +698,11 @@ func (cpu *CpuT) executeCsrReadWrite(inst uint32) {
 	value, found := cpu.csrValues[csr]
 	if !found {
 		value = csr.initialValue
+	}
+	if csr.number == seedCsr {
+		// Each read is new; writes are ignored.
+		cpu.setRd(inst, cpu.seedValue())
+		return
 	}
 	switch funct3 {
 	case 1:
