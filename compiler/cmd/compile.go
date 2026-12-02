@@ -190,6 +190,8 @@ var tests = []*testT{
 	{"sliceToArray", []uint64{3}, []uint64{10, 1, 9, 18, 50, 20, 0}, 0},
 	{"stdPackages", []uint64{3}, []uint64{1, 0, 0, 1, 1, 8, 16909060, 84281096, 1800, 3, 205, 18, 136, 17, 30600, 171, 3, 939, 22136, 8, 254, 1, 1}, 0},
 	{"minMaxBuiltin", []uint64{3}, []uint64{uint64(-7 & 0xFFFFFFFFFFFFFFFF), 3, uint64(-7 & 0xFFFFFFFFFFFFFFFF), 7, 3, 8, 3, 8, uint64(-5 & 0xFFFFFFFFFFFFFFFF), 3, 3, 200, 10, 20, 30, 30, 30}, 0},
+	{"errorValues", []uint64{3}, []uint64{1, 1, 8, 110, 1, 0, 4, 1, 16, 100, 2, 1}, 0},
+	{"loopEndings", []uint64{3}, []uint64{1, 3, 10}, 0},
 	{"collectBasics", []uint64{10}, []uint64{45, 1, 25, 5, 0, 11, 7, 1, 45, 100, 11, 7}, 0},
 	{"collectLoop", []uint64{10}, []uint64{0, 0, 0, 44, 10, 1665, 106, 74, 57, 7}, 0},
 	{"collectStress", []uint64{300}, []uint64{0, 0, 0, 2364, 300, 150995, 110, 78, 57, 7}, 0},
@@ -236,6 +238,7 @@ var trapTests = []*testT{
 	{"primitiveTrap", []uint64{3}, []uint64{3}, 0},
 	{"sliceToArrayShort", []uint64{3}, []uint64{3}, 0},
 	{"stdBinaryShort", []uint64{3}, []uint64{3}, 0},
+	{"panicTrap", []uint64{3}, []uint64{uint64(-3 & 0xFFFFFFFFFFFFFFFF), 3}, 0},
 }
 
 // Tests of programs that must fail to compile, most of them in error.go.  Each test
@@ -248,6 +251,7 @@ type errorTestT struct {
 
 var errorTests = []*errorTestT{
 	{"tests", "divZeroConst", "error.go:12:10: division by zero"},
+	{"multitests/errormethod", "errorMethod", "errormethod.go:13:20: the method *example.com/multi/errormethod.myErrorT.Error is not supported, as only the errors package may make errors"},
 	{"tests", "remZeroConst", "error.go:18:10: division by zero"},
 	{"tests", "stringCompareValue", "a string comparison whose value is used"},
 	{"tests", "stringConcat", "string concatenation is not supported"},

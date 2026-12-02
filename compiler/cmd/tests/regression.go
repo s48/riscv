@@ -1335,3 +1335,30 @@ func methodInCondition(n int) int {
 	}
 	return 0
 }
+
+func loopReturn(n int) int {
+	for _, x := range []int{n*3 + 1, 5} {
+		return x
+	}
+	return -1
+}
+
+// Loops whose bodies end with a break, a continue or a return, which
+// the front end once followed with a jump of its own.
+// n = 3 -> 1, 3, 10
+func loopEndings(n int) int {
+	count := 0
+	for i := 0; i < n; i++ {
+		count++
+		break
+	}
+	print(count)
+	sum := 0
+	for i := 0; i < n; i++ {
+		sum += i
+		continue
+	}
+	print(sum)
+	print(loopReturn(n))
+	return 0
+}

@@ -55,7 +55,7 @@ Five do not, and they are the most important to know about (see
   In practice, programs can import only packages written in the
   subset.
 - **Substitute standard packages.** The compiler has its own versions
-  of `bytes`, `encoding/binary` and `slices`, written in the subset, in
+  of `bytes`, `encoding/binary`, `errors` and `slices`, written in the subset, in
   `compiler/runtime/std`. An import of one of these loads the
   compiler's version instead (`substitutePackages` in `compiler.go`,
   and `AddSubstituteDirectory` in the front end). The import path stays the
@@ -65,6 +65,7 @@ Five do not, and they are the most important to know about (see
   - `binary.BigEndian` and `binary.LittleEndian`, with `Uint16`,
     `Uint32`, `Uint64` and the matching `Put` methods. There is no
     `ByteOrder` interface;
+  - `errors.New` (see `error` below);
   - `slices.Concat`, for `[]byte` only, as there are no generics.
 
   The test `stdPackages` checks them against the standard ones, which
@@ -91,7 +92,8 @@ Five do not, and they are the most important to know about (see
 | named types (struct and non-struct) and aliases | yes |
 | types declared inside functions | yes *(probe)* |
 | maps | **no** *(probe)* |
-| interfaces (including `error`) | **no**: method calls through an interface fail ("no binding for method") *(probe)*. **Not planned:** the target system has no run-time type information, so the TLS code must not use interfaces or type switches. |
+| interfaces | **no**: method calls through an interface fail ("no binding for method") *(probe)*. **Not planned:** the target system has no run-time type information, so the TLS code must not use interfaces or type switches. |
+| `error` | **yes**, as a native type rather than an interface (test `errorValues`). An error is what the compiler's `errors.New` returns, a pointer to a record holding the message: a nil error is zero, `==` compares pointers, and `err.Error()` is the message, with no code. `errors.New` is the only way to make an error: an `Error() string` method anywhere else is a compile error (test `errorMethod`). |
 | channels | **no** |
 | generic types and functions | **no** ("generic type … is not supported"; "Can't convert … TypeParam") *(probe)* |
 | a named non-struct type defined in terms of itself | **no** ("recursive type") |
@@ -201,7 +203,8 @@ records, and strings are `{data, len}` records.
 | `copy` | yes, including overlapping slices and a string source (test `copyBuiltin`) |
 | `append` | yes: elements, `x...` of a slice, and `x...` of a string onto a `[]byte` (test `appendBuiltin`). When there is no room it allocates twice the capacity, or the new length if that is more, and copies. |
 | `clear`, `delete` | **no** ("no primop named …") *(probe)* |
-| `panic`, `recover` | **no** *(probe)* |
+| `panic` | traps, after evaluating its argument, which is not reported. A function may end with a panic instead of a return (test `panicTrap`). |
+| `recover` | **no** *(probe)* |
 | `nil` | for pointers, slices and procedures. `s == nil` works for slices. |
 
 ### Strings

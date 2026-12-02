@@ -5,6 +5,7 @@ package compiler
 
 import (
 	"fmt"
+	"go/token"
 	"go/types"
 
 	"golang.org/x/tools/go/types/typeutil"
@@ -116,10 +117,28 @@ func convertNewType(rawGoType types.Type) nativeTypeT {
 	return nil
 }
 
+// Go's built-in error type.  There are no interfaces, so an error is
+// represented as what the compiler's errors.New returns (see
+// runtime/std/errors): a pointer to a record whose first field is the
+// message.  The front end allows Error methods only in the errors
+// package (see its error.go), so New is the only way to make an error,
+// and an error's message is the string at the start of the record.
+var errorType = types.Universe.Lookup("error").Type()
+
+// The native type of an error, the same as that of a pointer to the
+// errors package's errorString.
+func errorNativeType() nativeTypeT {
+	message := types.NewField(token.NoPos, nil, "s", types.Typ[types.String], false)
+	return convertType(types.NewPointer(types.NewStruct([]*types.Var{message}, nil)))
+}
+
 // A named type, which is not in the cache yet.
 func convertNamed(named *types.Named) nativeTypeT {
 	if named.TypeArgs().Len() != 0 || named.TypeParams().Len() != 0 {
 		panicf("generic type %s is not supported", named)
+	}
+	if types.Identical(named, errorType) {
+		return errorNativeType()
 	}
 	goStruct, isStruct := named.Underlying().(*types.Struct)
 	if !isStruct {

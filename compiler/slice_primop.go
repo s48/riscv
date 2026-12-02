@@ -40,6 +40,7 @@ func init() {
 	addPrimop(&appendRoutinePrimopT{"appendElements"})
 	addPrimop(&appendRoutinePrimopT{"appendSpread"})
 	addPrimop(&sliceToArrayPrimopT{})
+	addPrimop(&errorMessagePrimopT{})
 }
 
 // The size of the elements of the slice or string 'node'.
@@ -707,4 +708,24 @@ func (primop *sliceToArrayPrimopT) generate(insts *riscvInstsT, call *cps.CallNo
 	insts.loadDescriptorAddress(objectDescriptor(array), reg(13))
 	insts.callRoutine("sliceToArray")
 	insts.generator.usesHeap = true
+}
+
+//----------------------------------------------------------------
+// errorMessage(err) is err.Error(), for Go's built-in error type.  An
+// error points to a record whose first field is the message, a string
+// stored in place (see errorType), and an aggregate's value is its
+// address, so the message is the error itself, with the string type.
+// The move is there only to give the result its own variable and
+// type.
+
+type errorMessagePrimopT struct{}
+
+func (primop *errorMessagePrimopT) Name() string                 { return "errorMessage" }
+func (primop *errorMessagePrimopT) SideEffects() bool            { return false }
+func (primop *errorMessagePrimopT) Simplify(call *cps.CallNodeT) { cps.DefaultSimplify(call) }
+func (primop *errorMessagePrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
+	return uses(intIn), uses(intOut)
+}
+func (primop *errorMessagePrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {
+	insts.addImm(call.Inputs[0], call.Outputs[0], 0)
 }

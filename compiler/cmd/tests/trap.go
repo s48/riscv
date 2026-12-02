@@ -3,7 +3,11 @@
 
 package tests
 
-import "github.com/s48/riscv/compiler/runtime/primitives"
+import (
+	"errors"
+
+	"github.com/s48/riscv/compiler/runtime/primitives"
+)
 
 // Tests of the run-time checks.  Each ends by trapping, after printing
 // whatever comes before the failing operation.  Their entries are in
@@ -100,4 +104,20 @@ func primitiveTrap(n int) int {
 	}
 	print(n + 1)
 	return 0
+}
+
+func panicIfPositive(n int) int {
+	if n <= 0 {
+		return n
+	}
+	panic("positive")
+}
+
+// panic traps, after its argument is evaluated.  A function may end in
+// a panic instead of a return.
+// n = 3 -> -3, 3, then a trap
+func panicTrap(n int) int {
+	print(panicIfPositive(-n))
+	print(n)
+	panic(errors.New("stop"))
 }

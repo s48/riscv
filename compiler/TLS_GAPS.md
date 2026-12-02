@@ -74,6 +74,14 @@ returned.
 only a string. If functions return a pointer to it, the 55 nil checks
 stay as they are.
 
+**Superseded (2026-12-01):** the compiler represents `error` natively
+instead, so the TLS code is unchanged. An error is what the compiler's
+own `errors.New` returns, a pointer to a record holding the message,
+and `err.Error()` reads it. Since `errors.New` is the only way to make
+one, the compiler refuses any other `Error` method. The device code
+has none (see `SUBSET.md`). **Done**; `crypto/sha512`, `curve25519`,
+`ed25519` and `ecdsa`, and `internal/x509`'s `Parse`, now compile.
+
 Error messages are worth keeping, so the decision is to support them
 rather than remove them:
 
@@ -111,7 +119,7 @@ type-check. **Done** (2026-12-01): the compiler supports `T(nil)`.
 | named results | 11 functions (list below) | **Done** 2026-11-30 (test `namedResults`). |
 | variadic calls with separate arguments | `x509.ParseTLVs`, 17 calls (`der.go:181`, `Tags` at `der.go:204`) | **TLS code** (decision): redefine `ParseTLVs` and `Tags` to take a slice. The compiler will not implement variadic calls. The other 30 variadic calls are host-only `Encode*`. **Done** (2026-12-01): both take the tags as a `[]byte`; calls with none pass `nil`. They can be variadic again once escape analysis makes the slice cheap. |
 | string `+` | 17 (all error messages) | **Compiler** (decision), see section 1. |
-| `panic` | 6. Five are "unreachable" checks in `tls13/schedule.go` and one is `bignum.MustMontCtx`. | Each concatenates `err.Error()`, so these change with the `error` redesign. A trap would do. |
+| `panic` | 6. Five are "unreachable" checks in `tls13/schedule.go` and one is `bignum.MustMontCtx`. | Each concatenates `err.Error()`, so these change with the `error` redesign. A trap would do. **Done** (2026-12-01): `panic` traps. The five in `schedule.go` still need string `+` for their arguments. |
 
 The functions with named results: `bignum.montSetup`,
 `chacha20poly1305.Seal`, `x509.readHeader`, `x509.civilFromDays`,
@@ -388,15 +396,13 @@ makes the memory problem in section 4 apply on both sides.
 
 ## Summary of work
 
-1. TLS code: replace `error` with a struct holding a string. Replace
-   `fmt.Sprintf` with the formatter from step 3. Making `ParseTLVs`
-   and `Tags` non-variadic, replacing the `seen` maps and removing the
-   debugging `fmt.Printf`s are **done** (2026-12-01).
-2. Compiler: `append`, `copy`, `[N]T(slice)` (**done** 2026-12-01),
-   string concatenation, and `panic` (or replace the 6 panics with a
-   trap primop). **Decision (2026-12-01):** string concatenation and
-   `panic` wait for the `error` work in step 1, which decides what the
-   messages look like.
+1. TLS code: replace `fmt.Sprintf` with the formatter from step 3.
+   `error` is **done** in the compiler instead (2026-12-01), as is
+   `panic`. Making `ParseTLVs` and `Tags` non-variadic, replacing the
+   `seen` maps and removing the debugging `fmt.Printf`s are **done**
+   (2026-12-01).
+2. Compiler: string concatenation. `append`, `copy`, `[N]T(slice)`,
+   and `panic` (a trap) are **done** (2026-12-01).
 3. Library: byte-order helpers, `bytes.Equal`, `slices.Concat`
    (**done** 2026-12-01), and integer-to-decimal or a simple
    non-variadic formatter. A device

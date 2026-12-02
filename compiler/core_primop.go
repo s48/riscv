@@ -800,6 +800,7 @@ func simplifyNot(call *cps.CallNodeT) {
 
 func init() {
 	addPrimop(&printPrimopT{})
+	addPrimop(&panicPrimopT{})
 }
 
 type printPrimopT struct{}
@@ -821,6 +822,20 @@ func (primop *printPrimopT) ClobberedRegisters(call *cps.CallNodeT) []cps.Regist
 func (primop *printPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {
 	insts.iFormat(1, r0, 0, rArg7, 0x13) // 1 = PrintInteger
 	insts.iFormat(0, r0, 0, r0, 0x73)    // ecall
+}
+
+// panic(x) traps.  Its argument has already been evaluated, but there
+// is nowhere to report it, so it is not used, and there is no recover.
+type panicPrimopT struct{}
+
+func (primop *panicPrimopT) Name() string                 { return "panic" }
+func (primop *panicPrimopT) SideEffects() bool            { return true }
+func (primop *panicPrimopT) Simplify(call *cps.CallNodeT) { cps.DefaultSimplify(call) }
+func (primop *panicPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
+	return uses(nil), nil // the argument is not needed in a register
+}
+func (primop *panicPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {
+	insts.trap()
 }
 
 //----------------------------------------------------------------
