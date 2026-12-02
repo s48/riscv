@@ -175,3 +175,33 @@ func sliceToArrayShort(n int) int {
 	print(int(a[0]))
 	return 0
 }
+
+// min and max on integers.
+// n = 3 -> -7, 3, -7, 7, 3, 8, 3, 8, -5, 3, 3, 200, 10, 20, 30, 30, 30
+func minMaxBuiltin(n int) int {
+	a := n - 10
+	b := n
+	print(min(a, b))
+	print(max(a, b))
+	print(min(b, a, 7))
+	print(max(a, 7, b, -20))
+	print(min(n, 8))
+	print(max(8, n))
+	var big uint64 = 1 << 63
+	small := uint64(n)
+	print(int(min(big, small)))
+	print(int(max(big, small) >> 60))
+	var x int8 = -5
+	y := int8(n)
+	print(int(min(x, y)))
+	print(int(max(x, y)))
+	var p uint8 = 200
+	q := uint8(n)
+	print(int(min(p, q)))
+	print(int(max(p, q)))
+	tags := []int{10, 20, 30}
+	for i := 0; i < 5; i++ {
+		print(tags[min(i, 2)])
+	}
+	return 0
+}

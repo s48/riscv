@@ -31,7 +31,10 @@ func init() {
 	addPrimop(&stringConversionPrimopT{"stringToBytes"})
 	addPrimop(&copyByteCountPrimopT{})
 	addPrimop(&copyPrimopT{})
-	addPrimop(&minIntPrimopT{})
+	addPrimop(&minMaxIntPrimopT{"minInt"})
+	addPrimop(&minMaxIntPrimopT{"maxInt"})
+	addPrimop(&minMaxPrimopT{"min"})
+	addPrimop(&minMaxPrimopT{"max"})
 	addPrimop(&moveByteCountPrimopT{})
 	addPrimop(&appendPrimopT{})
 	addPrimop(&appendRoutinePrimopT{"appendElements"})
@@ -472,20 +475,69 @@ func (primop *copyPrimopT) ToCps(
 		cps.MakeReferenceNode(destData), cps.MakeReferenceNode(sourceData), byteCount)
 }
 
-// minInt(x, y) is the smaller of the integers x and y.
-type minIntPrimopT struct{}
+// min(x, ...) and max(x, ...), Go's builtins, for integers only.  Those
+// whose arguments are all constants are folded by the type checker.
+// They are macro primops: ToCps chains minInt or maxInt over the
+// arguments, so that min(x, y, z) is minInt(minInt(x, y), z).
+type minMaxPrimopT struct{ name string }
 
-func (primop *minIntPrimopT) Name() string                 { return "minInt" }
-func (primop *minIntPrimopT) SideEffects() bool            { return false }
-func (primop *minIntPrimopT) Simplify(call *cps.CallNodeT) { cps.DefaultSimplify(call) }
-func (primop *minIntPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
+func (primop *minMaxPrimopT) Name() string                 { return primop.name }
+func (primop *minMaxPrimopT) SideEffects() bool            { return false }
+func (primop *minMaxPrimopT) Simplify(call *cps.CallNodeT) {}
+func (primop *minMaxPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
+	return nil, nil
+}
+func (primop *minMaxPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {}
+
+func (primop *minMaxPrimopT) ToCps(
+	args []cps.NodeT,
+	resultVars []*cps.VariableT,
+	calls *cps.CallsT) {
+
+	result := resultVars[0]
+	basic, isBasic := result.Type.Underlying().(*types.Basic)
+	if !isBasic || basic.Info()&types.IsInteger == 0 {
+		panicf("%s of %s is not supported, only of integers", primop.name, result.Type)
+	}
+	if len(args) == 1 {
+		calls.BuildVarCall("let", result, args[0])
+		return
+	}
+	// Each step's output is the next one's first input, and the last
+	// step's is the result.
+	value := args[0]
+	for _, arg := range args[1 : len(args)-1] {
+		output := cps.MakeVariable("v", result.Type)
+		calls.BuildVarCall(primop.name+"Int", output, value, arg)
+		value = cps.MakeReferenceNode(output)
+	}
+	calls.BuildVarCall(primop.name+"Int", result, value, args[len(args)-1])
+}
+
+// minInt(x, y) and maxInt(x, y) are the smaller and the larger of the
+// integers x and y, which are compared as signed or unsigned values
+// according to the output's type.
+type minMaxIntPrimopT struct{ name string }
+
+func (primop *minMaxIntPrimopT) Name() string                 { return primop.name }
+func (primop *minMaxIntPrimopT) SideEffects() bool            { return false }
+func (primop *minMaxIntPrimopT) Simplify(call *cps.CallNodeT) { cps.DefaultSimplify(call) }
+func (primop *minMaxIntPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
 	// The output is written while the inputs are still needed.
 	return uses(intIn, intIn), uses(intEarlyOut)
 }
-func (primop *minIntPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {
+func (primop *minMaxIntPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {
 	x, y, out := call.Inputs[0], call.Inputs[1], call.Outputs[0]
+	lessThan := uint32(6) // bltu
+	if isSignedType(out.Type.(nativeTypeT)) {
+		lessThan = 4 // blt
+	}
 	insts.addImm(x, out, 0)
-	insts.branch(4, x, y, 8) // blt: x is the smaller
+	if primop.name == "minInt" {
+		insts.branch(lessThan, x, y, 8) // x is the smaller
+	} else {
+		insts.branch(lessThan, y, x, 8) // x is the larger
+	}
 	insts.addImm(y, out, 0)
 }
 

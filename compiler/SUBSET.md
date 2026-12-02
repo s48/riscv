@@ -195,7 +195,7 @@ records, and strings are `{data, len}` records.
 |---|---|
 | `len`, `cap` | yes (constant for arrays) |
 | `make([]T, n[, c])` | yes, slices only |
-| `min`, `max` | only with constant arguments, which the type checker folds; otherwise "no primop named min" |
+| `min`, `max` | integers only, with any number of arguments, compared as signed or unsigned by type (test `minMaxBuiltin`). Constant arguments are folded by the type checker. |
 | `print` | one integer or bool |
 | `new` | **no**: `new(T)` fails for every `T` (use `&T{}`) *(probe)* |
 | `copy` | yes, including overlapping slices and a string source (test `copyBuiltin`) |

@@ -189,6 +189,7 @@ var tests = []*testT{
 	{"appendBuiltin", []uint64{3}, []uint64{3, 6, 7, 9, 121, 300, 44850, 1, 6, 6, 2, 6, 12, 3, 6, 7, 3, 7, 3, 2, 4, 4}, 0},
 	{"sliceToArray", []uint64{3}, []uint64{10, 1, 9, 18, 50, 20, 0}, 0},
 	{"stdPackages", []uint64{3}, []uint64{1, 0, 0, 1, 1, 8, 16909060, 84281096, 1800, 3, 205, 18, 136, 17, 30600, 171, 3, 939, 22136, 8, 254, 1, 1}, 0},
+	{"minMaxBuiltin", []uint64{3}, []uint64{uint64(-7 & 0xFFFFFFFFFFFFFFFF), 3, uint64(-7 & 0xFFFFFFFFFFFFFFFF), 7, 3, 8, 3, 8, uint64(-5 & 0xFFFFFFFFFFFFFFFF), 3, 3, 200, 10, 20, 30, 30, 30}, 0},
 	{"collectBasics", []uint64{10}, []uint64{45, 1, 25, 5, 0, 11, 7, 1, 45, 100, 11, 7}, 0},
 	{"collectLoop", []uint64{10}, []uint64{0, 0, 0, 44, 10, 1665, 106, 74, 57, 7}, 0},
 	{"collectStress", []uint64{300}, []uint64{0, 0, 0, 2364, 300, 150995, 110, 78, 57, 7}, 0},

@@ -89,12 +89,13 @@ rather than remove them:
   integer-to-decimal function (`"... alert " + itoa(x)`), would cover
   all five.
 - **`fmt.Printf`**, 3 uses in `x509/der.go:217-236`. These look like
-  leftover debugging prints.
+  leftover debugging prints. **Done** (2026-12-01): removed.
 
 **Maps**: `map[uint16]bool` (`tls13/handshake.go:102, 165, 262, 322`,
 `serverhandshake.go:92`). These are only sets of extension types
 already seen, used to reject duplicates. A small slice or a bitset
-would do.
+would do. **Done** (2026-12-01): `extensionTypesT`, a slice searched
+linearly, with no limit on the number of extensions.
 
 **`[]byte(nil)`**, at `handshake.go:412` and `serverhandshake.go:335`,
 is in `append([]byte(nil), x...)`, where plain `nil` would not
@@ -108,7 +109,7 @@ type-check. **Done** (2026-12-01): the compiler supports `T(nil)`.
 | `copy` | 31, in every crypto package, `tls13` and `x509` | **Done** 2026-12-01 (test `copyBuiltin`): the overlap-safe `moveBytes` routine. 18 device uses at `f52cf8d`. |
 | slice to array conversion `[N]byte(s)` | 24: `[32]` ×20, `[8]`, `[12]`, `[16]`, `[48]`, `[64]` | **Done** 2026-12-01 (tests `sliceToArray`, `sliceToArrayShort`): the `sliceToArray` routine copies, and traps if `len(s) < N`. 1 use at `f52cf8d`. |
 | named results | 11 functions (list below) | **Done** 2026-11-30 (test `namedResults`). |
-| variadic calls with separate arguments | `x509.ParseTLVs`, 17 calls (`der.go:181`, `Tags` at `der.go:204`) | **TLS code** (decision): redefine `ParseTLVs` and `Tags` to take a slice. The compiler will not implement variadic calls. The other 30 variadic calls are host-only `Encode*`. |
+| variadic calls with separate arguments | `x509.ParseTLVs`, 17 calls (`der.go:181`, `Tags` at `der.go:204`) | **TLS code** (decision): redefine `ParseTLVs` and `Tags` to take a slice. The compiler will not implement variadic calls. The other 30 variadic calls are host-only `Encode*`. **Done** (2026-12-01): both take the tags as a `[]byte`; calls with none pass `nil`. They can be variadic again once escape analysis makes the slice cheap. |
 | string `+` | 17 (all error messages) | **Compiler** (decision), see section 1. |
 | `panic` | 6. Five are "unreachable" checks in `tls13/schedule.go` and one is `bignum.MustMontCtx`. | Each concatenates `err.Error()`, so these change with the `error` redesign. A trap would do. |
 
@@ -121,7 +122,7 @@ The functions with named results: `bignum.montSetup`,
 
 | Use | Count | Replacement |
 |---|---|---|
-| `crypto/rand.Read` | 5 (`tls13`) | Needs a platform entropy source: a syscall or a device. |
+| `crypto/rand.Read` | 5 (`tls13`) | Needs a platform entropy source: a syscall or a device. **Out of scope** (see section 5). |
 | `encoding/binary.BigEndian` (`sha512`), `LittleEndian` (`chacha20poly1305`) | 4 + 4 | **Done** 2026-12-01: the compiler's own version of the package. |
 | `bytes.Equal` | 3 | **Done** 2026-12-01: the compiler's own version of the package. |
 | `slices.Concat` | 1 (`tls13`) | **Done** 2026-12-01: the compiler's own version, for `[]byte`. |
@@ -211,6 +212,23 @@ Compiling it found three compiler bugs, now fixed (see its README).
 
 **Decision (2026-11-30):** the crypto code will be rewritten this way
 whether or not the compiler also does stack allocation.
+
+**Done** in the TLS code, commit `8e62701` (2026-11-30), as described
+below:
+- `IntT` is passed by pointer, and results are written into a
+  destination that may be one of the inputs.
+- `MaxBits` is 768.
+- `MontCtxT` holds a modulus's Montgomery constants. It is made once,
+  as a package variable, and only read. `FieldT` adds scratch space,
+  with `Mul`, `Add`, `Sub`, `Exp`, `Inverse` and `CSwap`.
+- Each curve operation has a workspace of its own (`ladderT`,
+  `workT`).
+- The original `bignum` is a test-only reference in
+  `crypto/bignum/internal/ref`.
+
+The commit message gives a few hundred bytes per operation on the
+target, as the prototype measured. The real packages can't be compiled
+yet, so that has not been measured on them (see the summary, step 5).
 
 1. **Pointers and destinations.** Every operation writes into its
    first argument: `ctx.Mul(z, a, b *IntT)`, `ctx.Add`, `ctx.Sub`,
@@ -340,7 +358,7 @@ Smaller allocations elsewhere:
 - `sha256` and `sha512` declare `var w [64]uint32` / `[80]uint64` per
   block, and `chacha20` declares `[16]uint32` twice per block. That is
   one allocation each per block, which is moderate. They could be
-  fields of the digest or cipher state.
+  fields of the digest or cipher state. (Still so at `f52cf8d`.)
 - Records are up to 16 KB plus overhead, and certificate chains are
   several KB. These alone strain the 64 KB test heap.
 
@@ -356,6 +374,12 @@ sockets. On the device, each piece comes from somewhere else:
 | current time, `now int64` in Unix seconds, for both sides | `time.Now()` | **A real-time clock is required.** `verifyChainTrust` refuses `now == 0` ("the system clock is not set"), so a device without a set clock cannot complete a handshake as either side. |
 | randomness, `crypto/rand.Read` | the OS | **A secure random source is required** for both roles: the client's random, session ID and X25519 key (`conn.go:245-253`), and the server's X25519 key and random (`serverhandshake.go:165, 184`). |
 
+**Out of scope (decision, 2026-12-01):** the real-time clock and the
+secure random source. They are gaps, as the TLS code needs them, but
+they can't be implemented on a bare RISC-V, so they are left out of
+the summary of work below. Whatever runs the TLS code has to provide
+them.
+
 The server also parses and verifies the client's chain (mTLS is
 mandatory), and both sides sign a CertificateVerify with Ed25519.
 Each device handshake therefore runs X25519 once and Ed25519 signing
@@ -364,10 +388,10 @@ makes the memory problem in section 4 apply on both sides.
 
 ## Summary of work
 
-1. TLS code: replace `error` with a struct holding a string. Make
-   `ParseTLVs` and `Tags` non-variadic. Replace `fmt.Sprintf` with the
-   formatter from step 3. Replace the `seen` maps. Write `nil` for
-   `[]byte(nil)`. Remove the debugging `fmt.Printf`s.
+1. TLS code: replace `error` with a struct holding a string. Replace
+   `fmt.Sprintf` with the formatter from step 3. Making `ParseTLVs`
+   and `Tags` non-variadic, replacing the `seen` maps and removing the
+   debugging `fmt.Printf`s are **done** (2026-12-01).
 2. Compiler: `append`, `copy`, `[N]T(slice)` (**done** 2026-12-01),
    string concatenation, and `panic` (or replace the 6 panics with a
    trap primop). **Decision (2026-12-01):** string concatenation and
@@ -377,12 +401,27 @@ makes the memory problem in section 4 apply on both sides.
    (**done** 2026-12-01), and integer-to-decimal or a simple
    non-variadic formatter. A device
    root store in the subset.
-4. Platform: a secure random source and a real-time clock (both
-   required, for both roles), and a way to provision the certificate,
-   key and roots.
-5. Memory: rewrite the curve code to reuse space (decided), so that
-   the worst single event fits in the heap. Optionally, the compiler
-   route: escape analysis and stack allocation. Then the between-events
-   garbage collector, rooted at the package variables.
+4. Platform: a way to provision the certificate, key and roots. (The
+   real-time clock and the secure random source are out of scope; see
+   section 5.)
+5. Memory. **Done:**
+   - the rewrite of the curve code to reuse space (TLS commit
+     `8e62701`);
+   - the between-events garbage collector, rooted at the package
+     variables (see `GC_DESIGN.md`).
+
+   Still to do:
+   - Measure each public-key operation's heap use, and the worst
+     single event, on the real code, against the 64 KB spaces. As of
+     2026-12-01 the curve packages don't compile:
+     `crypto/curve25519` and `crypto/ecdsa` stop at `panic` (in
+     `bignum.MustMontCtx`), and `crypto/ed25519` at `error`. This
+     waits for step 1 and `panic`.
+   - Move the per-block arrays in `sha256`, `sha512` and `chacha20`
+     into the digest or cipher state.
+   - Decide the heap size. Records of up to 16 KB and certificate
+     chains of several KB alone strain a 64 KB space.
+   - Optionally, the compiler route: escape analysis and stack
+     allocation (see also `IMPROVEMENTS.md`).
 6. Tests: new tests to replace the `_test.go` files, as `testing` is
    out of reach.

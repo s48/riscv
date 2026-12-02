@@ -84,7 +84,13 @@ would make this repeatable on the TLS code.
   `bitmapWord`, `dataSize` and `objectData` are each a few
   instructions but are called. `jal` and `jalr` were 8% of
   `collectStress`'s instructions.
-- **Constant folding:** `1*x` is not folded (seen in `args40`).
+- **Constant folding:**
+  - `1*x` is not folded (seen in `args40`).
+  - The `minInt` and `maxInt` primops (in `slice_primop.go`), which
+    `min`, `max` and `copy` use, have no folding of their own. Calls
+    whose arguments are all constants in the source are folded by the
+    type checker. Constants that only appear after simplification,
+    such as from inlining, are not folded, nor is `min(x, x)`.
 - **Recursive local procedures** (`var f func...` followed by
   `f = func...`) work through cells and indirect calls. A simplifier
   rewrite could turn a group of once-assigned procedure cells into a
