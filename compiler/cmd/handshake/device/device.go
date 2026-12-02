@@ -14,8 +14,9 @@
 //     signed by, DER;
 //   - timeFD: the current time, in Unix seconds, 8 bytes, big-endian.
 //
-// The module's path begins with tls13/ so that it may import the TLS
-// code's internal x509 package, which the root finder needs.
+// The module's path begins with github.com/s48/tls/, the TLS code's
+// module path, so that it may import the TLS code's internal x509
+// package, which the root finder needs.
 //
 // The program is event-driven: between events it calls the garbage
 // collector, whose only roots are the package variables, so everything
@@ -30,8 +31,8 @@ import (
 	"github.com/s48/riscv/compiler/runtime"
 	"github.com/s48/riscv/compiler/runtime/primitives"
 
-	"tls13/internal/x509"
-	"tls13/tls13"
+	"github.com/s48/tls/internal/x509"
+	"github.com/s48/tls/tls13"
 )
 
 const (
