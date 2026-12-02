@@ -88,14 +88,15 @@ rather than remove them:
 - **String concatenation**, 17 uses: `"tls13: " + err.Error()` and
   similar. All of them build error or panic messages. The compiler
   will implement `+` on strings (a library routine that allocates and
-  copies).
+  copies). **Done** (2026-12-01): the `concatStrings` routine.
 - **`fmt.Sprintf`**, 5 uses in `tls13`. Every argument is an integer.
   Four have one, such as `"peer sent alert %d"`. `conn.go:492` has
   three: "record %d (%d bytes, seq %d) failed to decrypt".
   `fmt.Sprintf` itself is variadic and takes interface arguments, so
   it is out. Either a simple non-variadic formatter, or `+` with an
   integer-to-decimal function (`"... alert " + itoa(x)`), would cover
-  all five.
+  all five. **Done** (2026-12-01): each is `+` with `strconv.Itoa`,
+  from the compiler's own `strconv`.
 - **`fmt.Printf`**, 3 uses in `x509/der.go:217-236`. These look like
   leftover debugging prints. **Done** (2026-12-01): removed.
 
@@ -118,7 +119,7 @@ type-check. **Done** (2026-12-01): the compiler supports `T(nil)`.
 | slice to array conversion `[N]byte(s)` | 24: `[32]` ×20, `[8]`, `[12]`, `[16]`, `[48]`, `[64]` | **Done** 2026-12-01 (tests `sliceToArray`, `sliceToArrayShort`): the `sliceToArray` routine copies, and traps if `len(s) < N`. 1 use at `f52cf8d`. |
 | named results | 11 functions (list below) | **Done** 2026-11-30 (test `namedResults`). |
 | variadic calls with separate arguments | `x509.ParseTLVs`, 17 calls (`der.go:181`, `Tags` at `der.go:204`) | **TLS code** (decision): redefine `ParseTLVs` and `Tags` to take a slice. The compiler will not implement variadic calls. The other 30 variadic calls are host-only `Encode*`. **Done** (2026-12-01): both take the tags as a `[]byte`; calls with none pass `nil`. They can be variadic again once escape analysis makes the slice cheap. |
-| string `+` | 17 (all error messages) | **Compiler** (decision), see section 1. |
+| string `+` | 17 (all error messages) | **Compiler** (decision), see section 1. **Done** (2026-12-01). |
 | `panic` | 6. Five are "unreachable" checks in `tls13/schedule.go` and one is `bignum.MustMontCtx`. | Each concatenates `err.Error()`, so these change with the `error` redesign. A trap would do. **Done** (2026-12-01): `panic` traps. The five in `schedule.go` still need string `+` for their arguments. |
 
 The functions with named results: `bignum.montSetup`,
@@ -396,17 +397,20 @@ makes the memory problem in section 4 apply on both sides.
 
 ## Summary of work
 
-1. TLS code: replace `fmt.Sprintf` with the formatter from step 3.
-   `error` is **done** in the compiler instead (2026-12-01), as is
-   `panic`. Making `ParseTLVs` and `Tags` non-variadic, replacing the
-   `seen` maps and removing the debugging `fmt.Printf`s are **done**
-   (2026-12-01).
-2. Compiler: string concatenation. `append`, `copy`, `[N]T(slice)`,
-   and `panic` (a trap) are **done** (2026-12-01).
-3. Library: byte-order helpers, `bytes.Equal`, `slices.Concat`
-   (**done** 2026-12-01), and integer-to-decimal or a simple
-   non-variadic formatter. A device
-   root store in the subset.
+1. TLS code. **Done** (2026-12-01): `ParseTLVs` and `Tags` take a
+   slice, the `seen` maps and the debugging `fmt.Printf`s are gone,
+   and `fmt.Sprintf` is `+` with `strconv.Itoa`. `error` and `panic`
+   are done in the compiler instead.
+2. Compiler. **Done** (2026-12-01): `append`, `copy`, `[N]T(slice)`,
+   string concatenation, and `panic` (a trap).
+3. Library. **Done** (2026-12-01): byte-order helpers, `bytes.Equal`,
+   `slices.Concat` and `strconv.Itoa`, as the compiler's own versions
+   of those packages. Still to do: a device root store in the subset.
+
+`tls13` itself does not compile yet, only because it imports the real
+`crypto/rand`. The random source is out of scope (section 5), but
+something has to stand in for `crypto/rand.Read` for the package to
+compile.
 4. Platform: a way to provision the certificate, key and roots. (The
    real-time clock and the secure random source are out of scope; see
    section 5.)

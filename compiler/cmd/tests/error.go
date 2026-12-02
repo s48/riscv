@@ -35,11 +35,3 @@ func stringCompareValue(n int) int {
 	print(useBool(a[0]))
 	return 0
 }
-
-// So does concatenation.
-func stringConcat(n int) int {
-	s := "abc"
-	t := s[:n] + "d"
-	print(len(t))
-	return 0
-}

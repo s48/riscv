@@ -130,7 +130,7 @@ func runtimeSourceDir() string {
 // (see AddSubstituteDirectory in the front end), so that code such as
 // the TLS code can use them unchanged and still be built by the Go
 // toolchain.
-var substitutePackages = []string{"bytes", "encoding/binary", "errors", "slices"}
+var substitutePackages = []string{"bytes", "encoding/binary", "errors", "slices", "strconv"}
 
 // Compiles the runtime package, adds the library routines to its object,
 // and writes it to the -runtime file.

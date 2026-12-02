@@ -34,6 +34,7 @@ var libraryRoutines = []libraryRoutineT{
 	{"appendElements", func(insts *riscvInstsT) { generateAppend(insts, false) }},
 	{"appendSpread", func(insts *riscvInstsT) { generateAppend(insts, true) }},
 	{"sliceToArray", generateSliceToArray},
+	{"concatStrings", generateConcatStrings},
 	{"compareStrings", generateCompareStrings},
 	{"allocateObject", generateAllocateObject},
 	{"allocateArray", generateAllocateArray},
@@ -508,6 +509,64 @@ func generateAppend(insts *riscvInstsT, spread bool) {
 
 // The size of a slice's record, in bytes.
 const sliceRecordSize = 24
+
+// The size of a string's record, in bytes.
+const stringRecordSize = 16
+
+// The concatStrings routine returns a new string with the bytes of the
+// string in a0 followed by those of the string in a1.  a2 is the
+// descriptor of a made array of bytes and a3 that of a string record.
+// It traps if the new length is 2^20 or more, as newArray does, and if
+// the heap runs out.  The new string is left in a0.  It changes the
+// same registers as the append routines (see appendClobbers).
+func generateConcatStrings(insts *riscvInstsT) {
+	firstData, firstLength := reg(6), reg(7)        // t1, t2
+	secondData, secondLength := reg(28), reg(29)    // t3, t4
+	recordDescriptor, length := reg(30), reg(31)    // t5, t6
+	data, dest, copied := reg(14), reg(15), reg(16) // a4, a5, a6
+
+	// Read the strings, and find the new length, trapping if it is
+	// unreasonably large.
+	insts.load(reg(10), sliceData, firstData)
+	insts.load(reg(10), sliceLength, firstLength)
+	insts.load(reg(11), sliceData, secondData)
+	insts.load(reg(11), sliceLength, secondLength)
+	insts.addImm(reg(13), recordDescriptor, 0)
+	insts.rFormat(0, secondLength, firstLength, 0, length, 0x33) // add
+	insts.iFormat(20, length, 5, rTemp, 0x13)                    // srli
+	trap := &riscvInstsT{}
+	trap.trap()
+	insts.skipIf(0, rTemp, r0, trap) // beq: it is less than 2^20
+
+	// Allocate the new bytes and copy both strings into them, unless
+	// there are none, when the data is the zero-size object.  The
+	// copies are made with generateMove, which may copy from the end
+	// down, so the second string's destination is found from the start
+	// of the data, not from where the first copy ends.
+	insts.addImm(rThread, data, threadZeroObject)
+	allocate := &riscvInstsT{}
+	allocate.addImm(length, reg(10), 7)
+	allocate.iFormat(-8, reg(10), 7, reg(10), 0x13) // andi: round up to a multiple of 8
+	allocate.addImm(reg(12), reg(11), 0)            // the array descriptor
+	allocate.addImm(length, reg(12), 0)             // the count
+	generateArrayAllocation(allocate)
+	allocate.addImm(reg(10), data, 0)
+	allocate.addImm(firstLength, copied, 0)
+	allocate.addImm(data, dest, 0)
+	generateMove(allocate, dest, firstData, firstLength)
+	allocate.rFormat(0, copied, data, 0, dest, 0x33) // add: just past the first string's bytes
+	generateMove(allocate, dest, secondData, secondLength)
+	insts.skipIf(0, length, r0, allocate) // beq: there are no bytes
+
+	// Make the result, a new string record with the data and the
+	// length, which stays in a0 to be returned.
+	insts.loadImmediate(stringRecordSize, reg(10))
+	insts.addImm(recordDescriptor, reg(11), 0)
+	generateObjectAllocation(insts)
+	insts.store(data, reg(10), sliceData)
+	insts.store(length, reg(10), sliceLength)
+	insts.iFormat(0, rReturn, 0, r0, 0x67) // jalr zero, 0(ra)
+}
 
 // The sliceToArray routine returns a new array with the first a1
 // elements of the slice in a0, a2 bytes in all, and traps if the slice

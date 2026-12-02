@@ -41,6 +41,7 @@ func init() {
 	addPrimop(&appendRoutinePrimopT{"appendSpread"})
 	addPrimop(&sliceToArrayPrimopT{})
 	addPrimop(&errorMessagePrimopT{})
+	addPrimop(&concatStringsPrimopT{})
 }
 
 // The size of the elements of the slice or string 'node'.
@@ -728,4 +729,30 @@ func (primop *errorMessagePrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT,
 }
 func (primop *errorMessagePrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {
 	insts.addImm(call.Inputs[0], call.Outputs[0], 0)
+}
+
+//----------------------------------------------------------------
+// concatStrings(x, y) is x + y for strings, which the front end makes
+// from + and += on strings.  The concatStrings library routine does it
+// all, given the descriptors of the bytes and of the string record.
+
+type concatStringsPrimopT struct{}
+
+func (primop *concatStringsPrimopT) Name() string                 { return "concatStrings" }
+func (primop *concatStringsPrimopT) SideEffects() bool            { return false }
+func (primop *concatStringsPrimopT) Simplify(call *cps.CallNodeT) { cps.DefaultSimplify(call) }
+func (primop *concatStringsPrimopT) InputKept(call *cps.CallNodeT, i int) bool {
+	return false
+}
+func (primop *concatStringsPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
+	return uses(argSpec(0, cps.EarlyRegUse), argSpec(1, cps.EarlyRegUse)), uses(argSpec(0, cps.LateRegUse))
+}
+func (primop *concatStringsPrimopT) ClobberedRegisters(call *cps.CallNodeT) []cps.RegisterT {
+	return appendClobbers()
+}
+func (primop *concatStringsPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {
+	insts.loadDescriptorAddress(madeArrayDescriptor(theUint8Type), reg(12))
+	insts.loadDescriptorAddress(objectDescriptor(theStringType), reg(13))
+	insts.callRoutine("concatStrings")
+	insts.generator.usesHeap = true
 }

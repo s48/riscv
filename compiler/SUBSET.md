@@ -55,7 +55,8 @@ Five do not, and they are the most important to know about (see
   In practice, programs can import only packages written in the
   subset.
 - **Substitute standard packages.** The compiler has its own versions
-  of `bytes`, `encoding/binary`, `errors` and `slices`, written in the subset, in
+  of `bytes`, `encoding/binary`, `errors`, `slices` and `strconv`,
+  written in the subset, in
   `compiler/runtime/std`. An import of one of these loads the
   compiler's version instead (`substitutePackages` in `compiler.go`,
   and `AddSubstituteDirectory` in the front end). The import path stays the
@@ -66,7 +67,8 @@ Five do not, and they are the most important to know about (see
     `Uint32`, `Uint64` and the matching `Put` methods. There is no
     `ByteOrder` interface;
   - `errors.New` (see `error` below);
-  - `slices.Concat`, for `[]byte` only, as there are no generics.
+  - `slices.Concat`, for `[]byte` only, as there are no generics;
+  - `strconv.Itoa` (test `itoa`).
 
   The test `stdPackages` checks them against the standard ones, which
   it uses when run natively, and `stdBinaryShort` checks that a short
@@ -211,10 +213,11 @@ records, and strings are `{data, len}` records.
 
 Supported: literals (static data), `len`, `s[i]`, slicing, `string(b)`
 and `[]byte(s)`, `string(rune)`, comparisons (see above), `switch` on
-strings, string fields and elements, and string package variables.
-**Not supported**: concatenation (a compile error), and `range` over
-strings (see Statements). Nothing from `strings` or `strconv` is
-available.
+strings, string fields and elements, string package variables, and
+concatenation with `+` and `+=`, which makes a new string with the
+`concatStrings` library routine (test `stringConcat`).
+**Not supported**: `range` over strings (see Statements). Nothing from
+`strings` is available, and from `strconv` only `Itoa`.
 
 ### Labels
 

@@ -192,6 +192,8 @@ var tests = []*testT{
 	{"minMaxBuiltin", []uint64{3}, []uint64{uint64(-7 & 0xFFFFFFFFFFFFFFFF), 3, uint64(-7 & 0xFFFFFFFFFFFFFFFF), 7, 3, 8, 3, 8, uint64(-5 & 0xFFFFFFFFFFFFFFFF), 3, 3, 200, 10, 20, 30, 30, 30}, 0},
 	{"errorValues", []uint64{3}, []uint64{1, 1, 8, 110, 1, 0, 4, 1, 16, 100, 2, 1}, 0},
 	{"loopEndings", []uint64{3}, []uint64{1, 3, 10}, 0},
+	{"stringConcat", []uint64{3}, []uint64{3, 1, 9, 1, 0, 1, 1, 1, 16, 98, 1, 1}, 0},
+	{"itoa", []uint64{3}, []uint64{1, 1, 1, 1, 1, 1, 20, 1}, 0},
 	{"collectBasics", []uint64{10}, []uint64{45, 1, 25, 5, 0, 11, 7, 1, 45, 100, 11, 7}, 0},
 	{"collectLoop", []uint64{10}, []uint64{0, 0, 0, 44, 10, 1665, 106, 74, 57, 7}, 0},
 	{"collectStress", []uint64{300}, []uint64{0, 0, 0, 2364, 300, 150995, 110, 78, 57, 7}, 0},
@@ -254,7 +256,6 @@ var errorTests = []*errorTestT{
 	{"multitests/errormethod", "errorMethod", "errormethod.go:13:20: the method *example.com/multi/errormethod.myErrorT.Error is not supported, as only the errors package may make errors"},
 	{"tests", "remZeroConst", "error.go:18:10: division by zero"},
 	{"tests", "stringCompareValue", "a string comparison whose value is used"},
-	{"tests", "stringConcat", "string concatenation is not supported"},
 }
 
 var gdbServer = flag.Bool("gdb", false, "Run GDB server.")
