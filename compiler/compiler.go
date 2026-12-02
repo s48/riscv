@@ -72,19 +72,31 @@ func makeModule() *moduleT {
 // for the entry point's inputs, and the number of instructions in the
 // main package's code.  The linked program is written to
 // 'executableName' if that is not empty.
+//
+// The packages are compiled separately, each after the packages that it
+// imports, so that what is known of those is there when it is compiled.
+// The imported packages are compiled with all of their procedures.  The
+// runtime package is in the runtime library, which every program links.
 func CompileModule(
 	sourceDir string,
 	entryPointName string,
 	executableName string,
 ) (*emulator.CpuT, []int, int) {
-	main, imported := compilePackage(sourceDir, entryPointName)
-	modules := []*moduleObjectT{main}
-	// The imported packages, which are compiled separately, each with
-	// all of its procedures.  The runtime package is in the runtime
-	// library, which every program links.
-	for _, dir := range imported {
-		module, _ := compilePackage(dir, "")
-		modules = append(modules, module)
+	// Loading the packages, without parsing them, gives the order.  The
+	// front end puts each package before those that it imports, so the
+	// main package comes first.
+	frontEnd := makeFrontEnd()
+	frontEnd.LoadPackage(sourceDir)
+	mainPackage := frontEnd.CompiledPackage()
+	var main *moduleObjectT
+	modules := []*moduleObjectT{}
+	for _, pkg := range slices.Backward(frontEnd.Packages) {
+		if pkg == mainPackage {
+			main = compilePackage(sourceDir, entryPointName)
+			modules = append(modules, main)
+		} else if pkg.PackagePath != runtimePackage {
+			modules = append(modules, compilePackage(pkg.BuildPackage.Dir, ""))
+		}
 	}
 	// In order of import path, so that packages of the same import
 	// height are initialized in that order, as Go does.
@@ -150,29 +162,28 @@ func BuildRuntime() {
 // program's object.  If 'entryPointName' is not empty the package is a
 // program's main one, whose procedures are those that the function
 // 'entryPointName' needs.  Otherwise they are all of the package's
-// functions, which other packages may call.  Also returns the
-// directories of the packages that the package imports, directly or
-// not, other than the runtime package.
-func compilePackage(sourceDir string, entryPointName string) (*moduleObjectT, []string) {
+// functions, which other packages may call.
+func compilePackage(sourceDir string, entryPointName string) *moduleObjectT {
 	module := makeModule()
 	module.convert(sourceDir, entryPointName)
 	module.generateProcs()
-	imported := []string{}
-	for _, pkg := range module.frontEnd.Packages[1:] {
-		if pkg.PackagePath != runtimePackage {
-			imported = append(imported, pkg.BuildPackage.Dir)
-		}
+	return module.makeObject()
+}
+
+// A front end that loads the substitute packages in place of the
+// standard ones.
+func makeFrontEnd() *front.FrontEndT {
+	frontEnd := front.MakeFrontEnd([]string{primitivesPackage}, nil)
+	for _, importPath := range substitutePackages {
+		frontEnd.AddSubstituteDirectory(importPath, filepath.Join(runtimeSourceDir(), "std", importPath))
 	}
-	return module.makeObject(), imported
+	return frontEnd
 }
 
 // Loads, type checks, and converts the module's procedures, and
 // simplifies them.
 func (module *moduleT) convert(sourceDir string, entryPointName string) {
-	frontEnd := front.MakeFrontEnd([]string{primitivesPackage}, nil)
-	for _, importPath := range substitutePackages {
-		frontEnd.AddSubstituteDirectory(importPath, filepath.Join(runtimeSourceDir(), "std", importPath))
-	}
+	frontEnd := makeFrontEnd()
 	module.frontEnd = frontEnd
 	frontEnd.LoadPackage(sourceDir)
 	frontEnd.ParseAndTypeCheck()
