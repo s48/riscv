@@ -6,6 +6,7 @@ package compiler
 import (
 	"fmt"
 	"go/constant"
+	"go/types"
 	"math"
 	"math/bits"
 	"slices"
@@ -95,6 +96,25 @@ func (primop *procCallPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, reg
 		outputs[i] = argSpec(i, cps.LateRegUse)
 	}
 	return inputs, outputs
+}
+
+// For a call to a procedure of a package compiled earlier, which of its
+// parameters escape, for the escape analysis (see cps.FindEscapes), and
+// nil for any other call.
+func (primop *procCallPrimopT) EscapingParams(call *cps.CallNodeT) []bool {
+	callee := call.InputVariable(0)
+	if callee == nil {
+		return nil
+	}
+	obj, isFunc := callee.Flags["object"].(*types.Func)
+	if !isFunc {
+		return nil
+	}
+	proc := compiledModules.proc(obj)
+	if proc == nil {
+		return nil
+	}
+	return proc.escapingParams
 }
 
 // The index of a procCall's first argument, after the procedure if it
@@ -288,6 +308,9 @@ func (primop *cellSetPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) 
 // it, becoming if< or if=.  Otherwise the result is a bool value, 1 or 0.
 type compPrimopT struct{ cps.CompPrimopT }
 
+// The inputs, which may be pointers or strings, are only read.
+func (primop *compPrimopT) InputKept(call *cps.CallNodeT, i int) bool { return false }
+
 func (primop *compPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
 	if isStringCompare(call) {
 		panicf("a string comparison whose value is used, other than by an 'if', is not supported")
@@ -334,6 +357,9 @@ func (primop *compPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {
 
 type ifLtPrimopT struct{ cps.IfLtPrimopT }
 
+// The inputs, which may be strings, are only read.
+func (primop *ifLtPrimopT) InputKept(call *cps.CallNodeT, i int) bool { return false }
+
 func (primop *ifLtPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
 	if isStringCompare(call) {
 		return stringCompareUsage(call)
@@ -375,6 +401,9 @@ func (ifLtPrimopT) generateJump(
 }
 
 type ifEqPrimopT struct{ cps.IfEqPrimopT }
+
+// The inputs, which may be pointers or strings, are only read.
+func (primop *ifEqPrimopT) InputKept(call *cps.CallNodeT, i int) bool { return false }
 
 func (primop *ifEqPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
 	if isStringCompare(call) {

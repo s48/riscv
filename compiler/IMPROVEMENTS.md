@@ -145,3 +145,39 @@ would make this repeatable on the TLS code.
   knowing what can point to an aggregate. Not copying read-only
   parameters, which is listed under copy elimination, is where they
   meet.
+
+  A first version of the analysis is done (2026-12-02, transform's
+  `cps/escape.go`): it marks each `new` whose object can go in the
+  frame, as none of the references to it, or to pointers into it, is
+  returned, in a nested procedure, passed to a jump or to a parameter
+  that escapes, or kept by a primop. A value passed to one of the
+  package's procedures is checked through the references to the
+  parameter, and an array whose slice is taken through the references
+  to the slice's record. Which parameters of each procedure escape is
+  kept in its `objectProcT`, and the procedure-call primop gives it to
+  the analysis for calls to the procedures of packages compiled
+  earlier. Nothing uses the marks yet. In the TLS handshake, with the
+  device as client, the objects it marks are 175544 of the 294504
+  bytes allocated (153184 without slices of local arrays, 88088
+  without other packages' procedures as well, and 69800 without
+  following parameters at all), the most being `ChaCha20IETF`'s slices
+  and `sha256.compress`'s `w` array. Still to do:
+  - Values passed to jumps, such as a parameter used as a loop
+    variable, as `p = p[n:]` in `sha256.Write` is, which don't fit
+    the analysis's structure. A version that followed them
+    (2026-12-02, not kept) marked 195768 bytes.
+  - A slice made by `make` and passed to `append`, whose result is
+    returned, stays on the heap, as `append`'s result counts as a
+    reference to it, though only its data is shared.
+  - Local procedures, those bound by `let` or `letrec` within a
+    procedure, could be analyzed as the package's procedures are, with
+    a little modification. A value passed to one is now taken to
+    escape, as for a procedure value. This probably wouldn't make a
+    difference to the TLS code.
+  - Putting the objects in the frame, each at its own offset, zeroed
+    where it is made, as `copyTemplate` assumes zeros. Objects go above
+    the saved registers, so spill slots keep their offsets, but frames
+    larger than 2047 bytes need more than an `addi` to adjust `sp`, and
+    the incoming stack arguments' offsets grow; a frame pointer would
+    avoid both.
+  - Arrays made by `make`, whose size isn't known, stay on the heap.

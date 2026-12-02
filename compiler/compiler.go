@@ -141,6 +141,7 @@ func compilePackage(
 	compiled compiledModulesT,
 ) *moduleObjectT {
 	module := makeModule(compiled)
+	compiledModules = compiled
 	module.convert(sourceDir, entryPointName)
 	module.generateProcs()
 	return module.makeObject()
@@ -198,6 +199,7 @@ func (module *moduleT) convert(sourceDir string, entryPointName string) {
 	}
 
 	module.funcVars, module.funcVals = inlinePackageProcs(funcVars, funcVals, entryVar, initVar)
+	cps.FindEscapes(module.funcVars, module.funcVals, module.debug.Contains("escape"))
 	if entryVar != nil {
 		module.entryPoint = module.funcVals[0]
 	}
@@ -277,6 +279,10 @@ func (module *moduleT) generateProcs() {
 // calls to them and their code addresses can be found.  Package
 // procedures are not bound by 'let' or 'letrec'.
 var packageProcs map[*cps.VariableT]*cps.CallNodeT
+
+// The modules compiled before the package being compiled, for the
+// procedure-call primop (see EscapingParams).
+var compiledModules compiledModulesT
 
 // A procedure that a call calls, or whose code it refers to, which is
 // known: either a lambda in this module or another package's procedure,
@@ -371,7 +377,7 @@ func topProc(node cps.NodeT) cps.NodeT {
 //----------------------------------------------------------------
 
 var showPhases util.ListFlagT
-var phaseNames = []string{"convert", "simplify", "preregister", "register"}
+var phaseNames = []string{"convert", "simplify", "escape", "preregister", "register"}
 var phaseFlags = map[string]string{}
 
 func init() {

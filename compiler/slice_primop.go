@@ -137,6 +137,11 @@ func (primop *capPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {
 type sliceIndexPrimopT struct{ cps.SliceIndexPrimopT }
 
 func (primop *sliceIndexPrimopT) InputKept(call *cps.CallNodeT, i int) bool { return false }
+
+// The output points into the slice's data (see cps.RefersToInputDataT).
+func (primop *sliceIndexPrimopT) RefersToInputData(call *cps.CallNodeT, i int) bool {
+	return i == 0
+}
 func (primop *sliceIndexPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
 	return uses(intIn, intIn), uses(intEarlyOut)
 }
@@ -266,6 +271,12 @@ func (primop *slicePointerPrimopT) PointerIntoInput(call *cps.CallNodeT, i int) 
 	return i == 0 && nodeType(call.Inputs[0]).kind() == arrayType
 }
 func (primop *slicePointerPrimopT) InputKept(call *cps.CallNodeT, i int) bool { return false }
+
+// For a slice or a string the output points into its data (see
+// cps.RefersToInputDataT).
+func (primop *slicePointerPrimopT) RefersToInputData(call *cps.CallNodeT, i int) bool {
+	return i == 0 && nodeType(call.Inputs[0]).kind() != arrayType
+}
 func (primop *slicePointerPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
 	if nodeType(call.Inputs[0]).kind() == arrayType {
 		return uses(intIn, intIn), uses(intOut)
@@ -420,6 +431,9 @@ type copyByteCountPrimopT struct{}
 func (primop *copyByteCountPrimopT) Name() string                 { return "copyByteCount" }
 func (primop *copyByteCountPrimopT) SideEffects() bool            { return true }
 func (primop *copyByteCountPrimopT) Simplify(call *cps.CallNodeT) { cps.DefaultSimplify(call) }
+func (primop *copyByteCountPrimopT) InputKept(call *cps.CallNodeT, i int) bool {
+	return false
+}
 func (primop *copyByteCountPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
 	return uses(argSpec(0, cps.EarlyRegUse), argSpec(1, cps.EarlyRegUse), argSpec(2, cps.EarlyRegUse)), nil
 }
@@ -567,6 +581,9 @@ type moveByteCountPrimopT struct{}
 func (primop *moveByteCountPrimopT) Name() string                 { return "moveByteCount" }
 func (primop *moveByteCountPrimopT) SideEffects() bool            { return true }
 func (primop *moveByteCountPrimopT) Simplify(call *cps.CallNodeT) { cps.DefaultSimplify(call) }
+func (primop *moveByteCountPrimopT) InputKept(call *cps.CallNodeT, i int) bool {
+	return false
+}
 func (primop *moveByteCountPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
 	return uses(argSpec(0, cps.EarlyRegUse), argSpec(1, cps.EarlyRegUse), argSpec(2, cps.EarlyRegUse)), nil
 }
@@ -672,6 +689,13 @@ func (primop *appendRoutinePrimopT) SideEffects() bool            { return true 
 func (primop *appendRoutinePrimopT) Simplify(call *cps.CallNodeT) { cps.DefaultSimplify(call) }
 func (primop *appendRoutinePrimopT) InputKept(call *cps.CallNodeT, i int) bool {
 	return false
+}
+
+// The new slice, and appendElements' pointer to its first new element,
+// may be in the slice's data, if there is room in it (see
+// cps.RefersToInputDataT).
+func (primop *appendRoutinePrimopT) RefersToInputData(call *cps.CallNodeT, i int) bool {
+	return i == 0
 }
 func (primop *appendRoutinePrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
 	inputs := uses(argSpec(0, cps.EarlyRegUse), argSpec(1, cps.EarlyRegUse))

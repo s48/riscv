@@ -8,6 +8,7 @@ import (
 	"go/types"
 
 	"github.com/s48/riscv/emulator"
+	"github.com/s48/transform/cps"
 )
 
 // A compiled module, as link needs it, and as the modules compiled after
@@ -57,11 +58,14 @@ type moduleObjectT struct {
 	entryInputs int
 }
 
-// A procedure or library routine, whose code starts at 'offset'.
+// A procedure or library routine, whose code starts at 'offset', and,
+// for a procedure, which of its parameters escape (see
+// cps.FindEscapes).
 type objectProcT struct {
-	symbol string
-	offset int
-	global bool
+	symbol         string
+	offset         int
+	global         bool
+	escapingParams []bool
 }
 
 // A package variable: its symbol, its name, for the listing, whether
@@ -187,10 +191,12 @@ func (module *moduleT) makeObject() *moduleObjectT {
 	}
 	for i, val := range module.funcVals {
 		vart := module.funcVars[i]
+		escaping, _ := vart.Flags[cps.EscapingParamsFlag].([]bool)
 		object.procs = append(object.procs, objectProcT{
-			symbol: procSymbol(module.packagePath, vart, val),
-			offset: module.procOffsets[val],
-			global: val == module.entryPoint || token.IsExported(vart.Name),
+			symbol:         procSymbol(module.packagePath, vart, val),
+			offset:         module.procOffsets[val],
+			global:         val == module.entryPoint || token.IsExported(vart.Name),
+			escapingParams: escaping,
 		})
 	}
 	object.procNames = map[string]int{}
