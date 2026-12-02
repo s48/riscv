@@ -9,12 +9,16 @@ import (
 	"github.com/s48/transform/cps"
 )
 
-// Primops for slices.  A slice is an aggregate, a record of a pointer to
-// its data, its length, and its capacity (see nativeSliceT), so the
-// aggregate primops also work for slices.
+// Primops for slices.  A slice's value is a pointer to its record, of a
+// pointer to its data, its length, and its capacity, which is never
+// changed once made (see nativeSliceT).  A nil slice is a null pointer,
+// so the code that reads a record treats a null one as all zeros (see
+// loadSliceField).  Strings have records with the same first two
+// fields, which are never null, and many of these primops work for them
+// too.
 //
-// A pointer into a slice's data is not a pointer into the slice, whose
-// data pointer can be replaced by assigning to the slice.  The pointer
+// A pointer into a slice's data is not a pointer into the slice's
+// record.  Assigning to the slice replaces the record, and the pointer
 // stays valid, but it is into the data that the slice had when the
 // pointer was made.
 
@@ -82,6 +86,27 @@ func (insts *riscvInstsT) trap() {
 	insts.iFormat(1, r0, 0, r0, 0x73)
 }
 
+// Loads the field at 'offset' of the record of 'value', a slice or a
+// string, into 'out', which may be in the same register.
+func (insts *riscvInstsT) loadRecordField(value cps.NodeT, offset int, out any) {
+	if nodeType(value).kind() == sliceType {
+		insts.loadSliceField(value, offset, out)
+	} else {
+		insts.load(value, offset, out)
+	}
+}
+
+// Loads the field at 'offset' of the record of the slice 'slice' into
+// 'out', which may be the same register.  A nil slice is a null
+// pointer, whose fields are all zero.
+func (insts *riscvInstsT) loadSliceField(slice any, offset int, out any) {
+	if regNumber(slice) != regNumber(out) {
+		insts.addImm(slice, out, 0) // zero if the slice is nil
+	}
+	insts.branch(0, slice, r0, 8) // beq: skip the load if the slice is nil
+	insts.load(slice, offset, out)
+}
+
 //----------------------------------------------------------------
 // len(s) and cap(s).  Those of arrays are constants, which the front
 // end uses instead, as it does for constant strings.  len also works
@@ -95,7 +120,7 @@ func (primop *lenPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT
 }
 func (primop *lenPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {
 	nodeElementSize(call.Inputs[0])
-	insts.load(call.Inputs[0], sliceLength, call.Outputs[0])
+	insts.loadRecordField(call.Inputs[0], sliceLength, call.Outputs[0])
 }
 
 type capPrimopT struct{}
@@ -109,14 +134,15 @@ func (primop *capPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT
 }
 func (primop *capPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {
 	nodeSliceType(call.Inputs[0])
-	insts.load(call.Inputs[0], sliceCapacity, call.Outputs[0])
+	insts.loadSliceField(call.Inputs[0], sliceCapacity, call.Outputs[0])
 }
 
 //----------------------------------------------------------------
 // sliceIndex(s, index) returns the address of s[index], trapping if
-// the index is not less than the length.  The address is into the
-// slice's data, not into the slice, so the slice is not kept.  's' may
-// be a string, whose bytes are only read.
+// the index is not less than the length, as it never is for a nil
+// slice.  The address is into the slice's data, not into its record, so
+// the slice is not kept.  's' may be a string, whose bytes are only
+// read.
 
 type sliceIndexPrimopT struct{ cps.SliceIndexPrimopT }
 
@@ -128,10 +154,10 @@ func (primop *sliceIndexPrimopT) generate(insts *riscvInstsT, call *cps.CallNode
 	slice := call.Inputs[0]
 	index := call.Inputs[1]
 	out := call.Outputs[0]
-	insts.load(slice, sliceLength, rTemp)
+	insts.loadRecordField(slice, sliceLength, rTemp)
 	insts.branch(6, index, rTemp, 8) // bltu: skip the ebreak if index < length
 	insts.trap()
-	insts.load(slice, sliceData, out)
+	insts.load(slice, sliceData, out) // not nil, as the length is not zero
 	insts.addScaledIndex(out, index, nodeElementSize(slice), out)
 }
 
@@ -263,7 +289,7 @@ func (primop *slicePointerPrimopT) generate(insts *riscvInstsT, call *cps.CallNo
 	case *nativeArrayT:
 		insts.addScaledIndex(x, low, typ.contents.sizeBytes(), out)
 	case *nativeSliceT:
-		insts.load(x, sliceData, out)
+		insts.loadSliceField(x, sliceData, out)
 		insts.addScaledIndex(out, low, typ.contents.sizeBytes(), out)
 	case *nativeStringT:
 		insts.load(x, sliceData, out)

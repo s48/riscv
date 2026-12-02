@@ -393,19 +393,20 @@ func (insts *riscvInstsT) skipIf(funct3 uint32, rs1 any, rs2 any, block *riscvIn
 }
 
 // The append routines return a new slice record for 'append'.  Both
-// take the slice in a0, the element size in a2, the descriptor of a
-// made array of the elements in a3, and the descriptor of a slice
-// record in a4.  If the slice's capacity is too small for its elements
-// and the new ones they allocate a new array, of twice the capacity or
-// the new length, whichever is more, and copy the slice's elements to
-// it.  They then allocate the record, with the old or new data, the new
-// length, and the capacity, which is left in a0.  They trap if the new
-// capacity or the array's size is 2^20 or more, as newArray does, and if
-// the heap runs out.
+// take the slice in a0, which may be nil (null), the element size in a2,
+// the descriptor of a made array of the elements in a3, and the
+// descriptor of a slice record in a4.  If the slice's capacity is too
+// small for its elements and the new ones they allocate a new array, of
+// twice the capacity or the new length, whichever is more, and copy the
+// slice's elements to it.  They then allocate the record, with the old
+// or new data, the new length, and the capacity, which is left in a0.
+// They trap if the new capacity or the array's size is 2^20 or more, as
+// newArray does, and if the heap runs out.
 //   - appendElements takes the number of new elements in a1, and leaves
 //     the address of the first one in a1 for the caller to fill in.
 //   - appendSpread, for append(s, x...), takes the slice or string x in
-//     a1 and copies its elements, which may overlap the slice's.
+//     a1, which may also be nil, and copies its elements, which may
+//     overlap the slice's.
 //
 // They change ra, a0-a7 and t1-t6.
 func appendClobbers() []cps.RegisterT {
@@ -432,17 +433,17 @@ func generateAppend(insts *riscvInstsT, spread bool) {
 	insts.addImm(reg(12), elementSize, 0)
 	insts.addImm(reg(14), recordDescriptor, 0) // a4 is now free for 'added'
 	if spread {
-		insts.load(reg(11), sliceData, sourceData)
-		insts.load(reg(11), sliceLength, added)
+		insts.loadSliceField(reg(11), sliceData, sourceData)
+		insts.loadSliceField(reg(11), sliceLength, added)
 	} else {
 		insts.addImm(reg(11), added, 0)
 	}
 
 	// Read the slice, and find the new length.
-	insts.load(slice, sliceLength, oldLength)
+	insts.loadSliceField(slice, sliceLength, oldLength)
 	insts.rFormat(0, added, oldLength, 0, newLength, 0x33) // add
-	insts.load(slice, sliceCapacity, capacity)
-	insts.load(slice, sliceData, data)
+	insts.loadSliceField(slice, sliceCapacity, capacity)
+	insts.loadSliceField(slice, sliceData, data)
 
 	// If there isn't room, replace 'data' and 'capacity' with a new,
 	// larger array holding a copy of the old elements.  The code for
@@ -583,8 +584,9 @@ func generateConcatStrings(insts *riscvInstsT) {
 
 // The sliceToArray routine returns a new array with the first a1
 // elements of the slice in a0, a2 bytes in all, and traps if the slice
-// has fewer than a1 elements.  a3 is the descriptor of the array.  The
-// array is left in a0.  It changes ra and a0-a7.
+// has fewer than a1 elements.  The slice may be nil (null).  a3 is the
+// descriptor of the array.  The array is left in a0.  It changes ra and
+// a0-a7.
 func sliceToArrayClobbers() []cps.RegisterT {
 	return []cps.RegisterT{rReturn, reg(10), reg(11), reg(12), reg(13), reg(14), reg(15), reg(16), reg(17)}
 }
@@ -592,11 +594,11 @@ func sliceToArrayClobbers() []cps.RegisterT {
 func generateSliceToArray(insts *riscvInstsT) {
 	slice, count, byteCount, descriptor := reg(10), reg(11), reg(12), reg(13)
 	length, sourceData, copyCount, dest := reg(14), reg(15), reg(16), reg(17)
-	insts.load(slice, sliceLength, length)
+	insts.loadSliceField(slice, sliceLength, length)
 	trap := &riscvInstsT{}
 	trap.trap()
 	insts.skipIf(7, length, count, trap) // bgeu: the slice is long enough
-	insts.load(slice, sliceData, sourceData)
+	insts.loadSliceField(slice, sliceData, sourceData)
 	insts.addImm(byteCount, copyCount, 0)
 	// An array of size zero is the zero-size object.
 	empty := &riscvInstsT{}

@@ -111,6 +111,10 @@ would make this repeatable on the TLS code.
     - the results of procedures that are not inlined;
     - parameters, including read-only ones, which needn't be copied
       at all, with care for aliasing such as `f(a, &a)`.
+  - Slices are never copied, as their records are never changed
+    (2026-12-02, see `nativeSliceT`). In the TLS handshake, with the
+    device as client, this cut the bytes of slice records from 284768
+    to 114624, and all allocation from 482360 bytes to 295368.
   - Removing these needs flow and aliasing analysis: showing that the
     source isn't used again, and that nothing else points to it.
 - **Static closures.** A procedure with no free variables that is used
@@ -128,6 +132,10 @@ would make this repeatable on the TLS code.
   Every aggregate is on the heap now, as an aggregate's value is its
   address. That is an implementation choice, not something the Go spec
   requires.
+
+  As slice records are never changed, deciding whether one escapes
+  needs no aliasing analysis, and those that don't could be in the
+  frame.
 
   Escape analysis is separate from copy elimination. It asks whether an
   object can outlive the procedure that makes it. If it can't, the

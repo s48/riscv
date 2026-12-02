@@ -31,9 +31,12 @@ capable collector later.
 
 These are the facts the design depends on.
 
-- An aggregate (array, struct, slice record, string record) is
-  referred to by the address of its data. A value of aggregate type
-  *is* that address.
+- An aggregate (array, struct, string record) is referred to by the
+  address of its data. A value of aggregate type *is* that address.
+- A slice's value is the address of its record, which is never changed
+  once made. A variable, field or element of a slice type holds that
+  address, like a pointer, and a nil slice is a null pointer
+  (2026-12-02; it was an aggregate, stored in place, before).
 - Aggregates nested in arrays and structs are stored in place, so an
   aggregate part's value is an address inside its containing object.
 - Objects have no headers. Allocation bumps `thread.heapPointer`
@@ -143,7 +146,9 @@ elements, one after another, rounded up to 8 bytes.
     `object.go`): each entry is two words, the variable's address and
     its descriptor's address, relocated against `.data` and `.rodata`.
     A variable's descriptor is the one a heap object of its type would
-    have, so an array variable is its element's layout and a count.
+    have, so an array variable is its element's layout and a count. A
+    slice variable holds a pointer to its record, and its descriptor is
+    that of one pointer.
   - The linker script puts `.gcroots` after `.rodata`, in the
     read-only segment, between `__gcroots_start` and `__gcroots_end`.
   - **Decision (2026-12-01):** `_start` stores the two bounds in the
@@ -498,7 +503,7 @@ to be large enough for the worst single event.
      - A new primitive, `ZeroWords(address, count)`, calls a new
        library routine, `zeroDoublewords`.
      - `copyDoublewords` is unrolled too. It is used by `CopyWords` and
-       by the compiler's own aggregate and slice copies.
+       by the compiler's own aggregate copies.
      - Both routines do eight words per iteration while at least
        eight are left, then one at a time.
        - They keep the count eight lower inside the unrolled loop, so

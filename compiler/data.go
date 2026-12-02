@@ -101,7 +101,7 @@ func makeObjectVar(packageVar front.PackageVarT) objectVarT {
 	// A variable that can hold heap addresses is one of the garbage
 	// collector's roots.
 	if 0 < len(pointerOffsets(nativeType)) {
-		result.descriptor = objectDescriptor(nativeType)
+		result.descriptor = variableDescriptor(nativeType)
 	}
 	return result
 }

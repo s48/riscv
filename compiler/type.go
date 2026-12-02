@@ -165,11 +165,22 @@ func convertFields(goStruct *types.Struct) []structFieldT {
 //----------------------------------------------------------------
 // Native types
 
-// Aggregates (arrays, slices, and structs) are referred to by pointers
-// to their data.
+// Aggregates (arrays, structs, and strings) are referred to by pointers
+// to their data, and are stored in place in other aggregates.  A slice
+// is not an aggregate: its value is a pointer to its record, which is
+// stored like any other pointer (see nativeSliceT).
 func isAggregate(typ nativeTypeT) bool {
 	kind := typ.kind()
-	return kind == arrayType || kind == sliceType || kind == structType || kind == stringType
+	return kind == arrayType || kind == structType || kind == stringType
+}
+
+// The size of the heap object that 'new' makes for a value of type
+// 'typ': an aggregate's data, or a slice's record.
+func objectSize(typ nativeTypeT) int {
+	if typ.kind() == sliceType {
+		return sliceRecordSize
+	}
+	return typ.sizeBytes()
 }
 
 // The alignment of a value's data.
@@ -210,7 +221,8 @@ type nativeTypeT interface {
 	kind() nativeTypeKindT
 	// The size of the value's data.  For a value that refers to a
 	// heap object (an aggregate) this is the object's size; the
-	// reference itself is always a pointer.
+	// reference itself is always a pointer.  A slice's value is the
+	// pointer to its record, so its size is the pointer's.
 	sizeBytes() int
 
 	// Implement the types.Type interface.
@@ -292,7 +304,7 @@ func (array *nativeArrayT) String() string {
 // s's data plus 'low' elements, whose length is high - low, and whose
 // capacity is s's capacity minus 'low', referring to the same array.
 // The array is only reached through slices and pointers into it; it has
-// no record of its own length.  A nil slice is all zeros.
+// no record of its own length.
 //
 // A slice whose capacity is zero, such as a[len(a):], has a data
 // pointer just past the end of the array, which may be the header of
@@ -303,9 +315,18 @@ func (array *nativeArrayT) String() string {
 // nothing points to an object's header, so such a pointer is taken as
 // belonging to its array (see objectStart in runtime/collector.go).
 //
-// Like an array, a slice is an aggregate, and its value is a pointer to
-// the record.  Assigning to a slice copies another slice's record into
-// it, which changes which array it refers to but not the array.
+// A slice's value is a pointer to its record, and a record is never
+// changed once it is made.  Slicing, append, and the rest make new
+// records, and a variable, field, or element of a slice type holds a
+// pointer to one, which assigning to it replaces.  A slice is therefore
+// not an aggregate: it is stored, passed, and returned like a pointer,
+// and is never copied, as nothing can change it.  sizeBytes is the size
+// of the pointer, and sliceRecordSize that of the record.
+//
+// A nil slice is a null pointer.  The code that reads a slice's record
+// treats a null pointer as a record of zeros (see loadSliceField).
+// Slicing a nil slice gives a record whose data pointer is null, which
+// is also nil, as 's == nil' compares the data pointer.
 type nativeSliceT struct {
 	contents nativeTypeT
 }
@@ -318,7 +339,7 @@ const (
 )
 
 func (slice *nativeSliceT) kind() nativeTypeKindT  { return sliceType }
-func (slice *nativeSliceT) sizeBytes() int         { return 24 }
+func (slice *nativeSliceT) sizeBytes() int         { return 8 }
 func (slice *nativeSliceT) Underlying() types.Type { return slice }
 func (slice *nativeSliceT) String() string {
 	return fmt.Sprintf("slice(%s)", slice.contents)

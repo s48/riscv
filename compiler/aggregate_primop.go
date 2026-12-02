@@ -13,9 +13,11 @@ import (
 	"github.com/s48/transform/cps"
 )
 
-// Primops for aggregates (arrays, slices, and structs): making
-// them, indexing them, copying them, and making composite literals.
-// The primops that only slices have are in slice_primop.go.
+// Primops for aggregates (arrays, structs, and strings): making them,
+// indexing them, copying them, and making composite literals, which
+// include slice literals.  'new' and the literal primops also make
+// slices' records.  The primops that only slices have are in
+// slice_primop.go.
 
 func init() {
 	addPrimop(&arrayIndexPrimopT{})
@@ -147,17 +149,17 @@ func (primop *newPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT
 }
 
 func (primop *newPrimopT) ClobberedRegisters(call *cps.CallNodeT) []cps.RegisterT {
-	return allocateObjectClobbers(call.Outputs[0].Type.(nativeTypeT).sizeBytes())
+	return allocateObjectClobbers(objectSize(call.Outputs[0].Type.(nativeTypeT)))
 }
 
-// Allocate an aggregate's data.  Parts that are themselves aggregates
-// are stored in place.
+// Allocate an aggregate's data, or a slice's record.  Parts that are
+// themselves aggregates are stored in place.
 func (primop *newPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {
 	typ := call.Outputs[0].Type.(nativeTypeT)
-	if !isAggregate(typ) {
+	if !isAggregate(typ) && typ.kind() != sliceType {
 		panicf("new of non-aggregate type %s", typ)
 	}
-	insts.allocateObject(typ.sizeBytes(), objectDescriptor(typ))
+	insts.allocateObject(objectSize(typ), objectDescriptor(typ))
 }
 
 // The native type of a reference or literal.
@@ -275,8 +277,9 @@ func (primop *copyAggregatePrimopT) generate(insts *riscvInstsT, call *cps.CallN
 }
 
 // defaultValuePrimopT creates the default value for its output.  For
-// non-heap types this is a literal (bound to a variable via 'let'),
-// for heap types it is a call to 'new'.
+// an aggregate this is a call to 'new', and for anything else it is a
+// literal zero, bound to the output with 'let'.  A nil slice, pointer,
+// or procedure value is a null pointer.
 //
 // This is a macro primop, in that its ToCps method does not add a
 // call to itself.
@@ -386,9 +389,9 @@ func (primop *makeLiteralPrimopT) ToCps(
 	}
 }
 
-// Makes the aggregate 'result', with values[j] in the field at
-// paths[j], a path of field indexes into nested aggregates.  Fields
-// that are not given are zero.
+// Makes the aggregate or slice record 'result', with values[j] in the
+// field at paths[j], a path of field indexes into nested aggregates.
+// Fields that are not given are zero.
 func buildAggregate(
 	result *cps.VariableT,
 	typ nativeTypeT,
@@ -397,7 +400,7 @@ func buildAggregate(
 	calls *cps.CallsT) {
 
 	// Padded to a whole number of doublewords, as allocated.
-	template := make([]byte, (typ.sizeBytes()+7)&^7)
+	template := make([]byte, (objectSize(typ)+7)&^7)
 	fieldTypes := map[int]nativeTypeT{}
 	calls.BuildVarCall("new", result)
 	calls.BuildNoOutputCall("copyTemplate", result)

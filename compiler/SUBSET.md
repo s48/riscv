@@ -104,11 +104,14 @@ Five do not, and they are the most important to know about (see
 | generic types and functions | **no** ("generic type … is not supported"; "Can't convert … TypeParam") *(probe)* |
 | a named non-struct type defined in terms of itself | **no** ("recursive type") |
 
-Representation: arrays, structs, slices and strings are *aggregates*.
+Representation: arrays, structs and strings are *aggregates*.
 An aggregate value is a pointer to its data. Assigning or passing one
 copies the data, so Go's value semantics hold: an array passed by value
-is not changed by the callee. *(probe)* Slices are `{data, len, cap}`
-records, and strings are `{data, len}` records.
+is not changed by the callee. *(probe)* Strings are `{data, len}`
+records. A slice's value is a pointer to a `{data, len, cap}` record,
+which is never changed once made: slicing, `append` and the rest make
+new records, and assigning to a slice replaces the pointer, so slices
+are never copied. A nil slice is a null pointer.
 
 ## Declarations
 
@@ -280,7 +283,7 @@ pointer dereference. An example is `if a || x.isZero()`. The test is
   roots.
 - The heap has two 64 KB spaces, and allocation bumps a pointer in
   the current one. Running out traps (`heapOverflow`). Every aggregate
-  (array, struct, slice header, closure) is heap-allocated.
+  (array, struct), slice record and closure is heap-allocated.
 - The garbage collector, `runtime.Collect()`, is a two-space copying
   collector written in Go (`runtime/collector.go`), much simpler than
   Go's. A program calls it as an ordinary procedure. Its only roots
