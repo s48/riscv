@@ -689,7 +689,7 @@ func (primop *initializePrimopT) InputKept(call *cps.CallNodeT, i int) bool {
 
 // A slice's or a string's data pointer is stored as the data of its new
 // record, which is read only by the primops that say so (see
-// cps.StoresInInputT).
+// backend.StoresInInputT).
 func (primop *initializePrimopT) StoredInInput(call *cps.CallNodeT, i int) int {
 	if i == 2 && isRecordPointer(nodeType(call.Inputs[0])) && valueAsInt(call.Inputs[1]) == sliceData {
 		return 0

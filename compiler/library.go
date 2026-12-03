@@ -393,21 +393,22 @@ func (insts *riscvInstsT) skipIf(funct3 uint32, rs1 any, rs2 any, block *riscvIn
 	insts.instructions = append(insts.instructions, block.instructions...)
 }
 
-// The append routines return a new slice record for 'append'.  Both
-// take the slice in a0, which may be nil (null), the element size in a2,
-// the descriptor of a made array of the elements in a3, and the
-// descriptor of a slice record in a4.  If the slice's capacity is too
-// small for its elements and the new ones they allocate a new array, of
-// twice the capacity or the new length, whichever is more, and copy the
-// slice's elements to it.  They then allocate the record, with the old
-// or new data, the new length, and the capacity, which is left in a0.
-// They trap if the new capacity or the array's size is 2^20 or more, as
-// newArray does, and if the heap runs out.
-//   - appendElements takes the number of new elements in a1, and leaves
-//     the address of the first one in a1 for the caller to fill in.
-//   - appendSpread, for append(s, x...), takes the slice or string x in
-//     a1, which may also be a null pointer, and copies its elements,
-//     which may overlap the slice's.
+// The append routines do 'append' on the fields of a slice, and return
+// the fields of the new one, of which the caller makes a record only if
+// it needs one.  Both take the slice's data pointer in a0, which is null
+// for a nil slice, its length in a1, its capacity in a2, the element
+// size in a5, and the descriptor of a made array of the elements in a6.
+// If the capacity is too small for the elements and the new ones they
+// allocate a new array, of twice the capacity or the new length,
+// whichever is more, and copy the slice's elements to it.  They leave
+// the old or new data pointer in a0, the new length in a1, and the
+// capacity in a2.  They trap if the new capacity or the array's size is
+// 2^20 or more, as newArray does, and if the heap runs out.
+//   - appendElements takes the number of new elements in a3, and leaves
+//     the address of the first one in a3 for the caller to fill in.
+//   - appendSpread, for append(s, x...), takes the data pointer of the
+//     slice or string x in a3 and its length in a4, and copies its
+//     elements, which may overlap the slice's.
 //
 // They change ra, a0-a7 and t1-t6.
 func appendClobbers() []cps.RegisterT {
@@ -419,32 +420,29 @@ func appendClobbers() []cps.RegisterT {
 }
 
 func generateAppend(insts *riscvInstsT, spread bool) {
-	// Registers.  The inputs in a1, a2 and a4 are moved out of the way
-	// first, as allocation changes a0-a3.  Everything that has to last
-	// across an allocation is in a4-a7 or t1-t6.
-	slice, arrayDescriptor := reg(10), reg(13)
-	elementSize, recordDescriptor := reg(6), reg(7) // t1, t2
-	oldLength, newLength := reg(28), reg(29)        // t3, t4
-	sourceData, byteCount := reg(30), reg(31)       // t5, t6
+	// Registers.  Allocation changes a0-a3, so everything that has to
+	// last across an allocation is moved to a4-a7 or t1-t6 first.
+	elementSize, arrayDescriptor := reg(6), reg(7) // t1, t2
+	oldLength, newLength := reg(28), reg(29)       // t3, t4
+	sourceData, byteCount := reg(30), reg(31)      // t5, t6
 	added, capacity, data, newCapacity := reg(14), reg(15), reg(16), reg(17)
 
-	// Get the inputs out of a1-a4, and the number of elements being
-	// added: a1 itself, or, for x..., x's length, with its data saved for
-	// the copy at the end.
-	insts.addImm(reg(12), elementSize, 0)
-	insts.addImm(reg(14), recordDescriptor, 0) // a4 is now free for 'added'
+	// Move the inputs: the element size and the descriptor out of a5 and
+	// a6 first, as the capacity and the data pointer go there.  The
+	// number of elements being added is a3, or, for x..., x's length,
+	// which is already in a4, with x's data pointer saved for the copy at
+	// the end.
+	insts.addImm(reg(15), elementSize, 0)
+	insts.addImm(reg(16), arrayDescriptor, 0)
 	if spread {
-		insts.loadRecordField(reg(11), sliceData, sourceData)
-		insts.loadRecordField(reg(11), sliceLength, added)
+		insts.addImm(reg(13), sourceData, 0)
 	} else {
-		insts.addImm(reg(11), added, 0)
+		insts.addImm(reg(13), added, 0)
 	}
-
-	// Read the slice, and find the new length.
-	insts.loadRecordField(slice, sliceLength, oldLength)
-	insts.rFormat(0, added, oldLength, 0, newLength, 0x33) // add
-	insts.loadRecordField(slice, sliceCapacity, capacity)
-	insts.loadRecordField(slice, sliceData, data)
+	insts.addImm(reg(11), oldLength, 0)
+	insts.addImm(reg(12), capacity, 0)
+	insts.addImm(reg(10), data, 0)
+	insts.rFormat(0, added, oldLength, 0, newLength, 0x33) // add: the new length
 
 	// If there isn't room, replace 'data' and 'capacity' with a new,
 	// larger array holding a copy of the old elements.  The code for
@@ -499,26 +497,22 @@ func generateAppend(insts *riscvInstsT, spread bool) {
 	// The growth is skipped if there is already room.
 	insts.skipIf(7, capacity, newLength, grow) // bgeu: there is room
 
-	// Make the result, a new slice record with the data, the new length
-	// and the capacity, which stays in a0 to be returned.
-	insts.loadImmediate(sliceRecordSize, reg(10))
-	insts.addImm(recordDescriptor, reg(11), 0)
-	generateObjectAllocation(insts)
-	insts.store(data, reg(10), sliceData)
-	insts.store(newLength, reg(10), sliceLength)
-	insts.store(capacity, reg(10), sliceCapacity)
-
 	// The address of the first new element, just past the old ones, is
-	// returned in a1 by appendElements, for the caller to fill in the
+	// returned in a3 by appendElements, for the caller to fill in the
 	// elements.  appendSpread fills them in itself, by copying x's
 	// elements there.  They may overlap the slice's own elements, as
 	// in append(s[:1], s...), which generateMove allows for.
 	insts.rFormat(0x01, elementSize, oldLength, 0, oldLength, 0x33) // mul: the old elements' bytes
-	insts.rFormat(0, oldLength, data, 0, reg(11), 0x33)             // add: the first new element
+	insts.rFormat(0, oldLength, data, 0, reg(13), 0x33)             // add: the first new element
 	if spread {
 		insts.rFormat(0x01, elementSize, added, 0, byteCount, 0x33) // mul: the new elements' bytes
-		generateMove(insts, reg(11), sourceData, byteCount)
+		generateMove(insts, reg(13), sourceData, byteCount)
 	}
+
+	// The new slice's fields.
+	insts.addImm(data, reg(10), 0)
+	insts.addImm(newLength, reg(11), 0)
+	insts.addImm(capacity, reg(12), 0)
 	insts.iFormat(0, rReturn, 0, r0, 0x67) // jalr zero, 0(ra)
 }
 
