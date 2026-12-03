@@ -13,6 +13,10 @@ type ptPairT struct {
 	b *ptPairT
 }
 
+// The pair that primitiveOps keeps, so that it is on the heap and not
+// in its frame (see the escape analysis, in transform's cps/escape.go).
+var primitiveKept *ptPairT
+
 // The primitives, and the runtime package, which every program has.
 // n = 5 -> 24, 16, 1, 8, 52, 0, 5
 func primitiveOps(n int) int {
@@ -20,6 +24,7 @@ func primitiveOps(n int) int {
 	before := primitives.Load(thread + runtime.ThreadHeapPointer)
 	used := runtime.HeapUsed()
 	p := &ptPairT{a: n}
+	primitiveKept = p
 	print(int(runtime.HeapUsed() - used)) // an 8-byte header and 16 bytes
 	// The new object's header holds its descriptor's address.
 	descriptor := primitives.Load(before)

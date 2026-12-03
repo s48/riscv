@@ -208,6 +208,9 @@ var tests = []*testT{
 
 	// string_values.go
 	{"stringValues", []uint64{3}, []uint64{0, 1, 2, 0, 2, 2, 0, 0, 0, 0, 0, 3, 2, 98, 3, 3, 3, 1, 30, 21, 2, 3, 4}, 0},
+
+	// frame_objects.go
+	{"frameObjects", []uint64{3}, []uint64{33, 33, 6, 6, 48, 342, 343}, 0},
 }
 
 // Tests in vartests/vars.go of package variables, which are in their own

@@ -143,14 +143,24 @@ func (primop *stackArgPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, reg
 	}
 	return uses(nil), uses(intOut)
 }
+
+// The caller's outgoing area is above this procedure's frame, which may
+// be too large for the offset to fit in an immediate, when rTemp gets
+// the address.
 func (primop *stackArgPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {
 	offset := valueAsInt(call.Inputs[len(call.Inputs)-1])
 	if primop.isIncoming {
 		offset += insts.generator.frame.size
 	}
+	address := any(rStack)
+	if 12 < signedLen(offset) {
+		insts.loadImmediate(offset, rTemp)
+		insts.rFormat(0, rTemp, rStack, 0, rTemp, 0x33) // add
+		address, offset = rTemp, 0
+	}
 	if primop.isStore {
-		insts.store(call.Inputs[0], rStack, offset)
+		insts.store(call.Inputs[0], address, offset)
 	} else {
-		insts.load(rStack, offset, call.Outputs[0])
+		insts.load(address, offset, call.Outputs[0])
 	}
 }

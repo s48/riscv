@@ -287,7 +287,10 @@ pointer dereference. An example is `if a || x.isZero()`. The test is
 - The heap has two 64 KB spaces, and allocation bumps a pointer in
   the current one. Running out traps (`heapOverflow`). Every aggregate
   (array, struct), slice or string record and closure is
-  heap-allocated, except string literals' records, which are static.
+  heap-allocated, except string literals' records, which are static,
+  and the objects that the escape analysis finds can't outlive the
+  procedure that makes them, which are in its frame (`cps/escape.go`
+  in transform, and `frameT` in `assembler.go`).
 - The garbage collector, `runtime.Collect()`, is a two-space copying
   collector written in Go (`runtime/collector.go`), much simpler than
   Go's. A program calls it as an ordinary procedure. Its only roots

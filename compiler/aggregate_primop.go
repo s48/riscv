@@ -143,23 +143,80 @@ func (primop *newPrimopT) Name() string                 { return "new" }
 func (primop *newPrimopT) SideEffects() bool            { return false }
 func (primop *newPrimopT) Simplify(call *cps.CallNodeT) { cps.DefaultSimplify(call) }
 
-// The object is allocated by the allocateObject routine, and is in a0.
+// An object on the heap is allocated by the allocateObject routine, and
+// is in a0.  One in the frame is zeroed by straight-line stores, when it
+// can be in any register, or else by the zeroDoublewords routine, when it
+// is in a0 too.
 func (primop *newPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
+	if isFrameNew(call) && frameNewIsInline(call) {
+		return nil, uses(intOut)
+	}
 	return nil, uses(argSpec(0, cps.LateRegUse))
 }
 
 func (primop *newPrimopT) ClobberedRegisters(call *cps.CallNodeT) []cps.RegisterT {
-	return allocateObjectClobbers(objectSize(call.Outputs[0].Type.(nativeTypeT)))
+	if !isFrameNew(call) {
+		return allocateObjectClobbers(objectSize(call.Outputs[0].Type.(nativeTypeT)))
+	}
+	if frameNewIsInline(call) {
+		return nil
+	}
+	return zeroRoutineClobbers()
+}
+
+// Whether 'call', a call to 'new', makes an object in the frame: one that
+// the escape analysis marks (see cps.FindEscapes), which isn't of size
+// zero.  Objects of size zero are all the zero-size object (see
+// allocateObject).
+func isFrameNew(call *cps.CallNodeT) bool {
+	if call.Primop == nil || call.Primop.Name() != "new" {
+		return false
+	}
+	output := call.Outputs[0]
+	return output.HasFlag(cps.NoEscapeFlag) && objectSize(output.Type.(nativeTypeT)) != 0
+}
+
+// The number of doublewords in the object that 'call', a call to 'new',
+// makes.
+func newDoublewords(call *cps.CallNodeT) int {
+	return (objectSize(call.Outputs[0].Type.(nativeTypeT)) + 7) / 8
+}
+
+// Whether the frame object that 'call' makes is zeroed by straight-line
+// stores.
+func frameNewIsInline(call *cps.CallNodeT) bool {
+	return newDoublewords(call) <= maxInlineCopies
 }
 
 // Allocate an aggregate's data, or a slice's or a string's record.
-// Parts that are themselves aggregates are stored in place.
+// Parts that are themselves aggregates are stored in place.  An object
+// in the frame is zeroed, as one on the heap starts out as zeros, and
+// copyTemplate relies on that.
 func (primop *newPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {
 	typ := call.Outputs[0].Type.(nativeTypeT)
 	if !isAggregate(typ) && !isRecordPointer(typ) {
 		panicf("new of non-aggregate type %s", typ)
 	}
-	insts.allocateObject(objectSize(typ), objectDescriptor(typ))
+	if !isFrameNew(call) {
+		insts.allocateObject(objectSize(typ), objectDescriptor(typ))
+		return
+	}
+	offset, found := insts.generator.frame.objects[call]
+	if !found {
+		panicf("frame object %s has no place in the frame", call.Outputs[0])
+	}
+	if frameNewIsInline(call) {
+		object := call.Outputs[0]
+		insts.addOffset(rStack, offset, object)
+		for i := range newDoublewords(call) {
+			insts.store(r0, object, i*8)
+		}
+		return
+	}
+	insts.addOffset(rStack, offset, rArg0)
+	insts.loadImmediate(newDoublewords(call), reg(11))
+	insts.callRoutine("zeroDoublewords")
+	insts.addOffset(rStack, offset, rArg0) // the routine changed a0
 }
 
 // The native type of a reference or literal.

@@ -72,7 +72,7 @@ func (primop *procLambdaPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, r
 func (primop *procLambdaPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {
 	frame := insts.generator.frame
 	if frame.size != 0 {
-		insts.addImm(rStack, rStack, -frame.size)
+		insts.adjustStack(-frame.size)
 	}
 	for i, register := range frame.saved {
 		insts.store(register, rStack, frame.slotOffset(frame.savedSlot+i))
@@ -145,7 +145,7 @@ func (primop *returnPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {
 		insts.load(rStack, frame.slotOffset(frame.savedSlot+i), register)
 	}
 	if frame.size != 0 {
-		insts.addImm(rStack, rStack, frame.size)
+		insts.adjustStack(frame.size)
 	}
 	insts.iFormat(0, rReturn, 0, r0, 0x67) // jalr zero, 0(ra)
 }

@@ -47,14 +47,21 @@ func indexNegative(n int) int {
 	return 0
 }
 
+// The arrays that heapOverflow keeps, so that they are on the heap and
+// not in its frame (see the escape analysis, in transform's
+// cps/escape.go).
+var heapOverflowKept [2]*[5000]int
+
 // The heap is 64KB, and each array is 40,000 bytes, so the second
 // doesn't fit.
 // n = 1 -> 1, then a trap
 func heapOverflow(n int) int {
 	var a [5000]int
+	heapOverflowKept[0] = &a
 	a[n] = 1
 	print(a[n])
 	var b [5000]int
+	heapOverflowKept[1] = &b
 	b[n] = 2
 	print(b[n])
 	return 0

@@ -44,7 +44,12 @@ These are the facts the design depends on.
   (`allocate` and `allocateDynamic` in `core_primop.go`), traps at
   `thread.heapLimit`, and never frees anything.
 - There are four allocation sites:
-  - `new`: aggregates, and closures made by closure conversion;
+  - `new`: aggregates, and closures made by closure conversion. An
+    object that the escape analysis finds can't outlive the procedure
+    that makes it is in the procedure's frame instead, with no header
+    (2026-12-02, see `frameT` in `assembler.go`). Frames aren't
+    scanned, and no object that the collector can reach points into
+    one;
   - `makeCell`: 8-byte cells for local variables that are captured and
     assigned;
   - `methodValue`: a 16-byte `{entry, receiver}` closure;

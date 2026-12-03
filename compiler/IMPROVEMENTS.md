@@ -156,12 +156,16 @@ would make this repeatable on the TLS code.
   to the slice's record. Which parameters of each procedure escape is
   kept in its `objectProcT`, and the procedure-call primop gives it to
   the analysis for calls to the procedures of packages compiled
-  earlier. Nothing uses the marks yet. In the TLS handshake, with the
-  device as client, the objects it marks are 175544 of the 294504
-  bytes allocated (153184 without slices of local arrays, 88088
-  without other packages' procedures as well, and 69800 without
-  following parameters at all), the most being `ChaCha20IETF`'s slices
-  and `sha256.compress`'s `w` array. Still to do:
+  earlier. The objects that it marks are in the frame (2026-12-02, see
+  `frameT` in `assembler.go`), each in a place of its own, zeroed where
+  it is made, as `copyTemplate` assumes zeros. In the TLS handshake,
+  with the device as client, they were 175544 of the 294504 bytes
+  allocated (153184 without slices of local arrays, 88088 without other
+  packages' procedures as well, and 69800 without following parameters
+  at all), the most being `ChaCha20IETF`'s slices and
+  `sha256.compress`'s `w` array. With them in frames, the handshake
+  allocates 118960 bytes, and its largest event 83960, down from
+  228808. Still to do:
   - Values passed to jumps, such as a parameter used as a loop
     variable, as `p = p[n:]` in `sha256.Write` is, which don't fit
     the analysis's structure. A version that followed them
@@ -174,10 +178,11 @@ would make this repeatable on the TLS code.
     a little modification. A value passed to one is now taken to
     escape, as for a procedure value. This probably wouldn't make a
     difference to the TLS code.
-  - Putting the objects in the frame, each at its own offset, zeroed
-    where it is made, as `copyTemplate` assumes zeros. Objects go above
-    the saved registers, so spill slots keep their offsets, but frames
-    larger than 2047 bytes need more than an `addi` to adjust `sp`, and
-    the incoming stack arguments' offsets grow; a frame pointer would
-    avoid both.
+  - Objects that are never live at the same time could share a place
+    in the frame. Frames larger than 2047 bytes adjust `sp`, and load
+    the incoming stack arguments, by way of `rTemp`; a frame pointer
+    would avoid that, and allow objects of sizes known only at run
+    time.
+  - An object in the frame that is wholly written once it is made,
+    such as a parameter's copy, needn't be zeroed first.
   - Arrays made by `make`, whose size isn't known, stay on the heap.

@@ -70,18 +70,28 @@ func makeCodeGenerator() *codeGeneratorT {
 }
 
 // The frame has, from the bottom up, the outgoing area, the spill
-// slots, if there are any, one more for use by parallelMove, and the
-// callee-saved registers that the procedure uses.
+// slots, if there are any, one more for use by parallelMove, the
+// callee-saved registers that the procedure uses, and the objects that
+// it makes that can be in its frame.
 //
 // The outgoing area holds the arguments and results of the procedure's
 // calls that are not passed in a0-a7, so it is as large as the most that
 // any one call needs (see passOnStack).
+//
+// The objects are those of the calls to 'new' that the escape analysis
+// marks (see cps.FindEscapes), each with a place of its own.  They are
+// last so that a large one leaves the slots' offsets small enough for
+// loads and stores.  A frame larger than an immediate can reach is made
+// and removed by way of rTemp (see adjustStack).
 type frameT struct {
 	size        int // in bytes, zero if there is no frame
 	outgoing    int // in bytes
 	scratchSlot int
 	saved       []cps.RegisterT
 	savedSlot   int // slot of the first saved register
+	// The byte offsets of the objects, by the calls to 'new' that make
+	// them.
+	objects map[*cps.CallNodeT]int
 }
 
 // The byte offset of a slot from the bottom of the frame.
@@ -106,11 +116,50 @@ func (generator *codeGeneratorT) setProc(proc *cps.CallNodeT, outgoing int) {
 			frame.saved = append(frame.saved, register)
 		}
 	}
-	if 0 < frame.outgoing || 0 < allocation.NumSlots || 0 < len(frame.saved) {
+	objectsStart := frame.slotOffset(frame.savedSlot + len(frame.saved))
+	objectsSize := 0
+	frame.objects, objectsSize = frameObjects(proc, objectsStart)
+	if 0 < frame.outgoing || 0 < allocation.NumSlots || 0 < len(frame.saved) || 0 < objectsSize {
 		// keep the stack aligned
-		frame.size = (frame.slotOffset(frame.savedSlot+len(frame.saved)) + 15) &^ 15
+		frame.size = (objectsStart + objectsSize + 15) &^ 15
 	}
 	generator.frame = frame
+}
+
+// The offsets of the objects in the frame of 'proc', starting at
+// 'start', by the calls to 'new' that make them, and the bytes that
+// they take.  The calls are those in 'proc', and not in the procedures
+// nested in it, which have frames of their own.
+func frameObjects(proc *cps.CallNodeT, start int) (map[*cps.CallNodeT]int, int) {
+	objects := map[*cps.CallNodeT]int{}
+	size := 0
+	var find func(call *cps.CallNodeT)
+	find = func(call *cps.CallNodeT) {
+		if isFrameNew(call) {
+			objects[call] = start + size
+			size += (objectSize(call.Outputs[0].Type.(nativeTypeT)) + 7) &^ 7
+		}
+		for _, input := range call.Inputs {
+			if cps.IsJumpLambdaNode(input) {
+				find(input.(*cps.CallNodeT))
+			}
+		}
+		for _, next := range call.Next {
+			find(next)
+		}
+	}
+	find(proc.Next[0])
+	return objects, size
+}
+
+// sp += delta, by way of rTemp if 'delta' doesn't fit in an immediate.
+func (insts *riscvInstsT) adjustStack(delta int) {
+	if signedLen(delta) <= 12 {
+		insts.addImm(rStack, rStack, delta)
+		return
+	}
+	insts.loadImmediate(delta, rTemp)
+	insts.rFormat(0, rTemp, rStack, 0, rStack, 0x33) // add
 }
 
 func (generator *codeGeneratorT) GenerateCall(call *cps.CallNodeT) ([]instT, int) {
