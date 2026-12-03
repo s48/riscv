@@ -128,7 +128,8 @@ would make this repeatable on the TLS code.
   - escape analysis, and stack allocation for aggregates that don't
     escape;
   - caller-provided space for aggregate results;
-  - slice headers in frame slots or registers rather than heap records.
+  - slice headers in frame slots or registers rather than heap records
+    (done within procedures, 2026-12-03; see below).
 
   Every aggregate is on the heap now, as an aggregate's value is its
   address. That is an implementation choice, not something the Go spec
@@ -137,6 +138,26 @@ would make this repeatable on the TLS code.
   As slice records are never changed, deciding whether one escapes
   needs no aliasing analysis, and those that don't could be in the
   frame.
+
+  Within a procedure, slices are now their fields (2026-12-03, riscv's
+  `slice_primop.go` and `slice_split.go`). Slicing, `make`, `append`,
+  the conversions to `[]byte`, and slice literals make their slices
+  with `makeSlice`, whose simplifier replaces the reads of a slice's
+  fields with the fields; parameters of slice types of jump lambdas,
+  such as loop variables, are split into three; and `append`'s routines
+  take and return the fields. A record is made only where a slice is
+  stored, passed to a procedure, or returned, and the escape analysis
+  may then put it in the frame. In the TLS handshake, with the device
+  as client, the bytes allocated went from 95384 to 76056, and those of
+  the largest event from 61800 to 43688; the 19424 bytes of records
+  that `append` made, one for each of its 607 calls, are all gone.
+  `.text` went from 130924 to 127124 bytes, and the instructions
+  executed in the 36 functions whose code changed from 258638 to
+  208475. A loop variable that is a slice is now three values, so a
+  loop that calls a procedure keeps more of them across the call:
+  `x509.ParseTLVs` makes four more moves on each iteration, around its
+  `append`. Passing slices to procedures, and returning them, as their
+  fields would remove the records still made for that.
 
   Escape analysis is separate from copy elimination. It asks whether an
   object can outlive the procedure that makes it. If it can't, the
@@ -169,13 +190,12 @@ would make this repeatable on the TLS code.
   event 83960, down from 228808. Following the nested procedures made
   no difference to the handshake: its linked programs are unchanged.
   Still to do:
-  - Values passed to jumps, such as a parameter used as a loop
-    variable, as `p = p[n:]` in `sha256.Write` is, which don't fit
-    the analysis's structure. A version that followed them
-    (2026-12-02, not kept) marked 195768 bytes.
-  - A slice made by `make` and passed to `append`, whose result is
-    returned, stays on the heap, as `append`'s result counts as a
-    reference to it, though only its data is shared.
+  - Values passed to jumps, which don't fit the analysis's structure. A
+    version that followed them (2026-12-02, not kept) marked 195768
+    bytes. Slices' records are no longer passed to jumps (2026-12-03),
+    but their data pointers are, so a parameter that is sliced into a
+    loop variable still escapes, as `msg` does in `Poly1305T.Hash`, by
+    `msg = msg[n:]`.
   - Objects that are never live at the same time could share a place
     in the frame. Frames larger than 2047 bytes adjust `sp`, and load
     the incoming stack arguments, by way of `rTemp`; a frame pointer
@@ -200,8 +220,9 @@ would make this repeatable on the TLS code.
     array. The others, at most 2176 bytes (2.3%), would need a frame
     pointer, and a limit with a fallback to the heap, as
     `plainWithType` is as large as a record's body, up to 16 KB.
-    `append` allocates more, 30536 bytes, as each call returns a new
+    `append` allocated more, 30536 bytes, as each call returned a new
     slice record: 9440 in `sha512`'s `Sum`, which appends its padding a
     byte at a time, 10528 in `x509.ParseTLVs`, and 6592 in
     `ExpandLabel`, from its appends to `info` and `hkdfExpand`'s to
-    `block`.
+    `block`. Since 2026-12-03 it returns the slice's fields instead,
+    and allocates only the 11112 bytes of the arrays that it grows.
