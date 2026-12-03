@@ -149,23 +149,26 @@ would make this repeatable on the TLS code.
   A first version of the analysis is done (2026-12-02, transform's
   `backend/escape.go`): it marks each `new` whose object can go in the
   frame, as none of the references to it, or to pointers into it, is
-  returned, in a nested procedure, passed to a jump or to a parameter
-  that escapes, or kept by a primop. A value passed to one of the
-  package's procedures is checked through the references to the
-  parameter, and an array whose slice is taken through the references
-  to the slice's record. Which parameters of each procedure escape is
-  kept in its `objectProcT`, and the procedure-call primop gives it to
-  the analysis for calls to the procedures of packages compiled
-  earlier. The objects that it marks are in the frame (2026-12-02, see
-  `frameT` in `assembler.go`), each in a place of its own, zeroed where
-  it is made, as `copyTemplate` assumes zeros. In the TLS handshake,
-  with the device as client, they were 175544 of the 294504 bytes
-  allocated (153184 without slices of local arrays, 88088 without other
-  packages' procedures as well, and 69800 without following parameters
-  at all), the most being `ChaCha20IETF`'s slices and
-  `sha256.compress`'s `w` array. With them in frames, the handshake
-  allocates 118960 bytes, and its largest event 83960, down from
-  228808. Still to do:
+  returned, in a nested procedure as a free variable, passed to a jump
+  or to a parameter that escapes, or kept by a primop. A value passed
+  to one of the package's procedures, or to a procedure nested in one
+  that is bound by `let` or `letrec` (2026-12-03), is checked through
+  the references to the parameter, and an array whose slice is taken
+  through the references to the slice's record. Which parameters of
+  each procedure escape is kept in its `objectProcT`, and the
+  procedure-call primop gives it to the analysis for calls to the
+  procedures of packages compiled earlier. The objects that it marks
+  are in the frame (2026-12-02, see `frameT` in `assembler.go`), each
+  in a place of its own, zeroed where it is made, as `copyTemplate`
+  assumes zeros. In the TLS handshake, with the device as client, they
+  were 175544 of the 294504 bytes allocated (153184 without slices of
+  local arrays, 88088 without other packages' procedures as well, and
+  69800 without following parameters at all), the most being
+  `ChaCha20IETF`'s slices and `sha256.compress`'s `w` array. With them
+  in frames, the handshake allocates 118960 bytes, and its largest
+  event 83960, down from 228808. Following the nested procedures made
+  no difference to the handshake: its linked programs are unchanged.
+  Still to do:
   - Values passed to jumps, such as a parameter used as a loop
     variable, as `p = p[n:]` in `sha256.Write` is, which don't fit
     the analysis's structure. A version that followed them
@@ -173,11 +176,6 @@ would make this repeatable on the TLS code.
   - A slice made by `make` and passed to `append`, whose result is
     returned, stays on the heap, as `append`'s result counts as a
     reference to it, though only its data is shared.
-  - Local procedures, those bound by `let` or `letrec` within a
-    procedure, could be analyzed as the package's procedures are, with
-    a little modification. A value passed to one is now taken to
-    escape, as for a procedure value. This probably wouldn't make a
-    difference to the TLS code.
   - Objects that are never live at the same time could share a place
     in the frame. Frames larger than 2047 bytes adjust `sp`, and load
     the incoming stack arguments, by way of `rTemp`; a frame pointer
