@@ -183,4 +183,25 @@ would make this repeatable on the TLS code.
     time.
   - An object in the frame that is wholly written once it is made,
     such as a parameter's copy, needn't be zeroed first.
-  - Arrays made by `make`, whose size isn't known, stay on the heap.
+  - Arrays made by `make`, and by `[]byte` and `string` conversions,
+    stay on the heap, as they are made by `newArray` and the analysis
+    follows only `new`. Measured on 2026-12-03 with the handshake's
+    `-allocprofile`, and with a scratch copy of the analysis that also
+    followed `newArray`: with the device as client, these arrays were
+    10624 of the 95384 bytes allocated (10552 of 98200 as server), and
+    most escape, as they are returned, kept in `outBufs`, or stored
+    where they escape. Those that don't escape, and are made in the
+    handshake, are `HmacSha256`'s `k` and `pad`, 64 bytes each, 3360
+    bytes in all; `ExpandLabel`'s `info`, at most 1472 (the profile
+    gives only the function, and `hkdfExpand`, inlined there, makes
+    `out`, which escapes); `sealRecord`'s `plainWithType`, 608; and the
+    device's `string(received)`, 96. Only `HmacSha256`'s have a size
+    known when compiling, and they could be treated as a `new` of an
+    array. The others, at most 2176 bytes (2.3%), would need a frame
+    pointer, and a limit with a fallback to the heap, as
+    `plainWithType` is as large as a record's body, up to 16 KB.
+    `append` allocates more, 30536 bytes, as each call returns a new
+    slice record: 9440 in `sha512`'s `Sum`, which appends its padding a
+    byte at a time, 10528 in `x509.ParseTLVs`, and 6592 in
+    `ExpandLabel`, from its appends to `info` and `hkdfExpand`'s to
+    `block`.
