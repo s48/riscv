@@ -69,6 +69,13 @@ func resetTypeCache() {
 	typeCache = typeutil.Map{}
 }
 
+// The parts of a value of the Go type 'typ', the types of the CPS
+// values that represent it (see front.FrontEndT).  Every type has one
+// part, the type itself.
+func valueParts(typ types.Type) []types.Type {
+	return []types.Type{typ}
+}
+
 func convertType(goType types.Type) nativeTypeT {
 	cached := typeCache.At(goType)
 	if cached == converting {

@@ -152,7 +152,7 @@ func compilePackage(
 // A front end that loads the substitute packages in place of the
 // standard ones.
 func makeFrontEnd() *front.FrontEndT {
-	frontEnd := front.MakeFrontEnd([]string{primitivesPackage}, nil)
+	frontEnd := front.MakeFrontEnd([]string{primitivesPackage}, nil, valueParts)
 	for _, importPath := range substitutePackages {
 		frontEnd.AddSubstituteDirectory(importPath, filepath.Join(runtimeSourceDir(), "std", importPath))
 	}
