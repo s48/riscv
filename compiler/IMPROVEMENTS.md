@@ -57,7 +57,7 @@ would make this repeatable on the TLS code.
     `args40`.
   - `ra` should come last among the caller-saved registers, or it
     becomes a general temporary that competes with the continuation.
-- **Small literals** shared within a lambda (`makeVarsForLiterals`)
+- **Small literals** shared within a lambda (`MakeVarsForLiterals`)
   stay live in callee-saved registers across calls, instead of being
   loaded where they are used (seen in `args40`).
 - **Move-only `convertInt` calls** remain, as their output has a
@@ -147,7 +147,7 @@ would make this repeatable on the TLS code.
   meet.
 
   A first version of the analysis is done (2026-12-02, transform's
-  `cps/escape.go`): it marks each `new` whose object can go in the
+  `backend/escape.go`): it marks each `new` whose object can go in the
   frame, as none of the references to it, or to pointers into it, is
   returned, in a nested procedure, passed to a jump or to a parameter
   that escapes, or kept by a primop. A value passed to one of the

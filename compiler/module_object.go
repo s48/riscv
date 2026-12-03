@@ -8,7 +8,7 @@ import (
 	"go/types"
 
 	"github.com/s48/riscv/emulator"
-	"github.com/s48/transform/cps"
+	"github.com/s48/transform/backend"
 )
 
 // A compiled module, as link needs it, and as the modules compiled after
@@ -60,7 +60,7 @@ type moduleObjectT struct {
 
 // A procedure or library routine, whose code starts at 'offset', and,
 // for a procedure, which of its parameters escape (see
-// cps.FindEscapes).
+// backend.FindEscapes).
 type objectProcT struct {
 	symbol         string
 	offset         int
@@ -191,7 +191,7 @@ func (module *moduleT) makeObject() *moduleObjectT {
 	}
 	for i, val := range module.funcVals {
 		vart := module.funcVars[i]
-		escaping, _ := vart.Flags[cps.EscapingParamsFlag].([]bool)
+		escaping, _ := vart.Flags[backend.EscapingParamsFlag].([]bool)
 		object.procs = append(object.procs, objectProcT{
 			symbol:         procSymbol(module.packagePath, vart, val),
 			offset:         module.procOffsets[val],

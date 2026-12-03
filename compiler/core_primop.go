@@ -12,6 +12,7 @@ import (
 	"slices"
 
 	"github.com/s48/transform/cps"
+	"github.com/s48/transform/regs"
 )
 
 type riscvPrimopT interface {
@@ -99,7 +100,7 @@ func (primop *procCallPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, reg
 }
 
 // For a call to a procedure of a package compiled earlier, which of its
-// parameters escape, for the escape analysis (see cps.FindEscapes), and
+// parameters escape, for the escape analysis (see backend.FindEscapes), and
 // nil for any other call.
 func (primop *procCallPrimopT) EscapingParams(call *cps.CallNodeT) []bool {
 	callee := call.InputVariable(0)
@@ -612,18 +613,18 @@ const (
 // Moving from a slot or a constant to a slot uses rTemp.  If there are any of these
 // then loops have to be broken using the extra slot.
 
-func parallelMove(insts *riscvInstsT, moves []cps.RegMoveT) {
+func parallelMove(insts *riscvInstsT, moves []regs.RegMoveT) {
 	count := len(moves)
-	froms := make([]cps.RegLocationT, count)
-	tos := make([]cps.RegLocationT, count)
+	froms := make([]regs.RegLocationT, count)
+	tos := make([]regs.RegLocationT, count)
 	locations := make([]int, count)
-	temp := cps.RegLocationT{Register: rTemp}
+	temp := regs.RegLocationT{Register: rTemp}
 	for i, move := range moves {
 		froms[i] = move.From
 		tos[i] = move.To
 		locations[i] = inSource
 		if move.From.Register == nil && move.To.Register == nil {
-			temp = cps.RegLocationT{Slot: insts.generator.frame.scratchSlot}
+			temp = regs.RegLocationT{Slot: insts.generator.frame.scratchSlot}
 		}
 	}
 	// Recursive function that moves the 'i'th value to its target
@@ -714,7 +715,7 @@ func wrapInt(value int, numBytes int, signed bool) int {
 	return int(uint(value<<shift) >> shift)
 }
 
-func (insts *riscvInstsT) moveLocation(from cps.RegLocationT, to cps.RegLocationT) {
+func (insts *riscvInstsT) moveLocation(from regs.RegLocationT, to regs.RegLocationT) {
 	if from.Register != nil && to.Register != nil {
 		insts.move(from.Register, to.Register)
 	} else if from.Constant != nil && to.Register != nil {
@@ -740,7 +741,7 @@ func (primop *loadRegPrimopT) RegisterUsage(call *cps.CallNodeT) ([]*cps.RegUseS
 
 func (primop *loadRegPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {
 	// If it isn't in a register here then it is loaded where it is needed.
-	register := call.Outputs[0].Register()
+	register := regs.Register(call.Outputs[0])
 	if register != nil {
 		insts.loadConstant(call.Inputs[0], register)
 	}

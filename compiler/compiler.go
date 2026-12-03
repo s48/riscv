@@ -14,8 +14,10 @@ import (
 	"strings"
 
 	"github.com/s48/riscv/emulator"
+	"github.com/s48/transform/backend"
 	"github.com/s48/transform/cps"
 	"github.com/s48/transform/front"
+	"github.com/s48/transform/regs"
 	"github.com/s48/transform/util"
 )
 
@@ -45,7 +47,7 @@ type moduleT struct {
 	importHeight int
 
 	generator    *codeGeneratorT
-	codeBlocks   []*cps.CodeBlockT[instT]
+	codeBlocks   []*backend.CodeBlockT[instT]
 	blockOffsets []int                  // in instructions
 	procOffsets  map[*cps.CallNodeT]int // in instructions
 	entryBlocks  util.SetT[int]         // the first blocks of methods
@@ -199,7 +201,7 @@ func (module *moduleT) convert(sourceDir string, entryPointName string) {
 	}
 
 	module.funcVars, module.funcVals = inlinePackageProcs(funcVars, funcVals, entryVar, initVar)
-	cps.FindEscapes(module.funcVars, module.funcVals, module.debug.Contains("escape"))
+	backend.FindEscapes(module.funcVars, module.funcVals, module.debug.Contains("escape"))
 	if entryVar != nil {
 		module.entryPoint = module.funcVals[0]
 	}
@@ -239,8 +241,8 @@ func (module *moduleT) generateProcs() {
 	generator := module.generator
 	for i, val := range module.funcVals {
 		vart := module.funcVars[i]
-		cps.ConvertPackageProc(val, vart, closureTypesT{})
-		procs := cps.ConvertClosures(val, closureTypesT{})
+		backend.ConvertPackageProc(val, vart, closureTypesT{})
+		procs := backend.ConvertClosures(val, closureTypesT{})
 		outgoing := map[*cps.CallNodeT]int{} // the sizes of their outgoing areas
 		for _, proc := range procs {
 			outgoing[proc] = passOnStack(proc)
@@ -250,7 +252,8 @@ func (module *moduleT) generateProcs() {
 			fmt.Printf("%s before register allocation ================", vart.Name)
 			cps.PpCps(val)
 		}
-		generator.allocation = cps.AllocateRegisters(procs, intRegisters)
+		backend.MakeVarsForLiterals(procs)
+		generator.allocation = regs.AllocateRegisters(procs, intRegisters)
 		if debug.Contains("register") {
 			fmt.Printf("%s after register allocation ================", vart.Name)
 			cps.PpCps(val)
@@ -262,7 +265,7 @@ func (module *moduleT) generateProcs() {
 			}
 			module.procOffsets[proc] = module.instCount
 			generator.setProc(proc, outgoing[proc])
-			for _, block := range cps.Assemble(proc, generator) {
+			for _, block := range backend.Assemble(proc, generator) {
 				cps.Push(&module.codeBlocks, block)
 				cps.Push(&module.blockOffsets, module.instCount+block.Offset())
 			}

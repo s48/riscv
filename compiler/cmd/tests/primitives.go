@@ -14,7 +14,7 @@ type ptPairT struct {
 }
 
 // The pair that primitiveOps keeps, so that it is on the heap and not
-// in its frame (see the escape analysis, in transform's cps/escape.go).
+// in its frame (see the escape analysis, in transform's backend/escape.go).
 var primitiveKept *ptPairT
 
 // The primitives, and the runtime package, which every program has.

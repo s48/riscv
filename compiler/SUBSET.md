@@ -289,7 +289,7 @@ pointer dereference. An example is `if a || x.isZero()`. The test is
   (array, struct), slice or string record and closure is
   heap-allocated, except string literals' records, which are static,
   and the objects that the escape analysis finds can't outlive the
-  procedure that makes them, which are in its frame (`cps/escape.go`
+  procedure that makes them, which are in its frame (`backend/escape.go`
   in transform, and `frameT` in `assembler.go`).
 - The garbage collector, `runtime.Collect()`, is a two-space copying
   collector written in Go (`runtime/collector.go`), much simpler than

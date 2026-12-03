@@ -10,6 +10,7 @@ import (
 	"math/bits"
 	"slices"
 
+	"github.com/s48/transform/backend"
 	"github.com/s48/transform/cps"
 )
 
@@ -165,7 +166,7 @@ func (primop *newPrimopT) ClobberedRegisters(call *cps.CallNodeT) []cps.Register
 }
 
 // Whether 'call', a call to 'new', makes an object in the frame: one that
-// the escape analysis marks (see cps.FindEscapes), which isn't of size
+// the escape analysis marks (see backend.FindEscapes), which isn't of size
 // zero.  Objects of size zero are all the zero-size object (see
 // allocateObject).
 func isFrameNew(call *cps.CallNodeT) bool {
@@ -173,7 +174,7 @@ func isFrameNew(call *cps.CallNodeT) bool {
 		return false
 	}
 	output := call.Outputs[0]
-	return output.HasFlag(cps.NoEscapeFlag) && objectSize(output.Type.(nativeTypeT)) != 0
+	return output.HasFlag(backend.NoEscapeFlag) && objectSize(output.Type.(nativeTypeT)) != 0
 }
 
 // The number of doublewords in the object that 'call', a call to 'new',
@@ -631,7 +632,7 @@ func (primop *copyTemplatePrimopT) ClobberedRegisters(call *cps.CallNodeT) []cps
 	if copiesAreInline(copies) {
 		// a0 is not changed, but the register allocator requires fixed
 		// inputs' registers to be clobbered; see checkFixedRegisters in
-		// transform/cps/reg_alloc.go.
+		// transform/regs/reg_alloc.go.
 		return []cps.RegisterT{reg(10), reg(11)}
 	}
 	return copyRoutineClobbers()

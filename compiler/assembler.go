@@ -10,6 +10,7 @@ import (
 	"math/bits"
 
 	"github.com/s48/transform/cps"
+	"github.com/s48/transform/regs"
 )
 
 // The instructions for one call, as a primop generates them.
@@ -55,7 +56,7 @@ type instT struct {
 }
 
 type codeGeneratorT struct {
-	allocation *cps.RegAllocationT
+	allocation *regs.RegAllocationT
 	frame      *frameT  // for the procedure being generated
 	usesHeap   bool     // some call allocates, so the heap prelude is needed
 	templates  [][]byte // in the order first used
@@ -79,7 +80,7 @@ func makeCodeGenerator() *codeGeneratorT {
 // any one call needs (see passOnStack).
 //
 // The objects are those of the calls to 'new' that the escape analysis
-// marks (see cps.FindEscapes), each with a place of its own.  They are
+// marks (see backend.FindEscapes), each with a place of its own.  They are
 // last so that a large one leaves the slots' offsets small enough for
 // loads and stores.  A frame larger than an immediate can reach is made
 // and removed by way of rTemp (see adjustStack).
@@ -404,14 +405,14 @@ func regNumber(rawValue any) uint32 {
 	case *registerT:
 		return uint32(value.number)
 	case *cps.VariableT:
-		switch reg := value.Register().(type) {
+		switch reg := regs.Register(value).(type) {
 		case *registerT:
 			return uint32(reg.number)
 		default:
 			panic(fmt.Sprintf("Variable %s has no register '%v'", value, reg))
 		}
 	case *cps.ReferenceNodeT:
-		return uint32(value.Variable.ReferenceRegister(value).(*registerT).number)
+		return uint32(regs.ReferenceRegister(value.Variable, value).(*registerT).number)
 	default:
 		panic(fmt.Sprintf("Cannot coerce to register '%v' (%T)", rawValue, rawValue))
 	}
