@@ -5,6 +5,7 @@ package compiler
 
 import (
 	"go/types"
+	"slices"
 
 	"github.com/s48/transform/cps"
 )
@@ -17,6 +18,12 @@ import (
 // and an empty string may be null pointers, so the code that reads a
 // record treats a null one as all zeros (see loadRecordField).
 //
+// Slicing, make, the conversions to []byte, and slice literals make
+// their slices with makeSlice, from the slices' fields.  len, cap,
+// sliceIndex, and slicePointer of such a slice use the fields
+// themselves, and its record is made only if the slice is used in some
+// other way (see makeSlicePrimopT).
+//
 // A pointer into a slice's data is not a pointer into the slice's
 // record.  Assigning to the slice replaces the record, and the pointer
 // stays valid, but it is into the data that the slice had when the
@@ -26,6 +33,8 @@ func init() {
 	addPrimop(&lenPrimopT{})
 	addPrimop(&capPrimopT{})
 	addPrimop(&sliceIndexPrimopT{})
+	addPrimop(&dataIndexPrimopT{})
+	addPrimop(&makeSlicePrimopT{})
 	addPrimop(&slicePrimopT{})
 	addPrimop(&checkSliceBoundsPrimopT{})
 	addPrimop(&slicePointerPrimopT{})
@@ -156,6 +165,167 @@ func (primop *sliceIndexPrimopT) generate(insts *riscvInstsT, call *cps.CallNode
 	insts.addScaledIndex(out, index, nodeElementSize(slice), out)
 }
 
+// dataIndex(data, length, index) is sliceIndex of a slice made by
+// makeSlice, given the slice's data pointer and length: the address of
+// element 'index' of 'data', trapping if the index is not less than the
+// length.  The data pointer's type may be that of a pointer to an array
+// (see makeLiteralPrimopT), so the element size comes from the output.
+type dataIndexPrimopT struct{}
+
+func (primop *dataIndexPrimopT) Name() string                              { return "dataIndex" }
+func (primop *dataIndexPrimopT) SideEffects() bool                         { return false }
+func (primop *dataIndexPrimopT) Simplify(call *cps.CallNodeT)              { cps.DefaultSimplify(call) }
+func (primop *dataIndexPrimopT) InputKept(call *cps.CallNodeT, i int) bool { return false }
+
+// The output points into the object that the data pointer points into.
+func (primop *dataIndexPrimopT) PointerIntoInput(call *cps.CallNodeT, i int) bool {
+	return i == 0
+}
+func (primop *dataIndexPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
+	return uses(intIn, intIn, intIn), uses(intOut)
+}
+func (primop *dataIndexPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {
+	data, length, index := call.Inputs[0], call.Inputs[1], call.Inputs[2]
+	out := call.Outputs[0]
+	insts.branch(6, index, length, 8) // bltu: skip the ebreak if index < length
+	insts.trap()
+	insts.addScaledIndex(data, index, elementSizeAt(out), out)
+}
+
+// The size of the element whose address is 'pointer'.  An aggregate
+// element's value is its address, so the pointer's type may be the
+// element's type (see PointerLhsT).
+func elementSizeAt(pointer *cps.VariableT) int {
+	typ := pointer.Type.(nativeTypeT)
+	pointerType, isPointer := typ.(*nativePointerT)
+	if isPointer {
+		return pointerType.contents.sizeBytes()
+	}
+	return typ.sizeBytes()
+}
+
+//----------------------------------------------------------------
+// makeSlice(data, length, capacity) is the slice with those fields.
+// Slicing, make, the conversions to []byte, and slice literals make
+// their slices with it (see buildSlice).  Its simplifier replaces the
+// reads of the slice's fields with the fields themselves, so the record
+// is needed only if the slice is used in some other way, such as being
+// stored, passed, or returned.  Once the procedures are simplified,
+// lowerMakeSlices replaces each makeSlice that is left with the calls
+// that make the record.
+
+type makeSlicePrimopT struct{}
+
+func (primop *makeSlicePrimopT) Name() string      { return "makeSlice" }
+func (primop *makeSlicePrimopT) SideEffects() bool { return false }
+
+// The uses of the slice are simplified first, as a simplifier only looks
+// at the code below it (see cps.PrimopT).  Then len and cap of
+// the slice become a 'let' of its length or capacity, sliceIndex becomes
+// dataIndex of its data pointer and length, and slicePointer's input is
+// its data pointer.  The call is removed if nothing else uses the slice.
+func (primop *makeSlicePrimopT) Simplify(call *cps.CallNodeT) {
+	cps.DefaultSimplify(call)
+	data, length, capacity := call.Inputs[0], call.Inputs[1], call.Inputs[2]
+	slice := call.Outputs[0]
+	for _, ref := range slices.Clone(slice.Refs) {
+		use := ref.Parent()
+		switch use.Primop.Name() {
+		case "len":
+			replaceSliceField(use, length)
+		case "cap":
+			replaceSliceField(use, capacity)
+		case "sliceIndex":
+			cps.ReplaceInput(ref, cps.CopyNodeTree(data))
+			cps.InsertInput(use, 1, cps.CopyNodeTree(length))
+			use.Primop = cps.LookupPrimop("dataIndex")
+			cps.MarkChanged(use)
+		case "slicePointer":
+			cps.ReplaceInput(ref, cps.CopyNodeTree(data))
+		}
+	}
+	if len(slice.Refs) == 0 {
+		cps.RemoveCall(call)
+	}
+}
+func (primop *makeSlicePrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
+	return nil, nil
+}
+func (primop *makeSlicePrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {
+	panicf("makeSlice was not lowered: %s", cps.CallString(call))
+}
+
+// Replaces 'call', len or cap of a slice made by makeSlice, with a 'let'
+// of 'field', the slice's length or capacity.
+func replaceSliceField(call *cps.CallNodeT, field cps.NodeT) {
+	cps.ReplaceInput(call.Inputs[0], cps.CopyNodeTree(field))
+	call.Primop = cps.LookupPrimop("let")
+	cps.MarkChanged(call)
+}
+
+// Replaces each makeSlice in 'procs', the package's procedures, and in
+// the procedures nested in them, with the calls that make the slice's
+// record: 'new', 'copyTemplate', and 'initialize' (see buildAggregate).
+// This is done after simplification, which has removed those whose
+// records are not needed, and before the escape analysis, which decides
+// whether each record can be in the frame.
+func lowerMakeSlices(procs []*cps.CallNodeT) {
+	made := []*cps.CallNodeT{}
+	var find func(call *cps.CallNodeT)
+	find = func(call *cps.CallNodeT) {
+		if call.Primop != nil && call.Primop.Name() == "makeSlice" {
+			made = append(made, call)
+		}
+		for _, input := range call.Inputs {
+			if cps.IsCallNode(input) {
+				find(input.(*cps.CallNodeT))
+			}
+		}
+		for _, next := range call.Next {
+			find(next)
+		}
+	}
+	for _, proc := range procs {
+		find(proc)
+	}
+	for _, call := range made {
+		lowerMakeSlice(call)
+	}
+}
+
+// Replaces 'call', a makeSlice, with the calls that make its record,
+// which have its source position.  They are marked as simplified if
+// 'call' was, as cps.MarkChanged relies on no call above one that isn't
+// simplified being marked as simplified.
+func lowerMakeSlice(call *cps.CallNodeT) {
+	result := call.Outputs[0]
+	call.Outputs = nil
+	fields := make([]cps.NodeT, len(call.Inputs))
+	for i, input := range call.Inputs {
+		fields[i] = cps.DetachInput(input)
+	}
+	calls := cps.MakeCalls()
+	buildAggregate(result, result.Type.(nativeTypeT), [][]int{{0}, {1}, {2}}, fields, calls)
+	simplified := call.IsSimplified()
+	for record := calls.First; ; record = record.Next[0] {
+		record.SetSource(call.Source())
+		record.SetIsSimplified(simplified)
+		for _, input := range record.Inputs {
+			input.SetIsSimplified(simplified)
+		}
+		if record == calls.Last {
+			break
+		}
+	}
+	parent := call.Parent()
+	index := call.Index()
+	next := cps.DetachNext(call.Next[0])
+	cps.DetachNext(call)
+	cps.AttachNext(parent, calls.First, index)
+	cps.AttachNext(calls.Last, next)
+	cps.Erase(call)
+}
+
 //----------------------------------------------------------------
 // slice(x, low, high, max) is x[low:high:max], where x is an array, a
 // slice, or a string.  The front end fills in any bounds that are
@@ -227,10 +397,9 @@ func (primop *slicePrimopT) ToCps(
 		calls)
 }
 
-// Makes the slice 'result' with the given fields.  Fields that are
-// constants go in its template.
+// Makes the slice 'result' with the given fields, with makeSlice.
 func buildSlice(result *cps.VariableT, data, length, capacity cps.NodeT, calls *cps.CallsT) {
-	buildAggregate(result, convertType(result.Type), [][]int{{0}, {1}, {2}}, []cps.NodeT{data, length, capacity}, calls)
+	calls.BuildVarCall("makeSlice", result, data, length, capacity)
 }
 
 // Makes the string 'result' with the given data pointer and length.
@@ -261,24 +430,35 @@ func (primop *checkSliceBoundsPrimopT) generate(insts *riscvInstsT, call *cps.Ca
 // array, a slice, or a string, without checking 'low', which
 // checkSliceBounds has done.  'low' may be the length.  For an array
 // the address is into the array, but for a slice or a string it is into
-// its data, not its record.
+// its data, not its record.  For a slice made by makeSlice, x becomes
+// the slice's data pointer (see makeSlicePrimopT), whose type may be
+// that of a pointer to an array (see makeLiteralPrimopT), so the element
+// size comes from the output.
 type slicePointerPrimopT struct{}
 
 func (primop *slicePointerPrimopT) Name() string                 { return "slicePointer" }
 func (primop *slicePointerPrimopT) SideEffects() bool            { return false }
 func (primop *slicePointerPrimopT) Simplify(call *cps.CallNodeT) { cps.DefaultSimplify(call) }
+
+// Whether x is the address of the elements, rather than a slice's or a
+// string's record.
+func isElementAddress(x cps.NodeT) bool {
+	kind := nodeType(x).kind()
+	return kind == arrayType || kind == pointerType
+}
+
 func (primop *slicePointerPrimopT) PointerIntoInput(call *cps.CallNodeT, i int) bool {
-	return i == 0 && nodeType(call.Inputs[0]).kind() == arrayType
+	return i == 0 && isElementAddress(call.Inputs[0])
 }
 func (primop *slicePointerPrimopT) InputKept(call *cps.CallNodeT, i int) bool { return false }
 
 // For a slice or a string the output points into its data (see
 // cps.RefersToInputDataT).
 func (primop *slicePointerPrimopT) RefersToInputData(call *cps.CallNodeT, i int) bool {
-	return i == 0 && nodeType(call.Inputs[0]).kind() != arrayType
+	return i == 0 && !isElementAddress(call.Inputs[0])
 }
 func (primop *slicePointerPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
-	if nodeType(call.Inputs[0]).kind() == arrayType {
+	if isElementAddress(call.Inputs[0]) {
 		return uses(intIn, intIn), uses(intOut)
 	}
 	return uses(intIn, intIn), uses(intEarlyOut)
@@ -290,6 +470,8 @@ func (primop *slicePointerPrimopT) generate(insts *riscvInstsT, call *cps.CallNo
 	switch typ := nodeType(x).(type) {
 	case *nativeArrayT:
 		insts.addScaledIndex(x, low, typ.contents.sizeBytes(), out)
+	case *nativePointerT:
+		insts.addScaledIndex(x, low, elementSizeAt(out), out)
 	case *nativeSliceT:
 		insts.loadRecordField(x, sliceData, out)
 		insts.addScaledIndex(out, low, typ.contents.sizeBytes(), out)
@@ -346,11 +528,13 @@ func (primop *makePrimopT) ToCps(
 // points to, with the allocateArray routine.  The heap is never reused,
 // so they are zeros.  It traps if 'count' or the size is 2^20 or more,
 // which also catches a negative count, and if the heap runs out.  The
-// count is in a2, the size goes in a0, and the array is in a0.
+// count is in a2, the size goes in a0, and the array is in a0.  The
+// trap is a side effect, so it is kept when the array isn't used, as
+// when only the length of a slice made by make is.
 type newArrayPrimopT struct{}
 
 func (primop *newArrayPrimopT) Name() string                 { return "newArray" }
-func (primop *newArrayPrimopT) SideEffects() bool            { return false }
+func (primop *newArrayPrimopT) SideEffects() bool            { return true }
 func (primop *newArrayPrimopT) Simplify(call *cps.CallNodeT) { cps.DefaultSimplify(call) }
 func (primop *newArrayPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
 	return uses(argSpec(2, cps.EarlyRegUse)), uses(argSpec(0, cps.LateRegUse))

@@ -201,6 +201,7 @@ func (module *moduleT) convert(sourceDir string, entryPointName string) {
 	}
 
 	module.funcVars, module.funcVals = inlinePackageProcs(funcVars, funcVals, entryVar, initVar)
+	lowerMakeSlices(module.funcVals)
 	backend.FindEscapes(module.funcVars, module.funcVals, module.debug.Contains("escape"))
 	if entryVar != nil {
 		module.entryPoint = module.funcVals[0]

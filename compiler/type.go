@@ -333,7 +333,9 @@ func (array *nativeArrayT) String() string {
 // pointer to one, which assigning to it replaces.  A slice is therefore
 // not an aggregate: it is stored, passed, and returned like a pointer,
 // and is never copied, as nothing can change it.  sizeBytes is the size
-// of the pointer, and sliceRecordSize that of the record.
+// of the pointer, and sliceRecordSize that of the record.  A slice that
+// the code makes, and whose fields are only read, has no record (see
+// makeSlicePrimopT).
 //
 // A nil slice is a null pointer.  The code that reads a slice's record
 // treats a null pointer as a record of zeros (see loadRecordField).
