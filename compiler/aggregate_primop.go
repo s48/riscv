@@ -334,11 +334,12 @@ func (primop *copyAggregatePrimopT) generate(insts *riscvInstsT, call *cps.CallN
 	insts.callRoutine(routine)
 }
 
-// defaultValuePrimopT creates the default value for its output.  For
-// an aggregate this is a call to 'new', and for anything else it is a
-// literal, bound to the output with 'let'.  A nil slice, pointer, or
-// procedure value is a null pointer, and a string is "", whose record
-// is static data.
+// defaultValuePrimopT creates the default value for each of its
+// outputs, which are the parts of the value.  For an aggregate this is a
+// call to 'new', and for anything else it is a literal, bound to the
+// output with 'let'.  A nil pointer or procedure value is a null
+// pointer, a nil slice's parts are a null pointer and two zeros, and a
+// string is "", whose record is static data.
 //
 // This is a macro primop, in that its ToCps method does not add a
 // call to itself.
@@ -358,26 +359,29 @@ func (primop *defaultValuePrimopT) ToCps(
 	resultVars []*cps.VariableT,
 	calls *cps.CallsT) {
 
-	nativeType := convertType(resultVars[0].Type)
-	var call *cps.CallNodeT
-	if isAggregate(nativeType) {
-		call = cps.MakeCall(cps.LookupPrimop("new"), resultVars)
-	} else {
-		// A bool's literal is a constant.Bool; an integer 0 would be
-		// rejected wherever the literal is used as a bool.  Likewise a
-		// string's is a constant.String, so that it is compared with
-		// other string literals as a string when they are folded.
-		var zero any = int64(0)
-		switch nativeType {
-		case theBoolType:
-			zero = constant.MakeBool(false)
-		case theStringType:
-			zero = constant.MakeString("")
+	// A value with several parts, such as a slice, has a zero for each.
+	for _, result := range resultVars {
+		nativeType := convertType(result.Type)
+		var call *cps.CallNodeT
+		if isAggregate(nativeType) {
+			call = cps.MakeCall(cps.LookupPrimop("new"), []*cps.VariableT{result})
+		} else {
+			// A bool's literal is a constant.Bool; an integer 0 would be
+			// rejected wherever the literal is used as a bool.  Likewise a
+			// string's is a constant.String, so that it is compared with
+			// other string literals as a string when they are folded.
+			var zero any = int64(0)
+			switch nativeType {
+			case theBoolType:
+				zero = constant.MakeBool(false)
+			case theStringType:
+				zero = constant.MakeString("")
+			}
+			value := cps.MakeLiteral(zero, nativeType)
+			call = cps.MakeCall(cps.LookupPrimop("let"), []*cps.VariableT{result}, value)
 		}
-		value := cps.MakeLiteral(zero, nativeType)
-		call = cps.MakeCall(cps.LookupPrimop("let"), resultVars, value)
+		calls.AppendCall(call)
 	}
-	calls.AppendCall(call)
 }
 
 // makeLiteral(k, i1, ..., ik, x, ...) makes a composite literal of
@@ -399,9 +403,12 @@ func (primop *defaultValuePrimopT) ToCps(
 // done.
 //
 // Arrays, slices, and structs are made.  A slice literal's data is an
-// array literal, whose length is one more than the largest first index.
-// The front end makes nested array and struct literals in place, as
-// values with longer paths.
+// array literal, whose length is one more than the largest first index,
+// and the slice's parts are its address and its length, twice.  The
+// front end makes nested array and struct literals in place, as values
+// with longer paths, and gives a value with several parts, such as a
+// slice, as a value for each part, whose path ends with the part's
+// index.
 type makeLiteralPrimopT struct{}
 
 func (primop *makeLiteralPrimopT) Name() string                 { return "makeLiteral" }
@@ -417,7 +424,6 @@ func (primop *makeLiteralPrimopT) ToCps(
 	resultVars []*cps.VariableT,
 	calls *cps.CallsT) {
 
-	result := resultVars[0]
 	paths := [][]int{}
 	values := []cps.NodeT{}
 	for i := 0; i < len(args); {
@@ -430,24 +436,28 @@ func (primop *makeLiteralPrimopT) ToCps(
 		values = append(values, args[i+1+k])
 		i += k + 2
 	}
+	if len(resultVars) == 3 {
+		// A slice, whose first part is a pointer to its elements.
+		length := 0
+		for _, path := range paths {
+			length = max(length, path[0]+1)
+		}
+		elemType := resultVars[0].Type.(*types.Pointer).Elem()
+		arrayType := types.NewArray(elemType, int64(length))
+		array := cps.MakeVariable("v", arrayType)
+		buildAggregate(array, convertType(arrayType), paths, values, calls)
+		calls.BuildVarCall("aggregateToPointer", resultVars[0], array)
+		lengthNode := cps.MakeLiteral(int64(length), types.Typ[types.Int])
+		calls.BuildVarCall("let", resultVars[1], lengthNode)
+		calls.BuildVarCall("let", resultVars[2], cps.CopyNodeTree(lengthNode))
+		return
+	}
+	result := resultVars[0]
 	switch typ := convertType(result.Type).(type) {
 	case *nativeArrayT:
 		buildAggregate(result, typ, paths, values, calls)
 	case *nativeStructT:
 		buildAggregate(result, typ, paths, values, calls)
-	case *nativeSliceT:
-		length := 0
-		for _, path := range paths {
-			length = max(length, path[0]+1)
-		}
-		elemType := result.Type.Underlying().(*types.Slice).Elem()
-		arrayType := types.NewArray(elemType, int64(length))
-		array := cps.MakeVariable("v", arrayType)
-		buildAggregate(array, convertType(arrayType), paths, values, calls)
-		data := cps.MakeVariable("v", types.NewPointer(arrayType))
-		calls.BuildVarCall("aggregateToPointer", data, array)
-		lengthNode := cps.MakeLiteral(int64(length), types.Typ[types.Int])
-		buildSlice(result, cps.MakeReferenceNode(data), lengthNode, cps.CopyNodeTree(lengthNode), calls)
 	default:
 		panicf("makeLiteral of unsupported type %s", typ)
 	}

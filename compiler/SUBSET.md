@@ -107,14 +107,19 @@ Five do not, and they are the most important to know about (see
 Representation: arrays and structs are *aggregates*.
 An aggregate value is a pointer to its data. Assigning or passing one
 copies the data, so Go's value semantics hold: an array passed by value
-is not changed by the callee. *(probe)* A slice's value is a pointer to
-a `{data, len, cap}` record, and a string's is a pointer to a
-`{data, len}` record. Records are never changed once made: slicing,
-`append`, `+` and the rest make new records, and assigning to a slice or
-a string replaces the pointer, so slices and strings are never copied.
-A nil slice is a null pointer. The zero value of a string is the
-literal `""`, but a string in memory that has never been set, such as
-a new struct's field, is a null pointer, which is also `""`.
+is not changed by the callee. *(probe)* A slice is three values, its
+data pointer, length and capacity: a slice variable is three variables,
+and a slice is passed and returned as three values. In memory, as a
+field, an element or a package variable, the three are stored in
+place, and a local slice whose address is taken is one cell holding
+all three. Assigning a slice copies its three values. A nil slice's
+data pointer is null, and its length and capacity are zero. A string's
+value is a pointer to a `{data, len}` record, which is never changed
+once made: slicing, `+` and the rest make new records, and assigning to
+a string replaces the pointer, so strings are never copied. The zero
+value of a string is the literal `""`, but a string in memory that has
+never been set, such as a new struct's field, is a null pointer, which
+is also `""`.
 
 ## Declarations
 
@@ -130,8 +135,11 @@ a new struct's field, is a null pointer, which is also `""`.
   method expressions (`T.m`).
 - Value-receiver methods on non-struct named types, such as
   `type colorT int`. *(probe)*
-- Pointer-receiver methods on named array and slice types work.
-  *(probe)*
+- Pointer-receiver methods on named array and slice types work, on a
+  slice through a pointer or with an explicit `&`, as in `(&b).m()`.
+  For a slice variable `b`, `b.m()`, which takes its address
+  implicitly, is not supported ("pointer methods of non-struct types
+  are not supported"). *(probe)*
 - Named results (fixed 2026-11-30; test `namedResults`). They start at
   their zero values, a bare `return` returns their current values,
   and `_` results, aggregate results, closures that capture a result,
@@ -286,8 +294,9 @@ pointer dereference. An example is `if a || x.isZero()`. The test is
   roots.
 - The heap has two 64 KB spaces, and allocation bumps a pointer in
   the current one. Running out traps (`heapOverflow`). Every aggregate
-  (array, struct), slice or string record and closure is
-  heap-allocated, except string literals' records, which are static,
+  (array, struct), string record and closure, and every array that
+  `make`, `append` or `[]byte(s)` makes, is heap-allocated, except
+  string literals' records, which are static,
   and the objects that the escape analysis finds can't outlive the
   procedure that makes them, which are in its frame (`backend/escape.go`
   in transform, and `frameT` in `assembler.go`).

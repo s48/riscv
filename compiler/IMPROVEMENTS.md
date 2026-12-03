@@ -111,11 +111,13 @@ would make this repeatable on the TLS code.
     - the results of procedures that are not inlined;
     - parameters, including read-only ones, which needn't be copied
       at all, with care for aliasing such as `f(a, &a)`.
-  - Slices and strings are never copied, as their records are never
-    changed (2026-12-02, see `nativeSliceT` and `nativeStringT`). In
-    the TLS handshake, with the device as client, doing this for slices
-    cut the bytes of slice records from 284768 to 114624, and all
-    allocation from 482360 bytes to 295368.
+  - Strings are never copied, as their records are never changed
+    (2026-12-02, see `nativeStringT`), and neither were slices, until
+    they became their three parts (2026-12-03, see "Heap allocation of
+    aggregates" below). In the TLS handshake, with the device as
+    client, making slice records that are never changed cut the bytes
+    of slice records from 284768 to 114624, and all allocation from
+    482360 bytes to 295368.
   - Removing these needs flow and aliasing analysis: showing that the
     source isn't used again, and that nothing else points to it.
 - **Static closures.** A procedure with no free variables that is used
@@ -129,35 +131,33 @@ would make this repeatable on the TLS code.
     escape;
   - caller-provided space for aggregate results;
   - slice headers in frame slots or registers rather than heap records
-    (done within procedures, 2026-12-03; see below).
+    (done, 2026-12-03; see below).
 
   Every aggregate is on the heap now, as an aggregate's value is its
   address. That is an implementation choice, not something the Go spec
   requires.
 
-  As slice records are never changed, deciding whether one escapes
-  needs no aliasing analysis, and those that don't could be in the
-  frame.
-
-  Within a procedure, slices are now their fields (2026-12-03, riscv's
-  `slice_primop.go` and `slice_split.go`). Slicing, `make`, `append`,
-  the conversions to `[]byte`, and slice literals make their slices
-  with `makeSlice`, whose simplifier replaces the reads of a slice's
-  fields with the fields; parameters of slice types of jump lambdas,
-  such as loop variables, are split into three; and `append`'s routines
-  take and return the fields. A record is made only where a slice is
-  stored, passed to a procedure, or returned, and the escape analysis
-  may then put it in the frame. In the TLS handshake, with the device
-  as client, the bytes allocated went from 95384 to 76056, and those of
-  the largest event from 61800 to 43688; the 19424 bytes of records
-  that `append` made, one for each of its 607 calls, are all gone.
-  `.text` went from 130924 to 127124 bytes, and the instructions
-  executed in the 36 functions whose code changed from 258638 to
-  208475. A loop variable that is a slice is now three values, so a
-  loop that calls a procedure keeps more of them across the call:
-  `x509.ParseTLVs` makes four more moves on each iteration, around its
-  `append`. Passing slices to procedures, and returning them, as their
-  fields would remove the records still made for that.
+  Slices have no records (2026-12-03). The front end represents each
+  value as a list of parts, given by a function that the back end
+  passes to `MakeFrontEnd` (riscv's `valueParts`), and a slice has
+  three: its data pointer, length and capacity. A slice variable is
+  three variables, a procedure takes and returns a slice as three
+  values, and a primop takes a slice's parts and keeps only those it
+  uses, as `len` becomes the length. In memory, as a field, an element
+  or a package variable, a slice's three words are stored in place, and
+  a local slice whose address is taken is one cell holding all three.
+  This replaced a first version (riscv's `makeSlice` and
+  `slice_split.go`) that made each record and removed it where it
+  wasn't needed. That got most of the way: in the TLS handshake, with
+  the device as client, allocation went from 95384 bytes to 76056. With
+  the parts it is 67928, and the largest event 37880, down from 61800;
+  `.text` went from 130924 bytes to 117708, and the instructions
+  executed in the 105 functions whose code changed from 2113384 to
+  1964289. Structs and arrays that hold slices are bigger, 24 bytes for
+  each slice rather than 8, so `append` grows larger arrays
+  (`x509.ParseTLVs`' `TLVT` went from 24 bytes to 56), and
+  `generateMove` copies them a byte at a time; and a loop that keeps a
+  slice across a call keeps three values rather than one.
 
   Escape analysis is separate from copy elimination. It asks whether an
   object can outlive the procedure that makes it. If it can't, the
@@ -175,8 +175,8 @@ would make this repeatable on the TLS code.
   to one of the package's procedures, or to a procedure nested in one
   that is bound by `let` or `letrec` (2026-12-03), is checked through
   the references to the parameter, and an array whose slice is taken
-  through the references to the slice's record. Which parameters of
-  each procedure escape is kept in its `objectProcT`, and the
+  through the references to the slice's data pointer. Which parameters
+  of each procedure escape is kept in its `objectProcT`, and the
   procedure-call primop gives it to the analysis for calls to the
   procedures of packages compiled earlier. The objects that it marks
   are in the frame (2026-12-02, see `frameT` in `assembler.go`), each
@@ -192,9 +192,9 @@ would make this repeatable on the TLS code.
   Still to do:
   - Values passed to jumps, which don't fit the analysis's structure. A
     version that followed them (2026-12-02, not kept) marked 195768
-    bytes. Slices' records are no longer passed to jumps (2026-12-03),
-    but their data pointers are, so a parameter that is sliced into a
-    loop variable still escapes, as `msg` does in `Poly1305T.Hash`, by
+    bytes. A slice is passed to a jump as its parts, its data pointer
+    among them (2026-12-03), so a parameter that is sliced into a loop
+    variable still escapes, as `msg` does in `Poly1305T.Hash`, by
     `msg = msg[n:]`.
   - Objects that are never live at the same time could share a place
     in the frame. Frames larger than 2047 bytes adjust `sp`, and load
@@ -224,5 +224,6 @@ would make this repeatable on the TLS code.
     slice record: 9440 in `sha512`'s `Sum`, which appends its padding a
     byte at a time, 10528 in `x509.ParseTLVs`, and 6592 in
     `ExpandLabel`, from its appends to `info` and `hkdfExpand`'s to
-    `block`. Since 2026-12-03 it returns the slice's fields instead,
-    and allocates only the 11112 bytes of the arrays that it grows.
+    `block`. Since 2026-12-03 it returns the slice's parts instead, and
+    allocates only the arrays that it grows: 11112 bytes, or 18440 once
+    slices were stored in place, as arrays that hold slices are bigger.

@@ -70,10 +70,16 @@ func resetTypeCache() {
 }
 
 // The parts of a value of the Go type 'typ', the types of the CPS
-// values that represent it (see front.FrontEndT).  Every type has one
-// part, the type itself.
+// values that represent it (see front.FrontEndT).  A slice has three:
+// the address of its first element, its length, and its capacity (see
+// nativeSliceT).  Every other type has one part, the type itself.
 func valueParts(typ types.Type) []types.Type {
-	return []types.Type{typ}
+	slice, isSlice := typ.Underlying().(*types.Slice)
+	if !isSlice {
+		return []types.Type{typ}
+	}
+	intType := types.Typ[types.Int]
+	return []types.Type{types.NewPointer(slice.Elem()), intType, intType}
 }
 
 func convertType(goType types.Type) nativeTypeT {
@@ -174,28 +180,23 @@ func convertFields(goStruct *types.Struct) []structFieldT {
 
 // Aggregates (arrays and structs) are referred to by pointers to their
 // data, and are stored in place in other aggregates.  Slices and
-// strings are not aggregates: their values are pointers to their
-// records, which are stored like any other pointer (see nativeSliceT
-// and nativeStringT).
+// strings are not aggregates: a slice is its parts, which are stored in
+// place (see nativeSliceT), and a string is a pointer to its record,
+// which is stored like any other pointer (see nativeStringT).
 func isAggregate(typ nativeTypeT) bool {
 	kind := typ.kind()
 	return kind == arrayType || kind == structType
 }
 
-// Whether a value of type 'typ' is a pointer to a slice's or a string's
-// record.
+// Whether a value of type 'typ' is a pointer to a string's record.
 func isRecordPointer(typ nativeTypeT) bool {
-	kind := typ.kind()
-	return kind == sliceType || kind == stringType
+	return typ.kind() == stringType
 }
 
 // The size of the heap object that 'new' makes for a value of type
-// 'typ': an aggregate's data, or a slice's or a string's record.
+// 'typ': an aggregate's data, or a string's record.
 func objectSize(typ nativeTypeT) int {
-	switch typ.kind() {
-	case sliceType:
-		return sliceRecordSize
-	case stringType:
+	if typ.kind() == stringType {
 		return stringRecordSize
 	}
 	return typ.sizeBytes()
@@ -309,7 +310,7 @@ func (array *nativeArrayT) String() string {
 	return fmt.Sprintf("array(%s, %d)", array.contents, array.length)
 }
 
-// A slice is a record of three words that refers to part of an
+// A slice is three values, its parts, which refer to part of an
 // underlying array of its contents:
 //   - data: a pointer to the slice's first element in the array.
 //   - length: the number of elements in the slice, which are the ones
@@ -319,11 +320,11 @@ func (array *nativeArrayT) String() string {
 //     array.  length <= capacity, and slicing can extend a slice up to
 //     its capacity, as s[low:high:max] needs high <= max <= capacity.
 //
-// Slices can share an array: s[low:high] is a new record whose data is
-// s's data plus 'low' elements, whose length is high - low, and whose
-// capacity is s's capacity minus 'low', referring to the same array.
-// The array is only reached through slices and pointers into it; it has
-// no record of its own length.
+// Slices can share an array: s[low:high]'s data is s's data plus 'low'
+// elements, its length is high - low, and its capacity is s's capacity
+// minus 'low', referring to the same array.  The array is only reached
+// through slices and pointers into it; it has no record of its own
+// length.
 //
 // A slice whose capacity is zero, such as a[len(a):], has a data
 // pointer just past the end of the array, which may be the header of
@@ -334,25 +335,23 @@ func (array *nativeArrayT) String() string {
 // nothing points to an object's header, so such a pointer is taken as
 // belonging to its array (see objectStart in runtime/collector.go).
 //
-// A slice's value is a pointer to its record, and a record is never
-// changed once it is made.  Slicing, append, and the rest make new
-// records, and a variable, field, or element of a slice type holds a
-// pointer to one, which assigning to it replaces.  A slice is therefore
-// not an aggregate: it is stored, passed, and returned like a pointer,
-// and is never copied, as nothing can change it.  sizeBytes is the size
-// of the pointer, and sliceRecordSize that of the record.  A slice that
-// the code makes, and whose fields are only read, has no record (see
-// makeSlicePrimopT).
+// The front end represents a slice by its parts (see valueParts): a
+// variable of a slice type is three variables, a procedure has three
+// parameters for a slice parameter, and a primop has three inputs for a
+// slice input and three outputs for a slice output.  In memory, as a
+// field, an element, a package variable, or the cell of a variable whose
+// address is taken, a slice's parts are stored in place, one after
+// another, which is the size that sizeBytes gives.  A slice is therefore
+// not an aggregate: assigning one copies its three parts.
 //
-// A nil slice is a null pointer.  The code that reads a slice's record
-// treats a null pointer as a record of zeros (see loadRecordField).
-// Slicing a nil slice gives a record whose data pointer is null, which
-// is also nil, as 's == nil' compares the data pointer.
+// A nil slice's data pointer is null, and its length and capacity are
+// zero.  Slicing a nil slice gives a slice whose data pointer is null,
+// which is also nil, as 's == nil' compares the data pointer.
 type nativeSliceT struct {
 	contents nativeTypeT
 }
 
-// The offsets of a slice's fields.
+// The offsets of a slice's parts in memory.
 const (
 	sliceData     = 0
 	sliceLength   = 8
@@ -360,7 +359,7 @@ const (
 )
 
 func (slice *nativeSliceT) kind() nativeTypeKindT  { return sliceType }
-func (slice *nativeSliceT) sizeBytes() int         { return 8 }
+func (slice *nativeSliceT) sizeBytes() int         { return 24 }
 func (slice *nativeSliceT) Underlying() types.Type { return slice }
 func (slice *nativeSliceT) String() string {
 	return fmt.Sprintf("slice(%s)", slice.contents)

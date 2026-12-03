@@ -23,28 +23,29 @@ import (
 // words is listed.
 //
 // The words listed are those that can hold the address of a heap
-// object: pointers, procedure values (pointers to closures), slices and
-// strings (pointers to their records), and the data pointers of slice
-// and string records.  Code addresses, such as a closure's first word,
+// object: pointers, procedure values (pointers to closures), strings
+// (pointers to their records), the data pointers of string records, and
+// those of slices, which are stored in place, as their data pointers,
+// lengths, and capacities.  Code addresses, such as a closure's first word,
 // are not listed, as they never point into the heap.
 
 // The descriptor of a heap object of the type 'typ', which is not a
 // made array.  An array's elements are its elements; anything else is
-// one element.  The object for a slice or a string is its record, whose
-// data pointer is the only pointer.
+// one element.  The object for a string is its record, whose data
+// pointer is the only pointer.
 func objectDescriptor(typ nativeTypeT) []byte {
 	switch typ := typ.(type) {
 	case *nativeArrayT:
 		return descriptorBytes(typ.contents.sizeBytes(), typ.length, pointerOffsets(typ.contents))
-	case *nativeSliceT, *nativeStringT:
+	case *nativeStringT:
 		return descriptorBytes(objectSize(typ), 1, []int{sliceData})
 	}
 	return descriptorBytes(typ.sizeBytes(), 1, pointerOffsets(typ))
 }
 
 // The descriptor of a package variable of type 'typ', which is that of
-// a heap object of the type, except that a slice or string variable
-// holds a pointer to the record, not the record.
+// a heap object of the type, except that a string variable holds a
+// pointer to the record, not the record.
 func variableDescriptor(typ nativeTypeT) []byte {
 	if isRecordPointer(typ) {
 		return descriptorBytes(typ.sizeBytes(), 1, pointerOffsets(typ))
@@ -58,14 +59,14 @@ func madeArrayDescriptor(elem nativeTypeT) []byte {
 }
 
 // The descriptor of a cell holding a value of type 'contents', which is
-// never an aggregate.
+// never an aggregate (see cellSize).
 func cellDescriptor(contents nativeTypeT) []byte {
-	return descriptorBytes(cellSize, 1, pointerOffsets(contents))
+	return descriptorBytes(cellSize(contents), 1, pointerOffsets(contents))
 }
 
 // The descriptor of a method value's closure, {entry, receiver}.  The
 // receiver is a heap address if it is a pointer, a procedure value, a
-// slice or a string, or an aggregate, whose value is its address.
+// string, or an aggregate, whose value is its address.
 func methodValueDescriptor(receiver nativeTypeT) []byte {
 	offsets := []int{}
 	if isAddress(receiver) {

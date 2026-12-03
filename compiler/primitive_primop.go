@@ -103,31 +103,33 @@ func (primop *threadPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {
 
 // SysRead(fd, buffer) and SysWrite(fd, buffer) are the read (63) and
 // write (64) system calls, with the file descriptor in a0, the
-// buffer's data in a1 and its length in a2, and the result in a0.
+// buffer's data in a1 and its length in a2, and the result in a0.  The
+// buffer is given as its parts, and the simplifier drops its capacity.
 type sysReadWritePrimopT struct {
 	name   string
 	number int
 }
 
-func (primop *sysReadWritePrimopT) Name() string                 { return primop.name }
-func (primop *sysReadWritePrimopT) SideEffects() bool            { return true }
-func (primop *sysReadWritePrimopT) Simplify(call *cps.CallNodeT) { cps.DefaultSimplify(call) }
+func (primop *sysReadWritePrimopT) Name() string      { return primop.name }
+func (primop *sysReadWritePrimopT) SideEffects() bool { return true }
+func (primop *sysReadWritePrimopT) Simplify(call *cps.CallNodeT) {
+	if len(call.Inputs) == 4 {
+		dropInput(call, 3)
+		return
+	}
+	cps.DefaultSimplify(call)
+}
 func (primop *sysReadWritePrimopT) InputKept(call *cps.CallNodeT, i int) bool {
 	return false
 }
 func (primop *sysReadWritePrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
-	// The register allocator does not allow fixed and non-fixed inputs
-	// in one call, so the slice is in a1 too.
-	return uses(argSpec(0, cps.EarlyRegUse), argSpec(1, cps.EarlyRegUse)), uses(argSpec(0, cps.LateRegUse))
+	inputs := uses(argSpec(0, cps.EarlyRegUse), argSpec(1, cps.EarlyRegUse), argSpec(2, cps.EarlyRegUse))
+	return inputs, uses(argSpec(0, cps.LateRegUse))
 }
 func (primop *sysReadWritePrimopT) ClobberedRegisters(call *cps.CallNodeT) []cps.RegisterT {
 	return []cps.RegisterT{reg(10), reg(11), reg(12), rArg7}
 }
 func (primop *sysReadWritePrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {
-	// The slice is in a1, which gets its data, so it is moved first.
-	insts.addImm(reg(11), rTemp, 0)
-	insts.loadRecordField(rTemp, sliceData, reg(11))
-	insts.loadRecordField(rTemp, sliceLength, reg(12))
 	insts.loadImmediate(primop.number, rArg7)
 	insts.iFormat(0, r0, 0, r0, 0x73) // ecall
 }

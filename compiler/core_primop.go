@@ -226,9 +226,19 @@ type cellSetPrimopT struct{ cps.CellSetPrimopT }
 type pointerRefPrimopT struct{ cps.PointerRefPrimopT }
 type pointerSetPrimopT struct{ cps.PointerSetPrimopT }
 
-// A cell is a single 64-bit word allocated in the heap, with a header
-// (see library.go).
-const cellSize = 8
+// A cell is allocated in the heap, with a header (see library.go), and
+// holds a 64-bit word, or, for a variable whose address is taken and
+// whose type has several parts, such as a slice, all of the parts (see
+// valueParts).  This is the size of a cell holding a value of type
+// 'contents'.
+func cellSize(contents nativeTypeT) int {
+	return max(8, (contents.sizeBytes()+7)&^7)
+}
+
+// The type of the value that the cell made by 'call' holds.
+func cellContents(call *cps.CallNodeT) nativeTypeT {
+	return call.Outputs[0].Type.(*nativePointerT).contents
+}
 
 // The cell is allocated by the allocateObject routine, and is in a0.
 func (primop *makeCellPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
@@ -236,29 +246,83 @@ func (primop *makeCellPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, reg
 }
 
 func (primop *makeCellPrimopT) ClobberedRegisters(call *cps.CallNodeT) []cps.RegisterT {
-	return allocateObjectClobbers(cellSize)
+	return allocateObjectClobbers(cellSize(cellContents(call)))
 }
 
 func (primop *makeCellPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {
-	contents := call.Outputs[0].Type.(*nativePointerT).contents
-	insts.allocateObject(cellSize, cellDescriptor(contents))
+	contents := cellContents(call)
+	insts.allocateObject(cellSize(contents), cellDescriptor(contents))
 }
 
+// The offsets in memory of the parts of a value that has several, a
+// slice's data pointer, length, and capacity (see valueParts).
+var partOffsets = []int{sliceData, sliceLength, sliceCapacity}
+
+// The register usage of the outputs of a call that loads a value's parts
+// through a pointer, which is needed until the last part is loaded.
+func partOutputUses(call *cps.CallNodeT) regUsesT {
+	if len(call.Outputs) == 1 {
+		return uses(intOut)
+	}
+	outputs := make(regUsesT, len(call.Outputs))
+	for i := range outputs {
+		outputs[i] = intEarlyOut
+	}
+	return outputs
+}
+
+// The register usage of the inputs of a call that stores a value's
+// parts through the pointer that is its first input.
+func partInputUses(call *cps.CallNodeT) regUsesT {
+	inputs := make(regUsesT, len(call.Inputs))
+	for i := range inputs {
+		inputs[i] = intIn
+	}
+	return inputs
+}
+
+// Loads the parts of a value that has several, from where 'pointer'
+// points, into 'outputs'.
+func (insts *riscvInstsT) loadParts(pointer any, outputs []*cps.VariableT) {
+	for i, output := range outputs {
+		insts.load(pointer, partOffsets[i], output)
+	}
+}
+
+// Stores the parts of a value that has several, 'values', where
+// 'pointer' points.
+func (insts *riscvInstsT) storeParts(values []cps.NodeT, pointer any) {
+	for i, value := range values {
+		insts.store(value, pointer, partOffsets[i])
+	}
+}
+
+// cellRef(cell) has an output for each part of the cell's value.
 func (primop *cellRefPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
-	return uses(intIn), uses(intOut)
+	return uses(intIn), partOutputUses(call)
 }
 func (primop *cellRefPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {
-	generateDeref(insts, call)
+	if len(call.Outputs) == 1 {
+		generateDeref(insts, call)
+	} else {
+		insts.loadParts(call.Inputs[0], call.Outputs)
+	}
 }
 
+// pointerRef(pointer) has an output for each part of the value.
 func (primop *pointerRefPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
-	return uses(intIn), uses(intOut)
+	return uses(intIn), partOutputUses(call)
 }
 
 // The load is the size of the value, and sign- or zero-extends it.
 // A cell holds a 64-bit word, which is fine, as the low bytes of an
-// extended value are the value.
+// extended value are the value.  The parts of a value that has several
+// are words.
 func (primop *pointerRefPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {
+	if 1 < len(call.Outputs) {
+		insts.loadParts(call.Inputs[0], call.Outputs)
+		return
+	}
 	typ := call.Outputs[0].Type.(nativeTypeT)
 	if isAggregate(typ) {
 		panicf("pointerRef of an aggregate, %s; the front end should use pointerToAggregate", typ)
@@ -277,18 +341,24 @@ func generateDeref(insts *riscvInstsT, call *cps.CallNodeT) {
 }
 
 func (primop *pointerSetPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
-	return uses(intIn, intIn), nil
+	return partInputUses(call), nil
 }
 
-// The value is kept, as it is stored.
+// The value's parts are kept, as they are stored.
 func (primop *pointerSetPrimopT) InputKept(call *cps.CallNodeT, i int) bool {
-	return i == 1
+	return 0 < i
 }
 
-// pointerSet(pointer, value), storing as many bytes as the pointer
-// points to.  These come from the pointer's type, not the value's, as a
-// constant value may have a larger type than the location.
+// pointerSet(pointer, value...), with an input for each part of the
+// value, storing as many bytes as the pointer points to.  These come from
+// the pointer's type, not the value's, as a constant value may have a
+// larger type than the location.  The parts of a value that has several
+// are words.
 func (primop *pointerSetPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {
+	if 2 < len(call.Inputs) {
+		insts.storeParts(call.Inputs[1:], call.Inputs[0])
+		return
+	}
 	typ := nodeType(call.Inputs[0]).(*nativePointerT).contents
 	if isAggregate(typ) {
 		panicf("pointerSet of an aggregate, %s; the front end should use copyAggregate", typ)
@@ -297,11 +367,15 @@ func (primop *pointerSetPrimopT) generate(insts *riscvInstsT, call *cps.CallNode
 	insts.storeSized(call.Inputs[1], call.Inputs[0], 0, size)
 }
 
-// cellSet(cell, value)
+// cellSet(cell, value...), with an input for each part of the value.
 func (primop *cellSetPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
-	return uses(intIn, intIn), nil
+	return partInputUses(call), nil
 }
 func (primop *cellSetPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {
+	if 2 < len(call.Inputs) {
+		insts.storeParts(call.Inputs[1:], call.Inputs[0])
+		return
+	}
 	insts.store(call.Inputs[1], call.Inputs[0], 0)
 }
 

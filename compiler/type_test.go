@@ -76,10 +76,10 @@ func TestStructLayout(t *testing.T) {
 		{"slice and pointer",
 			testStruct(
 				testField("a", testBool),
-				testField("b", types.NewSlice(testInt8)),
+				testField("b", types.NewSlice(testInt8)), // its three parts, in place
 				testField("c", types.NewPointer(testInt16)),
 				testField("d", testBool)),
-			[]int{0, 8, 16, 24}, 32, 8},
+			[]int{0, 8, 32, 40}, 48, 8},
 		{"empty", testStruct(), []int{}, 0, 1},
 		{"empty last field",
 			testStruct(testField("x", types.Typ[types.Int64]), testField("z", testStruct())),

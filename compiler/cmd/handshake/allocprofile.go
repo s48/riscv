@@ -134,19 +134,14 @@ func (profiler *profilerT) endEvent() {
 }
 
 // The kind of an object that allocateObject makes, from its descriptor:
-// slice and string records are told apart from other objects, which
-// include aggregate locals, copies, new and closures.
+// string records are told apart from other objects, which include
+// aggregate locals, copies, new and closures.  Slices have no records.
 func objectKind(cpu *emulator.CpuT, descriptor uint64) string {
 	elemSize := cpu.ReadDoubleWord(descriptor)
 	count := cpu.ReadDoubleWord(descriptor + 8)
 	pointers := cpu.ReadDoubleWord(descriptor + 16)
-	if count == 1 && pointers == 1 && cpu.ReadDoubleWord(descriptor+24) == 0 {
-		switch elemSize {
-		case 24:
-			return "slice record"
-		case 16:
-			return "string record"
-		}
+	if count == 1 && pointers == 1 && cpu.ReadDoubleWord(descriptor+24) == 0 && elemSize == 16 {
+		return "string record"
 	}
 	return "other object"
 }

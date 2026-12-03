@@ -516,9 +516,6 @@ func generateAppend(insts *riscvInstsT, spread bool) {
 	insts.iFormat(0, rReturn, 0, r0, 0x67) // jalr zero, 0(ra)
 }
 
-// The size of a slice's record, in bytes.
-const sliceRecordSize = 24
-
 // The size of a string's record, in bytes.
 const stringRecordSize = 16
 
@@ -578,23 +575,24 @@ func generateConcatStrings(insts *riscvInstsT) {
 	insts.iFormat(0, rReturn, 0, r0, 0x67) // jalr zero, 0(ra)
 }
 
-// The sliceToArray routine returns a new array with the first a1
-// elements of the slice in a0, a2 bytes in all, and traps if the slice
-// has fewer than a1 elements.  The slice may be nil (null).  a3 is the
-// descriptor of the array.  The array is left in a0.  It changes ra and
-// a0-a7.
+// The sliceToArray routine returns a new array with the first a2
+// elements of the slice whose data pointer is in a0 and whose length is
+// in a1, a3 bytes in all, and traps if the slice has fewer than a2
+// elements.  a4 is the descriptor of the array.  The array is left in
+// a0.  It changes ra and a0-a7.
 func sliceToArrayClobbers() []cps.RegisterT {
 	return []cps.RegisterT{rReturn, reg(10), reg(11), reg(12), reg(13), reg(14), reg(15), reg(16), reg(17)}
 }
 
 func generateSliceToArray(insts *riscvInstsT) {
-	slice, count, byteCount, descriptor := reg(10), reg(11), reg(12), reg(13)
-	length, sourceData, copyCount, dest := reg(14), reg(15), reg(16), reg(17)
-	insts.loadRecordField(slice, sliceLength, length)
+	data, length, count, byteCount, descriptor := reg(10), reg(11), reg(12), reg(13), reg(14)
+	sourceData, copyCount, dest := reg(15), reg(16), reg(17)
 	trap := &riscvInstsT{}
 	trap.trap()
 	insts.skipIf(7, length, count, trap) // bgeu: the slice is long enough
-	insts.loadRecordField(slice, sliceData, sourceData)
+	// Allocation changes a0-a3, so the data pointer and the size are
+	// moved first.
+	insts.addImm(data, sourceData, 0)
 	insts.addImm(byteCount, copyCount, 0)
 	// An array of size zero is the zero-size object.
 	empty := &riscvInstsT{}
