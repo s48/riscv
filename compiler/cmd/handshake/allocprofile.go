@@ -26,8 +26,8 @@ import (
 // found from the return address.
 
 // The routines that allocate, and the kind of allocation each makes.
-// allocateObject's are divided further by their descriptors (see
-// objectKind).
+// allocateObject makes aggregate locals, copies, new's objects, cells,
+// and closures.
 var allocatingRoutines = map[string]string{
 	"allocateObject": "object",
 	"allocateArray":  "made array",
@@ -81,7 +81,7 @@ func newProfiler(cpu *emulator.CpuT, file string) (*profilerT, error) {
 		}
 		kind, allocates := allocatingRoutines[name]
 		if allocates {
-			cpu.Hooks[symbol.Value] = func(cpu *emulator.CpuT) { profiler.enterRoutine(cpu, name, kind) }
+			cpu.Hooks[symbol.Value] = func(cpu *emulator.CpuT) { profiler.enterRoutine(cpu, kind) }
 		} else if name == "Collect" {
 			cpu.Hooks[symbol.Value] = profiler.enterCollector
 		}
@@ -105,11 +105,8 @@ func (profiler *profilerT) settle(cpu *emulator.CpuT) {
 	}
 }
 
-func (profiler *profilerT) enterRoutine(cpu *emulator.CpuT, routine string, kind string) {
+func (profiler *profilerT) enterRoutine(cpu *emulator.CpuT, kind string) {
 	profiler.settle(cpu)
-	if routine == "allocateObject" {
-		kind = objectKind(cpu, cpu.Registers[emulator.Arg1])
-	}
 	caller := cpu.Registers[1] // ra
 	profiler.pending = true
 	profiler.pendingKey = [2]string{profiler.function(caller), kind}
@@ -131,19 +128,6 @@ func (profiler *profilerT) endEvent() {
 		profiler.largestNumber = profiler.events
 	}
 	profiler.event = allocationsT{}
-}
-
-// The kind of an object that allocateObject makes, from its descriptor:
-// string records are told apart from other objects, which include
-// aggregate locals, copies, new and closures.  Slices have no records.
-func objectKind(cpu *emulator.CpuT, descriptor uint64) string {
-	elemSize := cpu.ReadDoubleWord(descriptor)
-	count := cpu.ReadDoubleWord(descriptor + 8)
-	pointers := cpu.ReadDoubleWord(descriptor + 16)
-	if count == 1 && pointers == 1 && cpu.ReadDoubleWord(descriptor+24) == 0 && elemSize == 16 {
-		return "string record"
-	}
-	return "other object"
 }
 
 // The name of the function containing 'address', without its package's

@@ -72,14 +72,20 @@ func resetTypeCache() {
 // The parts of a value of the Go type 'typ', the types of the CPS
 // values that represent it (see front.FrontEndT).  A slice has three:
 // the address of its first element, its length, and its capacity (see
-// nativeSliceT).  Every other type has one part, the type itself.
+// nativeSliceT).  A string has two: the address of its first byte and
+// its length (see nativeStringT).  Every other type has one part, the
+// type itself.
 func valueParts(typ types.Type) []types.Type {
-	slice, isSlice := typ.Underlying().(*types.Slice)
-	if !isSlice {
-		return []types.Type{typ}
-	}
 	intType := types.Typ[types.Int]
-	return []types.Type{types.NewPointer(slice.Elem()), intType, intType}
+	switch underlying := typ.Underlying().(type) {
+	case *types.Slice:
+		return []types.Type{types.NewPointer(underlying.Elem()), intType, intType}
+	case *types.Basic:
+		if underlying.Info()&types.IsString != 0 {
+			return []types.Type{types.NewPointer(types.Typ[types.Byte]), intType}
+		}
+	}
+	return []types.Type{typ}
 }
 
 func convertType(goType types.Type) nativeTypeT {
@@ -180,26 +186,11 @@ func convertFields(goStruct *types.Struct) []structFieldT {
 
 // Aggregates (arrays and structs) are referred to by pointers to their
 // data, and are stored in place in other aggregates.  Slices and
-// strings are not aggregates: a slice is its parts, which are stored in
-// place (see nativeSliceT), and a string is a pointer to its record,
-// which is stored like any other pointer (see nativeStringT).
+// strings are not aggregates: each is its parts, which are stored in
+// place (see nativeSliceT and nativeStringT).
 func isAggregate(typ nativeTypeT) bool {
 	kind := typ.kind()
 	return kind == arrayType || kind == structType
-}
-
-// Whether a value of type 'typ' is a pointer to a string's record.
-func isRecordPointer(typ nativeTypeT) bool {
-	return typ.kind() == stringType
-}
-
-// The size of the heap object that 'new' makes for a value of type
-// 'typ': an aggregate's data, or a string's record.
-func objectSize(typ nativeTypeT) int {
-	if typ.kind() == stringType {
-		return stringRecordSize
-	}
-	return typ.sizeBytes()
 }
 
 // The alignment of a value's data.
@@ -365,27 +356,25 @@ func (slice *nativeSliceT) String() string {
 	return fmt.Sprintf("slice(%s)", slice.contents)
 }
 
-// A string's value is a pointer to its record, of a pointer to its
-// bytes and its length, which are at the same offsets as a slice's data
-// pointer and length, so that len, indexing, and slicing work the same
-// way for both.  As for a slice (see nativeSliceT), the record is never
-// changed once made, and a variable, field or element of a string type
-// holds the pointer, which assigning to it replaces, so strings are
-// never copied.  A string's bytes are never changed either, so they can
-// be shared, as they are by slicing, and a literal's bytes and record
-// are static data (see loadStringAddress).
+// A string is represented by its parts, the address of its first byte
+// and its length, as a slice is (see nativeSliceT), but with no
+// capacity.  In memory the parts are stored in place, at the same
+// offsets as a slice's data pointer and length.  A string's bytes are
+// never changed, so they can be shared, as they are by slicing and by
+// assigning a string, and a literal's bytes are static data (see
+// loadStringAddress).
 //
-// The zero value is "", which the code makes as the literal "", whose
-// record is static data (see defaultValuePrimopT).  A string location
-// that is zero in memory, such as a new struct's field, is a null
-// pointer, which is also "", as the code that reads a record treats a
-// null pointer as a record of zeros (see loadRecordField).
+// The zero value is "", whose data pointer is null and whose length is
+// zero, as a string location that is zero in memory, such as a new
+// struct's field, is.  Another empty string, such as s[len(s):], may
+// have a data pointer that is not null, which does not matter, as
+// nothing but the length tells whether a string is empty.
 type nativeStringT struct{}
 
 var theStringType = &nativeStringT{}
 
 func (str *nativeStringT) kind() nativeTypeKindT  { return stringType }
-func (str *nativeStringT) sizeBytes() int         { return 8 }
+func (str *nativeStringT) sizeBytes() int         { return 16 }
 func (str *nativeStringT) Underlying() types.Type { return str }
 func (str *nativeStringT) String() string         { return "string" }
 

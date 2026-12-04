@@ -16,8 +16,7 @@ import (
 
 // Primops for aggregates (arrays and structs): making them, indexing
 // them, copying them, and making composite literals, which include
-// slice literals.  'new' and the literal primops also make slices' and
-// strings' records.  The primops for slices and strings are in
+// slice literals.  The primops for slices and strings are in
 // slice_primop.go.
 
 func init() {
@@ -36,9 +35,7 @@ func init() {
 
 type arrayIndexPrimopT struct{}
 
-func (primop *arrayIndexPrimopT) Name() string                 { return "arrayIndex" }
-func (primop *arrayIndexPrimopT) SideEffects() bool            { return false }
-func (primop *arrayIndexPrimopT) Simplify(call *cps.CallNodeT) { cps.DefaultSimplify(call) }
+func (primop *arrayIndexPrimopT) Name() string { return "arrayIndex" }
 func (primop *arrayIndexPrimopT) PointerIntoInput(call *cps.CallNodeT, i int) bool {
 	return i == 0
 }
@@ -82,9 +79,7 @@ func (insts *riscvInstsT) addScaledIndex(base any, index any, elementSize int, o
 
 type fieldPointerPrimopT struct{}
 
-func (primop *fieldPointerPrimopT) Name() string                 { return "fieldPointer" }
-func (primop *fieldPointerPrimopT) SideEffects() bool            { return false }
-func (primop *fieldPointerPrimopT) Simplify(call *cps.CallNodeT) { cps.DefaultSimplify(call) }
+func (primop *fieldPointerPrimopT) Name() string { return "fieldPointer" }
 func (primop *fieldPointerPrimopT) PointerIntoInput(call *cps.CallNodeT, i int) bool {
 	return i == 0
 }
@@ -106,9 +101,7 @@ func (primop *fieldPointerPrimopT) generate(insts *riscvInstsT, call *cps.CallNo
 
 type aggregatePartPrimopT struct{}
 
-func (primop *aggregatePartPrimopT) Name() string                 { return "aggregatePart" }
-func (primop *aggregatePartPrimopT) SideEffects() bool            { return false }
-func (primop *aggregatePartPrimopT) Simplify(call *cps.CallNodeT) { cps.DefaultSimplify(call) }
+func (primop *aggregatePartPrimopT) Name() string { return "aggregatePart" }
 func (primop *aggregatePartPrimopT) PointerIntoInput(call *cps.CallNodeT, i int) bool {
 	return i == 0
 }
@@ -140,9 +133,7 @@ func (insts *riscvInstsT) addOffset(base any, offset int, out any) {
 
 type newPrimopT struct{}
 
-func (primop *newPrimopT) Name() string                 { return "new" }
-func (primop *newPrimopT) SideEffects() bool            { return false }
-func (primop *newPrimopT) Simplify(call *cps.CallNodeT) { cps.DefaultSimplify(call) }
+func (primop *newPrimopT) Name() string { return "new" }
 
 // An object on the heap is allocated by the allocateObject routine, and
 // is in a0.  One in the frame is zeroed by straight-line stores, when it
@@ -157,7 +148,7 @@ func (primop *newPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT
 
 func (primop *newPrimopT) ClobberedRegisters(call *cps.CallNodeT) []cps.RegisterT {
 	if !isFrameNew(call) {
-		return allocateObjectClobbers(objectSize(call.Outputs[0].Type.(nativeTypeT)))
+		return allocateObjectClobbers(call.Outputs[0].Type.(nativeTypeT).sizeBytes())
 	}
 	if frameNewIsInline(call) {
 		return nil
@@ -174,13 +165,13 @@ func isFrameNew(call *cps.CallNodeT) bool {
 		return false
 	}
 	output := call.Outputs[0]
-	return output.HasFlag(backend.NoEscapeFlag) && objectSize(output.Type.(nativeTypeT)) != 0
+	return output.HasFlag(backend.NoEscapeFlag) && output.Type.(nativeTypeT).sizeBytes() != 0
 }
 
 // The number of doublewords in the object that 'call', a call to 'new',
 // makes.
 func newDoublewords(call *cps.CallNodeT) int {
-	return (objectSize(call.Outputs[0].Type.(nativeTypeT)) + 7) / 8
+	return (call.Outputs[0].Type.(nativeTypeT).sizeBytes() + 7) / 8
 }
 
 // Whether the frame object that 'call' makes is zeroed by straight-line
@@ -189,17 +180,17 @@ func frameNewIsInline(call *cps.CallNodeT) bool {
 	return newDoublewords(call) <= maxInlineCopies
 }
 
-// Allocate an aggregate's data, or a slice's or a string's record.
-// Parts that are themselves aggregates are stored in place.  An object
+// Allocate an aggregate's data.  Parts that are themselves aggregates
+// are stored in place.  An object
 // in the frame is zeroed, as one on the heap starts out as zeros, and
 // copyTemplate relies on that.
 func (primop *newPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {
 	typ := call.Outputs[0].Type.(nativeTypeT)
-	if !isAggregate(typ) && !isRecordPointer(typ) {
+	if !isAggregate(typ) {
 		panicf("new of non-aggregate type %s", typ)
 	}
 	if !isFrameNew(call) {
-		insts.allocateObject(objectSize(typ), objectDescriptor(typ))
+		insts.allocateObject(typ.sizeBytes(), objectDescriptor(typ))
 		return
 	}
 	offset, found := insts.generator.frame.objects[call]
@@ -258,9 +249,7 @@ type pointerConversionPrimopT struct {
 	name string
 }
 
-func (primop *pointerConversionPrimopT) Name() string                 { return primop.name }
-func (primop *pointerConversionPrimopT) SideEffects() bool            { return false }
-func (primop *pointerConversionPrimopT) Simplify(call *cps.CallNodeT) { cps.DefaultSimplify(call) }
+func (primop *pointerConversionPrimopT) Name() string { return primop.name }
 func (primop *pointerConversionPrimopT) PointerIntoInput(call *cps.CallNodeT, i int) bool {
 	return true // the output is the input, with a different type
 }
@@ -282,9 +271,8 @@ type copyAggregatePrimopT struct{}
 // The largest number of pieces copied by straight-line code.
 const maxInlineCopies = 8
 
-func (primop *copyAggregatePrimopT) Name() string                 { return "copyAggregate" }
-func (primop *copyAggregatePrimopT) SideEffects() bool            { return true }
-func (primop *copyAggregatePrimopT) Simplify(call *cps.CallNodeT) { cps.DefaultSimplify(call) }
+func (primop *copyAggregatePrimopT) Name() string      { return "copyAggregate" }
+func (primop *copyAggregatePrimopT) SideEffects() bool { return true }
 func (primop *copyAggregatePrimopT) InputKept(call *cps.CallNodeT, i int) bool {
 	return false
 }
@@ -347,7 +335,6 @@ func (primop *copyAggregatePrimopT) generate(insts *riscvInstsT, call *cps.CallN
 type defaultValuePrimopT struct{}
 
 func (primop *defaultValuePrimopT) Name() string                 { return "defaultValue" }
-func (primop *defaultValuePrimopT) SideEffects() bool            { return false }
 func (primop *defaultValuePrimopT) Simplify(call *cps.CallNodeT) {}
 func (primop *defaultValuePrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
 	return nil, nil
@@ -367,15 +354,10 @@ func (primop *defaultValuePrimopT) ToCps(
 			call = cps.MakeCall(cps.LookupPrimop("new"), []*cps.VariableT{result})
 		} else {
 			// A bool's literal is a constant.Bool; an integer 0 would be
-			// rejected wherever the literal is used as a bool.  Likewise a
-			// string's is a constant.String, so that it is compared with
-			// other string literals as a string when they are folded.
+			// rejected wherever the literal is used as a bool.
 			var zero any = int64(0)
-			switch nativeType {
-			case theBoolType:
+			if nativeType == theBoolType {
 				zero = constant.MakeBool(false)
-			case theStringType:
-				zero = constant.MakeString("")
 			}
 			value := cps.MakeLiteral(zero, nativeType)
 			call = cps.MakeCall(cps.LookupPrimop("let"), []*cps.VariableT{result}, value)
@@ -412,7 +394,6 @@ func (primop *defaultValuePrimopT) ToCps(
 type makeLiteralPrimopT struct{}
 
 func (primop *makeLiteralPrimopT) Name() string                 { return "makeLiteral" }
-func (primop *makeLiteralPrimopT) SideEffects() bool            { return false }
 func (primop *makeLiteralPrimopT) Simplify(call *cps.CallNodeT) {}
 func (primop *makeLiteralPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
 	return nil, nil
@@ -463,7 +444,7 @@ func (primop *makeLiteralPrimopT) ToCps(
 	}
 }
 
-// Makes the aggregate, or the slice or string record, 'result', with
+// Makes the aggregate 'result', with
 // values[j] in the field at paths[j], a path of field indexes into
 // nested aggregates.  Fields that are not given are zero.
 func buildAggregate(
@@ -474,7 +455,7 @@ func buildAggregate(
 	calls *cps.CallsT) {
 
 	// Padded to a whole number of doublewords, as allocated.
-	template := make([]byte, (objectSize(typ)+7)&^7)
+	template := make([]byte, (typ.sizeBytes()+7)&^7)
 	fieldTypes := map[int]nativeTypeT{}
 	calls.BuildVarCall("new", result)
 	calls.BuildNoOutputCall("copyTemplate", result)
@@ -602,9 +583,8 @@ func putInTemplate(template []byte, offset int, typ nativeTypeT, value cps.NodeT
 // a0 and the template's address is put in a1.
 type copyTemplatePrimopT struct{}
 
-func (primop *copyTemplatePrimopT) Name() string                 { return "copyTemplate" }
-func (primop *copyTemplatePrimopT) SideEffects() bool            { return true }
-func (primop *copyTemplatePrimopT) Simplify(call *cps.CallNodeT) { cps.DefaultSimplify(call) }
+func (primop *copyTemplatePrimopT) Name() string      { return "copyTemplate" }
+func (primop *copyTemplatePrimopT) SideEffects() bool { return true }
 func (primop *copyTemplatePrimopT) InputKept(call *cps.CallNodeT, i int) bool {
 	return false
 }
@@ -695,16 +675,6 @@ func (primop *initializePrimopT) Simplify(call *cps.CallNodeT) {
 // The value is stored, and so kept if it is a pointer.
 func (primop *initializePrimopT) InputKept(call *cps.CallNodeT, i int) bool {
 	return i == 2
-}
-
-// A slice's or a string's data pointer is stored as the data of its new
-// record, which is read only by the primops that say so (see
-// backend.StoresInInputT).
-func (primop *initializePrimopT) StoredInInput(call *cps.CallNodeT, i int) int {
-	if i == 2 && isRecordPointer(nodeType(call.Inputs[0])) && valueAsInt(call.Inputs[1]) == sliceData {
-		return 0
-	}
-	return -1
 }
 
 func (primop *initializePrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {

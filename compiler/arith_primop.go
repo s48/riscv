@@ -66,11 +66,10 @@ func signedOrNot(call *cps.CallNodeT, unsigned *funct37T, signed *funct37T) *fun
 }
 
 func (primop *binopPrimopT) Name() string                 { return primop.name }
-func (primop *binopPrimopT) SideEffects() bool            { return false }
 func (primop *binopPrimopT) Simplify(call *cps.CallNodeT) { cps.SimplifyArithBinop(call) }
 func (primop *binopPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
-	if nodeType(call.Inputs[0]).kind() == stringType {
-		panicf("string concatenation is not supported")
+	if len(call.Inputs) != 2 {
+		panicf("%s of values with several parts is not supported", primop.name)
 	}
 	return uses(intIn, intIn), uses(intOut)
 }
@@ -115,8 +114,7 @@ type monopPrimopT struct {
 	token token.Token
 }
 
-func (primop *monopPrimopT) Name() string      { return primop.name }
-func (primop *monopPrimopT) SideEffects() bool { return false }
+func (primop *monopPrimopT) Name() string { return primop.name }
 func (primop *monopPrimopT) Simplify(call *cps.CallNodeT) {
 	x := call.Inputs[0]
 	if !cps.IsLiteralNode(x) {
@@ -179,8 +177,7 @@ type shiftPrimopT struct {
 	signed     *funct37T // see binopPrimopT
 }
 
-func (primop *shiftPrimopT) Name() string      { return primop.name }
-func (primop *shiftPrimopT) SideEffects() bool { return false }
+func (primop *shiftPrimopT) Name() string { return primop.name }
 func (primop *shiftPrimopT) Simplify(call *cps.CallNodeT) {
 	n := call.Inputs[0]
 	shift := call.Inputs[1]
@@ -239,8 +236,7 @@ type convertIntPrimopT struct {
 	signed   bool
 }
 
-func (primop *convertIntPrimopT) Name() string      { return primop.name }
-func (primop *convertIntPrimopT) SideEffects() bool { return false }
+func (primop *convertIntPrimopT) Name() string { return primop.name }
 
 // A literal input is converted here: it gets the output's type and is
 // wrapped to that type's range.

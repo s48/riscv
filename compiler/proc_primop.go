@@ -21,9 +21,7 @@ func init() {
 // filled in once the code for all procedures has been laid out.
 type codePointerPrimopT struct{}
 
-func (primop *codePointerPrimopT) Name() string                 { return "codePointer" }
-func (primop *codePointerPrimopT) SideEffects() bool            { return false }
-func (primop *codePointerPrimopT) Simplify(call *cps.CallNodeT) { cps.DefaultSimplify(call) }
+func (primop *codePointerPrimopT) Name() string { return "codePointer" }
 func (primop *codePointerPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
 	return nil, uses(intOut) // the procedure is not in a register
 }
@@ -77,9 +75,7 @@ const methodEntrySize = 1 // the instructions in methodEntry()
 // in the data section.  For an aggregate this is its value.
 type packageAddressPrimopT struct{}
 
-func (primop *packageAddressPrimopT) Name() string                 { return "packageAddress" }
-func (primop *packageAddressPrimopT) SideEffects() bool            { return false }
-func (primop *packageAddressPrimopT) Simplify(call *cps.CallNodeT) { cps.DefaultSimplify(call) }
+func (primop *packageAddressPrimopT) Name() string { return "packageAddress" }
 func (primop *packageAddressPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
 	return nil, uses(intOut) // the variable is not in a register
 }

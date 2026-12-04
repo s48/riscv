@@ -138,7 +138,7 @@ func frameObjects(proc *cps.CallNodeT, start int) (map[*cps.CallNodeT]int, int) 
 	find = func(call *cps.CallNodeT) {
 		if isFrameNew(call) {
 			objects[call] = start + size
-			size += (objectSize(call.Outputs[0].Type.(nativeTypeT)) + 7) &^ 7
+			size += (call.Outputs[0].Type.(nativeTypeT).sizeBytes() + 7) &^ 7
 		}
 		for _, input := range call.Inputs {
 			if cps.IsJumpLambdaNode(input) {
@@ -378,8 +378,8 @@ func (insts *riscvInstsT) loadDescriptorAddress(descriptor []byte, dest any) {
 	insts.generator.descriptors = append(insts.generator.descriptors, descriptor)
 }
 
-// Load the address of the record of the string literal 'value', which
-// is in the data section, with its bytes.
+// Load the address of the bytes of the string literal 'value', which
+// are in the data section.
 func (insts *riscvInstsT) loadStringAddress(value string, dest any) {
 	insts.addressLoad(dest, &fixupT{kind: stringAddress, stringValue: value})
 	insts.generator.strings = append(insts.generator.strings, value)

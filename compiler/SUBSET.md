@@ -73,10 +73,11 @@ Five do not, and they are the most important to know about (see
   it uses when run natively, and `stdBinaryShort` checks that a short
   buffer traps.
 - The `print` builtin prints one integer (bools print as 0/1).
-  Printing a string prints its address. *(probe)* Otherwise, programs
-  read and write files with the primitives `SysRead` and `SysWrite`,
-  the read (63) and write (64) system calls, which the emulator
-  connects to the files that whatever runs it sets up (`CpuT.Files`).
+  Printing a string or a slice prints its data pointer. *(probe)*
+  Otherwise, programs read and write files with the primitives
+  `SysRead` and `SysWrite`, the read (63) and write (64) system calls,
+  which the emulator connects to the files that whatever runs it sets
+  up (`CpuT.Files`).
 - The heap's two spaces are 64 KB each by default. The compiler's
   `-heapspace` flag sets their size, in multiples of 64 KB, up to the
   emulator's 1 MB.
@@ -110,16 +111,16 @@ copies the data, so Go's value semantics hold: an array passed by value
 is not changed by the callee. *(probe)* A slice is three values, its
 data pointer, length and capacity: a slice variable is three variables,
 and a slice is passed and returned as three values. In memory, as a
-field, an element or a package variable, the three are stored in
-place, and a local slice whose address is taken is one cell holding
-all three. Assigning a slice copies its three values. A nil slice's
-data pointer is null, and its length and capacity are zero. A string's
-value is a pointer to a `{data, len}` record, which is never changed
-once made: slicing, `+` and the rest make new records, and assigning to
-a string replaces the pointer, so strings are never copied. The zero
-value of a string is the literal `""`, but a string in memory that has
-never been set, such as a new struct's field, is a null pointer, which
-is also `""`.
+field, an element or a package variable, the three are stored in place,
+and a local slice whose address is taken is one cell holding all three.
+Assigning a slice copies its three values. A nil slice's data pointer
+is null, and its length and capacity are zero. A string is two values,
+its data pointer and length, which are passed, returned, stored and
+copied in the same way. Its bytes are never changed, so slicing and
+assigning a string share them, and a literal's bytes are static data.
+The zero value of a string, `""`, has a null data pointer and a length
+of zero, as does a string in memory that has never been set, such as a
+new struct's field.
 
 ## Declarations
 
@@ -148,6 +149,10 @@ is also `""`.
   - Pointer-receiver methods on non-aggregate named types, such as
     `func (c *colorT) bump()` ("pointer methods of non-struct types
     are not supported"). *(probe)*
+  - Method values (`x.m`) whose receiver is a string or a slice, of a
+    named type such as `type nameT string` ("method values of strings
+    and slices are not supported"). Calling such a method works.
+    *(probe)*
   - **Variadic functions** called with separate arguments fail ("wrong
     number of inputs"). Passing a slice with `f(s...)` works, because
     it is an ordinary slice argument. *(probe)*
@@ -292,14 +297,13 @@ pointer dereference. An example is `if a || x.isZero()`. The test is
   collector (see `GC_DESIGN.md`). Each module also has a table of its
   package variables that can hold heap addresses, the collector's
   roots.
-- The heap has two 64 KB spaces, and allocation bumps a pointer in
-  the current one. Running out traps (`heapOverflow`). Every aggregate
-  (array, struct), string record and closure, and every array that
-  `make`, `append` or `[]byte(s)` makes, is heap-allocated, except
-  string literals' records, which are static,
-  and the objects that the escape analysis finds can't outlive the
-  procedure that makes them, which are in its frame (`backend/escape.go`
-  in transform, and `frameT` in `assembler.go`).
+- The heap has two 64 KB spaces, and allocation bumps a pointer in the
+  current one. Running out traps (`heapOverflow`). Every aggregate
+  (array, struct) and closure, and every array that `make`, `append`,
+  `[]byte(s)`, `string(b)` or `+` on strings makes, is heap-allocated,
+  except the objects that the escape analysis finds can't outlive the
+  procedure that makes them, which are in its frame
+  (`backend/escape.go` in transform, and `frameT` in `assembler.go`).
 - The garbage collector, `runtime.Collect()`, is a two-space copying
   collector written in Go (`runtime/collector.go`), much simpler than
   Go's. A program calls it as an ordinary procedure. Its only roots

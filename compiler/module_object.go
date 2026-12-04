@@ -71,8 +71,8 @@ type objectProcT struct {
 // A package variable: its symbol, its name, for the listing, whether
 // it is exported, its size and starting value, and, if it is one of the
 // garbage collector's roots, the descriptor of its type.  A variable
-// that starts with a string points to the record of a string literal,
-// which link adds to the data and fills in.
+// that starts with a string has the address of a string literal's
+// bytes, which link adds to the data and fills in, and its length.
 type objectVarT struct {
 	symbol string
 	name   string
@@ -117,7 +117,7 @@ const (
 	// module or another.
 	symbolAddress
 	// An auipc and an addi that load the address of the template 'data',
-	// of the heap object descriptor 'data', or of the record of the string
+	// of the heap object descriptor 'data', or of the bytes of the string
 	// literal 'stringValue'.
 	templateAddress
 	descriptorAddress

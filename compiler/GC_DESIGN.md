@@ -39,11 +39,13 @@ These are the facts the design depends on.
   pointer is null (2026-12-03; from 2026-12-02 a slice's value was the
   address of a record of the three, and before that a slice was an
   aggregate, stored in place).
-- A string's value is the address of its record, which is never
-  changed once made. A variable, field or element of a string type
-  holds that address, like a pointer. A string that has never been set
-  is a null pointer (2026-12-02; strings were aggregates, stored in
-  place, before).
+- A string is two values, the address of its first byte and its length,
+  which a variable, field or element of a string type holds in place,
+  like a slice's first two. A string that has never been set has a null
+  data pointer and a length of zero (2026-12-03; from 2026-12-02 a
+  string's value was the address of a record of the two, which was
+  never changed once made, and before that strings were aggregates,
+  stored in place).
 - Aggregates nested in arrays and structs are stored in place, so an
   aggregate part's value is an address inside its containing object.
 - Objects have no headers. Allocation bumps `thread.heapPointer`
@@ -57,14 +59,14 @@ These are the facts the design depends on.
     scanned, and no object that the collector can reach points into
     one;
   - `makeCell`: cells for local variables that are captured and
-    assigned, or whose addresses are taken: 8 bytes, or 24 for a
-    slice;
+    assigned, or whose addresses are taken: 8 bytes, 16 for a
+    string, or 24 for a slice;
   - `methodValue`: a 16-byte `{entry, receiver}` closure;
   - `make`: the array behind a slice, whose size is known only at run
     time.
 - Pointers that are not into the heap:
-  - string literals' records and bytes, templates, and package
-    variables, all in `.data`;
+  - string literals' bytes, templates, and package variables, all in
+    `.data`;
   - code addresses, including the first word of every closure;
   - the zero-size object in the thread object.
 - Values cross calls in callee-saved registers or in frame slots
@@ -127,12 +129,12 @@ elements, one after another, rounded up to 8 bytes.
   layout and a count, so `[1000]T` does not list a thousand offsets.
   Arrays nested inside other types are expanded: each of their pointer
   words is listed.
-- **Pointer words** are pointers, strings (pointers to their records),
-  the data pointers in strings' records and of slices, which are a
-  slice's first word, procedure values (pointers to closures), and
-  captured references to cells or aggregates. A method value's receiver
-  is one when it is an address. Code addresses are not listed: they are
-  outside the heap, and the collector would skip them anyway.
+- **Pointer words** are pointers, the data pointers of slices and
+  strings, which are their first words, procedure values (pointers to
+  closures), and captured references to cells or aggregates. A method
+  value's receiver is one when it is an address. Code addresses are not
+  listed: they are outside the heap, and the collector would skip them
+  anyway.
 - Each module writes the descriptors it uses into a `.rodata` section.
   (You had no preference between `.rodata` and `.text`.) `.rodata`
   keeps data out of the code, so `objdump` doesn't disassemble it, and
@@ -161,9 +163,8 @@ elements, one after another, rounded up to 8 bytes.
     its descriptor's address, relocated against `.data` and `.rodata`.
     A variable's descriptor is the one a heap object of its type would
     have, so an array variable is its element's layout and a count. A
-    string variable holds a pointer to its record, and its descriptor
-    is that of one pointer. A slice variable holds the slice's three
-    words, of which the first is a pointer.
+    slice or string variable holds its parts, three words or two, of
+    which the first is a pointer.
   - The linker script puts `.gcroots` after `.rodata`, in the
     read-only segment, between `__gcroots_start` and `__gcroots_end`.
   - **Decision (2026-12-01):** `_start` stores the two bounds in the

@@ -212,22 +212,18 @@ func generateZeroDoublewords(insts *riscvInstsT) {
 	insts.iFormat(0, rReturn, 0, r0, 0x67)                      // jalr zero, 0(ra)
 }
 
-// compareStrings compares the strings in a0 and a1, either of which may
-// be an empty string that is a null pointer, byte by byte, unsigned,
-// and leaves -1, 0, or 1 in a0 as the first is less than, equal to, or
+// compareStrings compares the string whose data pointer and length are
+// in a0 and a1 with the one in a2 and a3, byte by byte, unsigned, and
+// leaves -1, 0, or 1 in a0 as the first is less than, equal to, or
 // greater than the second.  a0-a5 are changed.
 func compareStringsClobbers() []cps.RegisterT {
 	return []cps.RegisterT{rReturn, reg(10), reg(11), reg(12), reg(13), reg(14), reg(15)}
 }
 
 func generateCompareStrings(insts *riscvInstsT) {
-	x, y := reg(10), reg(11)
-	xLength, yLength, count, yByte := reg(12), reg(13), reg(14), reg(15)
+	x, xLength, y, yLength := reg(10), reg(11), reg(12), reg(13)
+	count, yByte := reg(14), reg(15)
 	xByte := rTemp
-	insts.loadRecordField(x, sliceLength, xLength)
-	insts.loadRecordField(y, sliceLength, yLength)
-	insts.loadRecordField(x, sliceData, x)
-	insts.loadRecordField(y, sliceData, y)
 	insts.addImm(xLength, count, 0)      // mv: count is the shorter length
 	insts.branch(7, yLength, xLength, 8) // bgeu: skip if y is at least as long
 	insts.addImm(yLength, count, 0)
@@ -516,29 +512,26 @@ func generateAppend(insts *riscvInstsT, spread bool) {
 	insts.iFormat(0, rReturn, 0, r0, 0x67) // jalr zero, 0(ra)
 }
 
-// The size of a string's record, in bytes.
-const stringRecordSize = 16
-
 // The concatStrings routine returns a new string with the bytes of the
-// string in a0 followed by those of the string in a1, either of which
-// may be an empty string that is a null pointer.  a2 is the
-// descriptor of a made array of bytes and a3 that of a string record.
-// It traps if the new length is 2^20 or more, as newArray does, and if
-// the heap runs out.  The new string is left in a0.  It changes the
-// same registers as the append routines (see appendClobbers).
+// string whose data pointer and length are in a0 and a1 followed by
+// those of the string in a2 and a3.  a4 is the descriptor of a made
+// array of bytes.  It traps if the new length is 2^20 or more, as
+// newArray does, and if the heap runs out.  The new string's data
+// pointer and length are left in a0 and a1.  It changes the same
+// registers as the append routines (see appendClobbers).
 func generateConcatStrings(insts *riscvInstsT) {
 	firstData, firstLength := reg(6), reg(7)        // t1, t2
 	secondData, secondLength := reg(28), reg(29)    // t3, t4
-	recordDescriptor, length := reg(30), reg(31)    // t5, t6
+	arrayDescriptor, length := reg(30), reg(31)     // t5, t6
 	data, dest, copied := reg(14), reg(15), reg(16) // a4, a5, a6
 
-	// Read the strings, and find the new length, trapping if it is
-	// unreasonably large.
-	insts.loadRecordField(reg(10), sliceData, firstData)
-	insts.loadRecordField(reg(10), sliceLength, firstLength)
-	insts.loadRecordField(reg(11), sliceData, secondData)
-	insts.loadRecordField(reg(11), sliceLength, secondLength)
-	insts.addImm(reg(13), recordDescriptor, 0)
+	// Move the strings out of the way, and find the new length,
+	// trapping if it is unreasonably large.
+	insts.addImm(reg(10), firstData, 0)
+	insts.addImm(reg(11), firstLength, 0)
+	insts.addImm(reg(12), secondData, 0)
+	insts.addImm(reg(13), secondLength, 0)
+	insts.addImm(reg(14), arrayDescriptor, 0)
 	insts.rFormat(0, secondLength, firstLength, 0, length, 0x33) // add
 	insts.iFormat(20, length, 5, rTemp, 0x13)                    // srli
 	trap := &riscvInstsT{}
@@ -554,7 +547,7 @@ func generateConcatStrings(insts *riscvInstsT) {
 	allocate := &riscvInstsT{}
 	allocate.addImm(length, reg(10), 7)
 	allocate.iFormat(-8, reg(10), 7, reg(10), 0x13) // andi: round up to a multiple of 8
-	allocate.addImm(reg(12), reg(11), 0)            // the array descriptor
+	allocate.addImm(arrayDescriptor, reg(11), 0)    // the array descriptor
 	allocate.addImm(length, reg(12), 0)             // the count
 	generateArrayAllocation(allocate)
 	allocate.addImm(reg(10), data, 0)
@@ -565,13 +558,9 @@ func generateConcatStrings(insts *riscvInstsT) {
 	generateMove(allocate, dest, secondData, secondLength)
 	insts.skipIf(0, length, r0, allocate) // beq: there are no bytes
 
-	// Make the result, a new string record with the data and the
-	// length, which stays in a0 to be returned.
-	insts.loadImmediate(stringRecordSize, reg(10))
-	insts.addImm(recordDescriptor, reg(11), 0)
-	generateObjectAllocation(insts)
-	insts.store(data, reg(10), sliceData)
-	insts.store(length, reg(10), sliceLength)
+	// Return the new string's data pointer and length.
+	insts.addImm(data, reg(10), 0)
+	insts.addImm(length, reg(11), 0)
 	insts.iFormat(0, rReturn, 0, r0, 0x67) // jalr zero, 0(ra)
 }
 

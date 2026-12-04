@@ -111,13 +111,13 @@ would make this repeatable on the TLS code.
     - the results of procedures that are not inlined;
     - parameters, including read-only ones, which needn't be copied
       at all, with care for aliasing such as `f(a, &a)`.
-  - Strings are never copied, as their records are never changed
-    (2026-12-02, see `nativeStringT`), and neither were slices, until
-    they became their three parts (2026-12-03, see "Heap allocation of
-    aggregates" below). In the TLS handshake, with the device as
-    client, making slice records that are never changed cut the bytes
-    of slice records from 284768 to 114624, and all allocation from
-    482360 bytes to 295368.
+  - Slices and strings were never copied while they were records that
+    were never changed (2026-12-02), and now are their parts, which
+    assigning copies (2026-12-03, see "Heap allocation of aggregates"
+    below). In the TLS handshake, with the device as client, making
+    slice records that are never changed cut the bytes of slice records
+    from 284768 to 114624, and all allocation from 482360 bytes to
+    295368.
   - Removing these needs flow and aliasing analysis: showing that the
     source isn't used again, and that nothing else points to it.
 - **Static closures.** A procedure with no free variables that is used
@@ -158,6 +158,22 @@ would make this repeatable on the TLS code.
   (`x509.ParseTLVs`' `TLVT` went from 24 bytes to 56), and
   `generateMove` copies them a byte at a time; and a loop that keeps a
   slice across a call keeps three values rather than one.
+
+  Strings followed (2026-12-03): a string has two parts, its data
+  pointer and length, stored in place, and riscv's `constantParts`
+  splits a string constant into its parts. The handshake makes no
+  string records, so this made little difference there: allocation went
+  from 67928 bytes to 67976, as the five errors it makes, each a record
+  holding a string, have the string's two words rather than a pointer;
+  `.data` went from 31264 bytes to 28680, without the literals'
+  records; `.text` from 117708 to 118160, from loading each string
+  literal's length as well as its address (184 more `li` instructions,
+  less 38 null-pointer tests for empty strings); and the instructions
+  executed in the 28 functions whose code changed from 26511 to 26313.
+  A comparison of two string constants, which inlining can make, is no
+  longer folded, as `simplifyCond` folds only comparisons of single
+  values; comparing the lengths when they are literals would settle
+  most of them.
 
   Escape analysis is separate from copy elimination. It asks whether an
   object can outlive the procedure that makes it. If it can't, the

@@ -255,7 +255,8 @@ func (primop *makeCellPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT)
 }
 
 // The offsets in memory of the parts of a value that has several, a
-// slice's data pointer, length, and capacity (see valueParts).
+// slice's data pointer, length, and capacity, or a string's data
+// pointer and length (see valueParts).
 var partOffsets = []int{sliceData, sliceLength, sliceCapacity}
 
 // The register usage of the outputs of a call that loads a value's parts
@@ -393,16 +394,19 @@ func (primop *compPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUses
 	return uses(intIn, intIn), uses(intOut)
 }
 
-// Whether 'call' compares strings.  The strings are compared by the
-// compareStrings library routine, whose result if= and if< test.  A
+// Whether 'call' compares strings, which are the only values with
+// several parts that can be compared: its inputs are the parts of two
+// strings, their data pointers and lengths.  The strings are compared by
+// the compareStrings library routine, whose result if= and if< test.  A
 // comparison used as a value would need more than that.
 func isStringCompare(call *cps.CallNodeT) bool {
-	return nodeType(call.Inputs[0]).kind() == stringType
+	return len(call.Inputs) == 4
 }
 
-// For if= and if< that compare strings.
+// For if= and if< that compare strings, whose parts go in a0-a3.
 func stringCompareUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
-	return uses(argSpec(0, cps.EarlyRegUse), argSpec(1, cps.EarlyRegUse)), nil
+	return uses(argSpec(0, cps.EarlyRegUse), argSpec(1, cps.EarlyRegUse),
+		argSpec(2, cps.EarlyRegUse), argSpec(3, cps.EarlyRegUse)), nil
 }
 
 // Each first instruction reads both inputs before writing the output,
@@ -731,8 +735,9 @@ func parallelMove(insts *riscvInstsT, moves []regs.RegMoveT) {
 }
 
 // A narrow literal is wrapped to its type's size, as constant folding
-// does not (uint8 200 + 100 folds to 300).
-// A string literal's value is the address of its record.
+// does not (uint8 200 + 100 folds to 300).  A literal whose value is a
+// string is a string's data pointer, the address of its bytes (see
+// constantPartsPrimopT).
 func (insts *riscvInstsT) loadConstant(literal cps.NodeT, to cps.RegisterT) {
 	constantValue := literal.(*cps.LiteralNodeT).Constant()
 	if constantValue.Kind() == constant.String {
@@ -823,9 +828,8 @@ func (primop *loadRegPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) 
 
 type syscallPrimopT struct{}
 
-func (primop *syscallPrimopT) Name() string                 { return "syscall" }
-func (primop *syscallPrimopT) SideEffects() bool            { return true }
-func (primop *syscallPrimopT) Simplify(call *cps.CallNodeT) { cps.DefaultSimplify(call) }
+func (primop *syscallPrimopT) Name() string      { return "syscall" }
+func (primop *syscallPrimopT) SideEffects() bool { return true }
 
 // The value is passed in a0 and the call number in a7.
 func (primop *syscallPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
@@ -851,7 +855,6 @@ func init() {
 type notPrimopT struct{}
 
 func (primop *notPrimopT) Name() string                 { return "!" }
-func (primop *notPrimopT) SideEffects() bool            { return false }
 func (primop *notPrimopT) Simplify(call *cps.CallNodeT) { simplifyNot(call) }
 func (primop *notPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
 	return uses(intIn), uses(intOut)
@@ -911,13 +914,16 @@ func init() {
 
 type printPrimopT struct{}
 
-func (primop *printPrimopT) Name() string                 { return "print" }
-func (primop *printPrimopT) SideEffects() bool            { return true }
-func (primop *printPrimopT) Simplify(call *cps.CallNodeT) { cps.DefaultSimplify(call) }
+func (primop *printPrimopT) Name() string      { return "print" }
+func (primop *printPrimopT) SideEffects() bool { return true }
 
-// The value is passed in a0.
+// The value is passed in a0.  Only the first part of a value with
+// several is printed, which for a slice or a string is its data
+// pointer.
 func (primop *printPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
-	return uses(argSpec(0, cps.EarlyRegUse)), nil
+	inputs := make(regUsesT, len(call.Inputs))
+	inputs[0] = argSpec(0, cps.EarlyRegUse)
+	return inputs, nil
 }
 
 func (primop *printPrimopT) ClobberedRegisters(call *cps.CallNodeT) []cps.RegisterT {
@@ -930,15 +936,16 @@ func (primop *printPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {
 	insts.iFormat(0, r0, 0, r0, 0x73)    // ecall
 }
 
-// panic(x) traps.  Its argument has already been evaluated, but there
-// is nowhere to report it, so it is not used, and there is no recover.
+// panic(x) traps.  Its argument, which has an input for each of its
+// parts, has already been evaluated, but there is nowhere to report
+// it, so it is not used, and there is no recover.
 type panicPrimopT struct{}
 
-func (primop *panicPrimopT) Name() string                 { return "panic" }
-func (primop *panicPrimopT) SideEffects() bool            { return true }
-func (primop *panicPrimopT) Simplify(call *cps.CallNodeT) { cps.DefaultSimplify(call) }
+func (primop *panicPrimopT) Name() string      { return "panic" }
+func (primop *panicPrimopT) SideEffects() bool { return true }
 func (primop *panicPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
-	return uses(nil), nil // the argument is not needed in a register
+	// The argument is not needed in a register.
+	return make(regUsesT, len(call.Inputs)), nil
 }
 func (primop *panicPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {
 	insts.trap()

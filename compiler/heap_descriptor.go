@@ -23,34 +23,20 @@ import (
 // words is listed.
 //
 // The words listed are those that can hold the address of a heap
-// object: pointers, procedure values (pointers to closures), strings
-// (pointers to their records), the data pointers of string records, and
-// those of slices, which are stored in place, as their data pointers,
-// lengths, and capacities.  Code addresses, such as a closure's first word,
-// are not listed, as they never point into the heap.
+// object: pointers, procedure values (pointers to closures), and the
+// data pointers of slices and strings, which are stored in place, as
+// their parts.  Code addresses, such as a closure's first word, are not
+// listed, as they never point into the heap.
 
 // The descriptor of a heap object of the type 'typ', which is not a
 // made array.  An array's elements are its elements; anything else is
-// one element.  The object for a string is its record, whose data
-// pointer is the only pointer.
+// one element.
 func objectDescriptor(typ nativeTypeT) []byte {
-	switch typ := typ.(type) {
-	case *nativeArrayT:
-		return descriptorBytes(typ.contents.sizeBytes(), typ.length, pointerOffsets(typ.contents))
-	case *nativeStringT:
-		return descriptorBytes(objectSize(typ), 1, []int{sliceData})
+	array, isArray := typ.(*nativeArrayT)
+	if isArray {
+		return descriptorBytes(array.contents.sizeBytes(), array.length, pointerOffsets(array.contents))
 	}
 	return descriptorBytes(typ.sizeBytes(), 1, pointerOffsets(typ))
-}
-
-// The descriptor of a package variable of type 'typ', which is that of
-// a heap object of the type, except that a string variable holds a
-// pointer to the record, not the record.
-func variableDescriptor(typ nativeTypeT) []byte {
-	if isRecordPointer(typ) {
-		return descriptorBytes(typ.sizeBytes(), 1, pointerOffsets(typ))
-	}
-	return objectDescriptor(typ)
 }
 
 // The descriptor of an array made by make, of elements of type 'elem'.
@@ -65,8 +51,8 @@ func cellDescriptor(contents nativeTypeT) []byte {
 }
 
 // The descriptor of a method value's closure, {entry, receiver}.  The
-// receiver is a heap address if it is a pointer, a procedure value, a
-// string, or an aggregate, whose value is its address.
+// receiver is a heap address if it is a pointer, a procedure value, or
+// an aggregate, whose value is its address.
 func methodValueDescriptor(receiver nativeTypeT) []byte {
 	offsets := []int{}
 	if isAddress(receiver) {
@@ -78,7 +64,7 @@ func methodValueDescriptor(receiver nativeTypeT) []byte {
 // Whether a value of type 'typ', held in a word, is an address.
 func isAddress(typ nativeTypeT) bool {
 	kind := typ.kind()
-	return kind == pointerType || kind == procType || isRecordPointer(typ) || isAggregate(typ)
+	return kind == pointerType || kind == procType || isAggregate(typ)
 }
 
 func descriptorBytes(elemSize int, count int, offsets []int) []byte {

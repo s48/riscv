@@ -20,9 +20,8 @@ import (
 // A module's data section, which holds the aggregate templates, then the
 // string literals, and then the package variables, each doubleword
 // aligned.  Identical templates and strings are put in only once.  A
-// string literal is its record, whose data pointer points to the bytes
-// that follow it.  The package variables start with their static values,
-// or zero.  Addresses in the data are relocated by the linker, and the
+// string literal is its bytes.  The package variables start with their
+// static values, or zero.  Addresses in the data are relocated by the linker, and the
 // relocations are added to the object when the data is written.  Offsets
 // are in bytes from the start of the section.
 type dataSectionT struct {
@@ -63,7 +62,7 @@ func makeDataSection(
 		data.addString(value)
 	}
 	for _, packageVar := range packageVars {
-		if packageVar.isString {
+		if packageVar.isString && len(packageVar.value) != 0 {
 			data.addString(string(packageVar.value))
 		}
 	}
@@ -76,8 +75,8 @@ func makeDataSection(
 }
 
 // The package variable 'packageVar' as link needs it.  A variable that
-// starts with a string points to the string literal's record, which is
-// added to the data with the others.
+// starts with a string has the address of the string literal's bytes,
+// which are added to the data with the others, and its length.
 func makeObjectVar(packageVar front.PackageVarT) objectVarT {
 	vart := packageVar.Var
 	nativeType := convertType(vart.Type)
@@ -102,7 +101,7 @@ func makeObjectVar(packageVar front.PackageVarT) objectVarT {
 	// A variable that can hold heap addresses is one of the garbage
 	// collector's roots.
 	if 0 < len(pointerOffsets(nativeType)) {
-		result.descriptor = variableDescriptor(nativeType)
+		result.descriptor = objectDescriptor(nativeType)
 	}
 	return result
 }
@@ -115,28 +114,11 @@ func (data *dataSectionT) addString(value string) {
 		data.labels[uint64(data.size)] = fmt.Sprintf("string%d", len(data.strings))
 		data.stringOffsets[value] = data.size
 		cps.Push(&data.strings, value)
-		data.size += 16 + (len(value)+7)&^7
+		data.size += (len(value) + 7) &^ 7
 	}
 }
 
-// A record for the string literal 'value' that goes at offset 'at' in the
-// data of 'object'.  Its data pointer, to the bytes that follow the
-// literal's own record, is relocated.
-func (data *dataSectionT) stringRecord(object *emulator.ObjectT, value string, at int) []byte {
-	record := make([]byte, 16)
-	if value != "" {
-		object.AddDataReloc(&emulator.RelocT{
-			Offset: uint64(at),
-			Type:   elf.R_RISCV_64,
-			Symbol: ".data",
-			Addend: int64(data.stringOffsets[value] + 16),
-		})
-	}
-	binary.LittleEndian.PutUint64(record[8:], uint64(len(value)))
-	return record
-}
-
-// The offsets of a template and a string literal's record.
+// The offsets of a template and a string literal's bytes.
 func (data *dataSectionT) templateOffset(template []byte) int {
 	return data.templateOffsets[string(template)]
 }
@@ -172,19 +154,23 @@ func (data *dataSectionT) write(object *emulator.ObjectT) {
 		put(data.templateOffsets[string(template)], template)
 	}
 	for _, value := range data.strings {
-		at := data.stringOffsets[value]
-		put(at, append(data.stringRecord(object, value, at), value...))
+		put(data.stringOffsets[value], []byte(value))
 	}
 	for _, packageVar := range data.packageVars {
 		at := data.varOffsets[packageVar.symbol]
 		if packageVar.isString {
-			object.AddDataReloc(&emulator.RelocT{
-				Offset: uint64(at),
-				Type:   elf.R_RISCV_64,
-				Symbol: ".data",
-				Addend: int64(data.stringOffsets[string(packageVar.value)]),
-			})
-			put(at, make([]byte, packageVar.size))
+			// The data pointer, which is null for "", and the length.
+			if len(packageVar.value) != 0 {
+				object.AddDataReloc(&emulator.RelocT{
+					Offset: uint64(at),
+					Type:   elf.R_RISCV_64,
+					Symbol: ".data",
+					Addend: int64(data.stringOffsets[string(packageVar.value)]),
+				})
+			}
+			parts := make([]byte, packageVar.size)
+			binary.LittleEndian.PutUint64(parts[sliceLength:], uint64(len(packageVar.value)))
+			put(at, parts)
 		} else if packageVar.value != nil {
 			put(at, packageVar.value)
 		} else {
