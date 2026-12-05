@@ -50,6 +50,11 @@ type moduleObjectT struct {
 	strings     []string
 	descriptors [][]byte
 
+	// The forwarders for method expressions of exported methods that the
+	// module refers to, which are generated once for the whole program
+	// (see linkForwarders).
+	sharedForwarders []forwarderT
+
 	// The offset of the initialization procedure, or -1 if there is none.
 	initProc int
 	// The symbol of the entry point, if the module has one, and the
@@ -137,14 +142,15 @@ type fixupT struct {
 // of the packages that it imports, by import path.
 type compiledModulesT map[string]*moduleObjectT
 
-// What is known of the procedure 'obj', of a package compiled before the
-// module being compiled, or nil if nothing is.
-func (modules compiledModulesT) proc(obj *types.Func) *objectProcT {
-	module := modules[obj.Pkg().Path()]
+// What is known of the procedure 'name' of the package 'packagePath', if
+// that package was compiled before the module being compiled, or nil if
+// nothing is.
+func (modules compiledModulesT) proc(packagePath string, name string) *objectProcT {
+	module := modules[packagePath]
 	if module == nil {
 		return nil
 	}
-	i, found := module.procNames[objectName(obj)]
+	i, found := module.procNames[name]
 	if !found {
 		return nil
 	}
@@ -174,6 +180,8 @@ func (module *moduleT) makeObject() *moduleObjectT {
 		strings:      module.generator.strings,
 		descriptors:  module.generator.descriptors,
 		initProc:     -1,
+
+		sharedForwarders: module.sharedForwarders,
 	}
 	object.code = make([]uint32, module.instCount)
 	for k, block := range module.codeBlocks {
@@ -221,6 +229,7 @@ func (module *moduleT) makeObject() *moduleObjectT {
 		// and its inputs.
 		object.entryInputs = len(module.entryPoint.Outputs) - 2
 	}
+	object.addForwarders(module.localForwarders, false)
 	return object
 }
 

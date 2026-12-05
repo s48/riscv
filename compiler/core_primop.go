@@ -6,7 +6,6 @@ package compiler
 import (
 	"fmt"
 	"go/constant"
-	"go/types"
 	"math"
 	"math/bits"
 	"slices"
@@ -109,11 +108,11 @@ func (primop *procCallPrimopT) EscapingParams(call *cps.CallNodeT) []bool {
 	if callee == nil {
 		return nil
 	}
-	obj, isFunc := callee.Flags["object"].(*types.Func)
-	if !isFunc {
+	packagePath, hasPath := callee.Flags[cps.PackagePathFlag].(string)
+	if !hasPath {
 		return nil
 	}
-	proc := compiledModules.proc(obj)
+	proc := compiledModules.proc(packagePath, callee.Flags[cps.ObjectNameFlag].(string))
 	if proc == nil {
 		return nil
 	}

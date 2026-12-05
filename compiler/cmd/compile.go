@@ -229,6 +229,7 @@ var varTests = []*testT{
 var multiTests = []*testT{
 	{"crossCalls", []uint64{5}, []uint64{10, 10, 21, 22, 9, 6, 9, 6, 385}, 0},
 	{"importedInit", nil, []uint64{8, 9, 123}, 0},
+	{"crossForwarders", []uint64{5}, []uint64{5, 5, 6, 7, 290}, 0},
 }
 
 // Tests for the known bugs in bug.go.  These are run only when asked

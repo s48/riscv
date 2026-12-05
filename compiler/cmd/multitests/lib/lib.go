@@ -43,3 +43,42 @@ func Apply(f func(int) int, x int) int {
 func Many(a int, b int, c int, d int, e int, f int, g int, h int, i int, j int) int {
 	return a + 2*b + 3*c + 4*d + 5*e + 6*f + 7*g + 8*h + 9*i + 10*j
 }
+
+// CounterT embedded, so that WrappedT has its promoted methods.
+type WrappedT struct {
+	Tag int
+	CounterT
+}
+
+func ApplyCounter(f func(*CounterT) int, c *CounterT) int {
+	return f(c)
+}
+
+func ApplyWrapped(f func(*WrappedT) int, w *WrappedT) int {
+	return f(w)
+}
+
+// Uses the same method expression as the package that imports this one.
+func GetThroughValue(c *CounterT) int {
+	return ApplyCounter((*CounterT).Get, c)
+}
+
+// Embeds a pointer, so that a forwarder for a promoted method loads it.
+type PointingT struct {
+	Tag int
+	*WrappedT
+}
+
+func ApplyPointing(f func(PointingT) int, p PointingT) int {
+	return f(p)
+}
+
+// Takes ten words, with its receiver, so that a forwarder for it moves
+// some of them on the stack.
+func (c *CounterT) Weigh(a int, b int, d int, e int, f int, g int, h int, i int, j int) int {
+	return c.N + a + 2*b + 3*d + 4*e + 5*f + 6*g + 7*h + 8*i + 9*j
+}
+
+func ApplyWeigh(f func(*CounterT, int, int, int, int, int, int, int, int, int) int, c *CounterT) int {
+	return f(c, 1, 2, 3, 4, 5, 6, 7, 8, 9)
+}

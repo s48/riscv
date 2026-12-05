@@ -409,13 +409,24 @@ func objectName(obj types.Object) string {
 	return recvType.(*types.Named).Obj().Name() + "." + obj.Name()
 }
 
-// The symbol of the package procedure 'val', bound to 'vart'.  Those that
-// the front end makes, such as the forwarders for method expressions,
-// have no types.Object, and are local to the package 'packagePath'.
-func procSymbol(packagePath string, vart *cps.VariableT, val *cps.CallNodeT) string {
+// The symbol of 'vart', a package procedure or variable, from its
+// types.Object or, if it has none, as a forwarder for a method
+// expression does not, from its package path and name flags.
+func packageSymbol(vart *cps.VariableT) string {
 	obj, hasObject := vart.Flags["object"].(types.Object)
 	if hasObject {
 		return objectSymbol(obj)
+	}
+	packagePath := vart.Flags[cps.PackagePathFlag].(string)
+	return pathToPrefix(packagePath) + "." + vart.Flags[cps.ObjectNameFlag].(string)
+}
+
+// The symbol of the package procedure 'val', bound to 'vart'.  Those that
+// the front end makes have no types.Object, and are local to the package
+// 'packagePath'.
+func procSymbol(packagePath string, vart *cps.VariableT, val *cps.CallNodeT) string {
+	if vart.HasFlag("object") {
+		return packageSymbol(vart)
 	}
 	return pathToPrefix(packagePath) + "." + val.Name
 }

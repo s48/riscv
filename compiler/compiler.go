@@ -7,7 +7,6 @@ import (
 	"flag"
 	"fmt"
 	"go/token"
-	"go/types"
 	"path/filepath"
 	goruntime "runtime"
 	"slices"
@@ -45,6 +44,12 @@ type moduleT struct {
 	// (see addInitArray).
 	initProc     *cps.CallNodeT
 	importHeight int
+	// The forwarders for method expressions that the module refers to:
+	// those for exported methods, which are generated once for the
+	// whole program (see linkForwarders), and the others, which are
+	// generated in this module (see takeForwarders).
+	sharedForwarders []forwarderT
+	localForwarders  []forwarderT
 
 	generator    *codeGeneratorT
 	codeBlocks   []*backend.CodeBlockT[instT]
@@ -102,6 +107,10 @@ func CompileModule(
 	// In order of import path, so that packages of the same import
 	// height are initialized in that order, as Go does.
 	slices.SortFunc(modules, func(x, y *moduleObjectT) int { return strings.Compare(x.packagePath, y.packagePath) })
+	forwarders := linkForwarders(modules)
+	if forwarders != nil {
+		modules = append(modules, forwarders)
+	}
 	modules = append(modules, routinesObject())
 	cpu := link(modules, main.entrySymbol, executableName)
 
@@ -186,7 +195,7 @@ func (module *moduleT) convert(sourceDir string, entryPointName string) {
 	if initVar != nil {
 		roots = append(roots, initVar)
 	}
-	funcVars, funcVals := frontEnd.ConvertFuncs(roots, module.debug.Contains("convert"))
+	funcVars, funcVals, forwarders := frontEnd.ConvertFuncs(roots, module.debug.Contains("convert"))
 
 	for lambda := range cps.Lambdas {
 		convertTypes(lambda)
@@ -200,7 +209,16 @@ func (module *moduleT) convert(sourceDir string, entryPointName string) {
 		}
 	}
 
-	module.funcVars, module.funcVals = inlinePackageProcs(funcVars, funcVals, entryVar, initVar)
+	// The methods that the forwarders call are kept, as the forwarders'
+	// code calls them by their symbols.
+	keep := []*cps.VariableT{entryVar, initVar}
+	for _, forwarder := range forwarders {
+		if 0 < len(forwarder.Refs) {
+			keep = append(keep, forwarder.Flags[front.ForwarderFlag].(*front.ForwarderT).Method)
+		}
+	}
+	module.funcVars, module.funcVals = inlinePackageProcs(funcVars, funcVals, keep...)
+	module.takeForwarders(forwarders)
 	backend.FindEscapes(module.funcVars, module.funcVals, module.debug.Contains("escape"))
 	if entryVar != nil {
 		module.entryPoint = module.funcVals[0]
@@ -313,7 +331,7 @@ func knownProc(call *cps.CallNodeT) *codeTargetT {
 		return &codeTargetT{proc: proc}
 	}
 	if isExternalProc(vart) {
-		return &codeTargetT{symbol: objectSymbol(vart.Flags["object"].(types.Object))}
+		return &codeTargetT{symbol: packageSymbol(vart)}
 	}
 	return nil
 }
@@ -328,9 +346,10 @@ func isExternalProc(vart *cps.VariableT) bool {
 // Each package procedure is compiled separately, except that an
 // unexported one, which can only be referred to from this package, is
 // erased if it is not referred to and inlined if it is called once.
-// The procedures in 'keep', which are the entry point, if there is one,
-// and the initialization procedure, are always kept, as they are called
-// from the runtime, and the tests' entry points are not exported.
+// The procedures in 'keep' are always kept: the entry point, if there is
+// one, and the initialization procedure, which are called from the
+// runtime, and the tests' entry points are not exported, and the methods
+// that the forwarders for method expressions call.
 // Returns the procedures that are kept.
 func inlinePackageProcs(
 	funcVars []*cps.VariableT,
