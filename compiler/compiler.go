@@ -350,8 +350,8 @@ func inlinePackageProcs(
 			if len(vart.Refs) == 1 {
 				ref := vart.Refs[0]
 				call := ref.Parent()
-				if call.Primop.Name() == "procCall" && ref.Index() == 0 && topProc(call) != val {
-					cps.InlineProcedure(call, val)
+				if call.IsCall() && ref.Index() == call.CalledArg() && topProc(call) != val {
+					cps.InlineProcedureCall(call, val)
 					inlined = true
 					continue
 				}

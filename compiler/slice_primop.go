@@ -654,16 +654,6 @@ func (primop *appendPrimopT) ToCps(
 	}
 }
 
-func isStringNodeType(typ types.Type) bool {
-	basic, isBasic := typ.Underlying().(*types.Basic)
-	return isBasic && basic.Info()&types.IsString != 0
-}
-
-func isByteType(typ types.Type) bool {
-	basic, isBasic := typ.Underlying().(*types.Basic)
-	return isBasic && basic.Kind() == types.Byte
-}
-
 // appendElements(data, length, capacity, k) and appendSpread(data,
 // length, capacity, xData, xLength) call the library routines of the
 // same names (see generateAppend), with the slice's fields and, for

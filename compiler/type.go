@@ -69,25 +69,6 @@ func resetTypeCache() {
 	typeCache = typeutil.Map{}
 }
 
-// The parts of a value of the Go type 'typ', the types of the CPS
-// values that represent it (see front.FrontEndT).  A slice has three:
-// the address of its first element, its length, and its capacity (see
-// nativeSliceT).  A string has two: the address of its first byte and
-// its length (see nativeStringT).  Every other type has one part, the
-// type itself.
-func valueParts(typ types.Type) []types.Type {
-	intType := types.Typ[types.Int]
-	switch underlying := typ.Underlying().(type) {
-	case *types.Slice:
-		return []types.Type{types.NewPointer(underlying.Elem()), intType, intType}
-	case *types.Basic:
-		if underlying.Info()&types.IsString != 0 {
-			return []types.Type{types.NewPointer(types.Typ[types.Byte]), intType}
-		}
-	}
-	return []types.Type{typ}
-}
-
 func convertType(goType types.Type) nativeTypeT {
 	cached := typeCache.At(goType)
 	if cached == converting {
@@ -136,12 +117,12 @@ func convertNewType(rawGoType types.Type) nativeTypeT {
 	return nil
 }
 
-// Go's built-in error type.  There are no interfaces, so an error is
-// represented as what the compiler's errors.New returns (see
-// runtime/std/errors): a pointer to a record whose first field is the
-// message.  The front end allows Error methods only in the errors
-// package (see its error.go), so New is the only way to make an error,
-// and an error's message is the string at the start of the record.
+// Go's built-in error type.  We do implement interfaces, so an error
+// is represented as a pointer to a record whose first field is the a
+// string.  The front end allows Error methods only in the errors
+// package (see its error.go), so errors.New is the only way to make
+// an error, and an error's message is the string at the start of the
+// record.
 var errorType = types.Universe.Lookup("error").Type()
 
 // The native type of an error, the same as that of a pointer to the
@@ -160,14 +141,15 @@ func convertNamed(named *types.Named) nativeTypeT {
 		return errorNativeType()
 	}
 	goStruct, isStruct := named.Underlying().(*types.Struct)
-	if !isStruct {
+	if isStruct {
+		record := &nativeStructT{name: named.Obj().Name()}
+		typeCache.Set(named, record)
+		record.fields = convertFields(goStruct)
+		return record
+	} else {
 		typeCache.Set(named, converting)
 		return convertType(named.Underlying())
 	}
-	record := &nativeStructT{name: named.Obj().Name()}
-	typeCache.Set(named, record)
-	record.fields = convertFields(goStruct)
-	return record
 }
 
 // The fields' names and types.  Their offsets are found by layout(),
@@ -183,28 +165,6 @@ func convertFields(goStruct *types.Struct) []structFieldT {
 
 //----------------------------------------------------------------
 // Native types
-
-// Aggregates (arrays and structs) are referred to by pointers to their
-// data, and are stored in place in other aggregates.  Slices and
-// strings are not aggregates: each is its parts, which are stored in
-// place (see nativeSliceT and nativeStringT).
-func isAggregate(typ nativeTypeT) bool {
-	kind := typ.kind()
-	return kind == arrayType || kind == structType
-}
-
-// The alignment of a value's data.
-func alignment(typ nativeTypeT) int {
-	switch typ := typ.(type) {
-	case *nativeArrayT:
-		return alignment(typ.contents)
-	case *nativeSliceT, *nativeStringT:
-		return 8
-	case *nativeStructT:
-		return typ.alignment()
-	}
-	return max(1, typ.sizeBytes())
-}
 
 type nativeTypeKindT int
 
@@ -268,6 +228,52 @@ var theUint32Type = &atomicTypeT{uint32Type, "uint32", 4}
 var theInt64Type = &atomicTypeT{int64Type, "int64", 8}
 var theUint64Type = &atomicTypeT{uint64Type, "uint64", 8}
 
+// Aggregates (arrays and structs) are referred to by pointers to their
+// data, and are stored in place in other aggregates.  Slices and
+// strings are not aggregates: they are represented by two or three
+// separate values (see nativeSliceT and nativeStringT).
+func isAggregate(typ nativeTypeT) bool {
+	kind := typ.kind()
+	return kind == arrayType || kind == structType
+}
+
+// The alignment of a value's data.
+func alignment(typ nativeTypeT) int {
+	switch typ := typ.(type) {
+	case *nativeArrayT:
+		return alignment(typ.contents)
+	case *nativeSliceT, *nativeStringT:
+		return 8
+	case *nativeStructT:
+		return typ.alignment()
+	}
+	return max(1, typ.sizeBytes())
+}
+
+// The representation of the type at runtime.  A slice has three
+// parts: the address of its first element, its length, and its
+// capacity (see nativeSliceT).  A string has two: the address of its
+// first byte and its length (see nativeStringT).  Every other type
+// has one part, itself.
+func valueParts(typ types.Type) []types.Type {
+	intType := types.Typ[types.Int]
+	switch underlying := typ.Underlying().(type) {
+	case *types.Slice:
+		return []types.Type{types.NewPointer(underlying.Elem()), intType, intType}
+	case *types.Basic:
+		if underlying.Info()&types.IsString != 0 {
+			return stringParts
+		}
+	}
+	return []types.Type{typ}
+}
+
+// All strings have a pointer to bytes and a length.
+var stringParts = []types.Type{
+	types.NewPointer(types.Typ[types.Byte]),
+	types.Typ[types.Int],
+}
+
 type nativePointerT struct {
 	contents nativeTypeT
 }
@@ -301,38 +307,26 @@ func (array *nativeArrayT) String() string {
 	return fmt.Sprintf("array(%s, %d)", array.contents, array.length)
 }
 
-// A slice is three values, its parts, which refer to part of an
-// underlying array of its contents:
-//   - data: a pointer to the slice's first element in the array.
-//   - length: the number of elements in the slice, which are the ones
-//     that can be indexed: s[i] is the element 'i' after 'data', for
-//     0 <= i < length.
+// A slice is three values:
+//   - data: a pointer into an array, pointing to the slice's first element
+//   - length: the number of elements in the slice
 //   - capacity: the number of elements from 'data' to the end of the
-//     array.  length <= capacity, and slicing can extend a slice up to
-//     its capacity, as s[low:high:max] needs high <= max <= capacity.
+//     array.
 //
-// Slices can share an array: s[low:high]'s data is s's data plus 'low'
-// elements, its length is high - low, and its capacity is s's capacity
-// minus 'low', referring to the same array.  The array is only reached
-// through slices and pointers into it; it has no record of its own
-// length.
+// The slice does not contain enough information to find the start of
+// the array it points into.
 //
 // A slice whose capacity is zero, such as a[len(a):], has a data
 // pointer just past the end of the array, which may be the header of
-// whatever object follows it.  Go's compiler keeps the original data
-// pointer when the new capacity is zero instead, but that would cost a
-// test in every slicePointer.  The garbage collector takes a pointer
+// whatever object follows it.  The garbage collector takes a pointer
 // as belonging to the nearest object that starts strictly below it, as
-// nothing points to an object's header, so such a pointer is taken as
-// belonging to its array (see objectStart in runtime/collector.go).
+// nothing points to an object's header.
 //
-// The front end represents a slice by its parts (see valueParts): a
-// variable of a slice type is three variables, a procedure has three
+// The front end expands slices into their three parts (see valueParts): a
+// variable of a slice type becomes three variables, a procedure has three
 // parameters for a slice parameter, and a primop has three inputs for a
-// slice input and three outputs for a slice output.  In memory, as a
-// field, an element, a package variable, or the cell of a variable whose
-// address is taken, a slice's parts are stored in place, one after
-// another, which is the size that sizeBytes gives.  A slice is therefore
+// slice input and three outputs for a slice output.  When stored in memory
+// a slice's parts are stored sequentially.  A slice is therefore
 // not an aggregate: assigning one copies its three parts.
 //
 // A nil slice's data pointer is null, and its length and capacity are
@@ -364,11 +358,10 @@ func (slice *nativeSliceT) String() string {
 // assigning a string, and a literal's bytes are static data (see
 // loadStringAddress).
 //
-// The zero value is "", whose data pointer is null and whose length is
-// zero, as a string location that is zero in memory, such as a new
-// struct's field, is.  Another empty string, such as s[len(s):], may
-// have a data pointer that is not null, which does not matter, as
-// nothing but the length tells whether a string is empty.
+// The zero value is "", whose data pointer is null and whose length
+// is zero, as a string location that is zero in memory.  Other
+// empty strings, such as s[len(s):], may have a non-null data pointer
+// but will always have a length of zero.
 type nativeStringT struct{}
 
 var theStringType = &nativeStringT{}
@@ -388,8 +381,7 @@ func (str *nativeStringT) String() string         { return "string" }
 // zero (see layout).
 //
 // The layout is found when it is first needed, not when the struct is
-// converted, as a struct may contain a struct whose fields have not yet
-// been converted, as with mutually recursive types.  Go rejects types of
+// converted, to handle mutually recursive types.  Go rejects types of
 // infinite size, so laying out the structs that a struct contains always
 // ends.
 type nativeStructT struct {

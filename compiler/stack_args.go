@@ -56,8 +56,7 @@ func passOnStack(proc *cps.CallNodeT) int {
 		proc.Outputs = proc.Outputs[:numArgRegs+1]
 	}
 	for _, call := range procCalls(proc) {
-		switch call.Primop.Name() {
-		case "procCall":
+		if call.IsCall() {
 			outgoing = max(outgoing, storeStackValues(call, procCallFirstArg(call), "storeOutgoing"))
 			if numArgRegs < len(call.Outputs) {
 				outgoing = max(outgoing, len(call.Outputs)-numArgRegs)
@@ -70,8 +69,8 @@ func passOnStack(proc *cps.CallNodeT) int {
 				}
 				call.Outputs = call.Outputs[:numArgRegs]
 			}
-		case "return":
-			// The results start after the continuation.
+		} else {
+			// A return.  The results start after the continuation.
 			storeStackValues(call, 1, "storeIncoming")
 		}
 	}
@@ -106,8 +105,7 @@ func procCalls(proc *cps.CallNodeT) []*cps.CallNodeT {
 	calls := []*cps.CallNodeT{}
 	var scan func(call *cps.CallNodeT)
 	scan = func(call *cps.CallNodeT) {
-		name := call.Primop.Name()
-		if name == "procCall" || name == "return" {
+		if call.IsCall() || call.Primop.Name() == "return" {
 			cps.Push(&calls, call)
 		}
 		for _, input := range call.Inputs {

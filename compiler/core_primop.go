@@ -12,6 +12,7 @@ import (
 	"slices"
 
 	"github.com/s48/transform/cps"
+	"github.com/s48/transform/front"
 	"github.com/s48/transform/regs"
 )
 
@@ -34,6 +35,7 @@ func init() {
 	// core CPS primops
 	addPrimop(&procLambdaPrimopT{})
 	addPrimop(&procCallPrimopT{})
+	addPrimop(&methodCallPrimopT{})
 	addPrimop(&returnPrimopT{})
 	addPrimop(&jumpLambdaPrimopT{})
 	addPrimop(&jumpPrimopT{})
@@ -118,13 +120,14 @@ func (primop *procCallPrimopT) EscapingParams(call *cps.CallNodeT) []bool {
 	return proc.escapingParams
 }
 
-// The index of a procCall's first argument, after the procedure if it
-// is known, which is not passed.
+// The index of the first input of 'call', a procedure call, that is
+// passed: the procedure itself if it is not known, which is its closure,
+// and otherwise its first argument (see cps.CallPrimopT).
 func procCallFirstArg(call *cps.CallNodeT) int {
 	if knownProc(call) == nil {
 		return 0
 	}
-	return 1
+	return call.ArgumentStart()
 }
 
 type returnPrimopT struct{ cps.ReturnPrimopT }
@@ -179,6 +182,39 @@ func (primop *procCallPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT)
 		insts.iFormat(0, rReturn, 0, rReturn, 0x67) // jalr ra, 0(ra)
 		insts.instructions[at].fixup = &fixupT{kind: callSymbol, symbol: proc.symbol}
 	}
+}
+
+// methodCall(m, adjustment, receiver, arg0, ...) calls the method 'm',
+// changing its receiver to the method's receiver type as the
+// adjustment, a literal, says (see front.ReceiverAdjustmentT).  Taking
+// the receiver's address or following it changes only its type, as an
+// aggregate's value is a pointer to its data (see
+// pointerConversionPrimopT), so the call is made as a procCall is, and
+// the adjustment input needs no register.
+type methodCallPrimopT struct{ procCallPrimopT }
+
+func (primop *methodCallPrimopT) Name() string       { return "methodCall" }
+func (primop *methodCallPrimopT) ArgumentStart() int { return 2 }
+
+// The call is made a procCall, with a call just before it that
+// adjusts the receiver, and then inlined.
+func (primop *methodCallPrimopT) InlineProcedureCall(call *cps.CallNodeT, proc *cps.CallNodeT) {
+	adjustment := front.ReceiverAdjustment(call)
+	cps.Erase(cps.DetachInput(call.Inputs[1]))
+	if adjustment != front.ReceiverAsIs {
+		primop := "aggregateToPointer"
+		if adjustment == front.ReceiverDereference {
+			primop = "pointerToAggregate"
+		}
+		receiver := cps.DetachInput(call.Inputs[2])
+		// The method's output 0 is its continuation and 1 its receiver.
+		vart := cps.MakeVariable("v", proc.Outputs[1].Type)
+		cps.InsertCallParent(call, cps.MakeCall(cps.LookupPrimop(primop), []*cps.VariableT{vart}, receiver))
+		cps.AttachInput(call, 2, cps.MakeReferenceNode(vart))
+	}
+	cps.RemoveNullInputs(call, len(call.Inputs)-1)
+	call.Primop = cps.LookupPrimop("procCall")
+	cps.TurnCallIntoLet(call, proc)
 }
 
 type jumpLambdaPrimopT struct{ cps.JumpLambdaPrimopT }

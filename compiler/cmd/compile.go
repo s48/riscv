@@ -169,6 +169,7 @@ var tests = []*testT{
 	{"closureValueFree", []uint64{5}, []uint64{55, 30}, 0},
 	{"methodValues", []uint64{5}, []uint64{16, 7, 33, 31, 14}, 0},
 	{"methodValuesStored", []uint64{5}, []uint64{18, 200, 12, 107, 116}, 0},
+	{"methodExprCalls", []uint64{5}, []uint64{7, 15, 14, 20}, 0},
 	{"localRecursion", []uint64{5}, []uint64{120, 32, 75}, 0},
 	{"boolValues", []uint64{5}, []uint64{1, 2, 5, 3, 7, 2, 41, 38}, 0},
 	{"namedTypes", []uint64{5}, []uint64{6, 8, 10}, 0},

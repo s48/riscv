@@ -825,6 +825,24 @@ func methodValuesStored(n int) int {
 	return 0
 }
 
+// Calls of method expressions, whose receivers the calls adjust: value
+// methods called through pointers, pointer methods called with the
+// address of a value, and promoted methods, through an embedded value
+// and an embedded pointer.
+func methodExprCalls(n int) int {
+	c := counterT{n: n, step: 1}
+	(*counterT).add(&c, 2)
+	print((*counterT).value(&c))
+	print(counterT.value(c) + (*counterT).plus(&c, 1))
+	w := wrappedT{tag: 3, counterT: counterT{n: n, step: 2}}
+	(*wrappedT).add(&w, 1)
+	print(wrappedT.value(w) + (*wrappedT).value(&w))
+	s := sharedT{&c}
+	sharedT.add(s, 3)
+	print(sharedT.value(s) + c.n)
+	return 0
+}
+
 // Recursive local procedures, which Go writes as a variable that is
 // assigned a func literal that refers to the variable: one that calls
 // itself, two that call each other, and one that also has a free
