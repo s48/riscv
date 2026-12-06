@@ -35,3 +35,17 @@ func stringCompareValue(n int) int {
 	print(useBool(a[0]))
 	return 0
 }
+
+type eqNamedT struct {
+	name string
+	n    int
+}
+
+// Comparing aggregates that hold strings would compare the strings'
+// data pointers, so it is refused.
+func stringStructCompare(n int) int {
+	x := eqNamedT{"a", n}
+	y := eqNamedT{"a", 5}
+	print(useBool(x == y))
+	return 0
+}

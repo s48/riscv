@@ -12,7 +12,7 @@ These are marked *(probe)*. All of the suite's tests passed at that
 time.
 
 Most unsupported constructs make the compiler panic with a message.
-Five do not, and they are the most important to know about (see
+Four do not, and they are the most important to know about (see
 **Wrong results**).
 
 ## Programs and packages
@@ -185,6 +185,10 @@ new struct's field.
 - Unary `+` is **not** supported. *(probe)*
 - `&&`, `||` and comparisons, on integers, bools, pointers and
   procedure values against `nil`. *(probe)*
+- `==` and `!=` on structs and arrays compare their contents (test
+  `aggregateEquality`), except that those containing strings, directly
+  or nested, fail to compile ("which contain strings, is not
+  supported").
 - String comparisons `== != < <= > >=` work when the result is tested
   by an `if` or stored in a local variable. *(probe)* They fail to
   compile when the result is stored elsewhere, for example in an array
@@ -260,17 +264,21 @@ innermost loop's targets. `continueBindings` and `breakBindings` in
 
 These compile but give wrong answers. *(all probe)*
 
-1. **Struct and array `==` / `!=`** compare the addresses of the data,
-   not the contents. Two equal structs `{1,2} == {1,2}` give false.
-2. **Loop variables are not per-iteration** (Go 1.22 semantics).
+1. **Loop variables are not per-iteration** (Go 1.22 semantics).
    Closures made in a 3-clause `for` loop all see the final value
    (`[3 3 3]` instead of `[0 1 2]`).
-3. **Labeled `break` / `continue`** act on the innermost loop (see
+2. **Labeled `break` / `continue`** act on the innermost loop (see
    Labels).
-4. **`for i := range someString`** (key only) hangs the compiler.
-5. **A nil pointer dereference** is not checked. The emulator stops on
+3. **`for i := range someString`** (key only) hangs the compiler.
+4. **A nil pointer dereference** is not checked. The emulator stops on
    an access to address 0 ("address before start 0"), and this is
    reported as an error, not as a trap.
+
+Fixed: struct and array `==` and `!=` compared the addresses of the
+data, not the contents, so two equal structs `{1,2} == {1,2}` gave
+false. They now compare the bytes with the `compareBytes` or
+`compareDoublewords` library routine. Structs and arrays that contain
+strings are refused (see Expressions). The test is `aggregateEquality`.
 
 Fixed: copying an array or struct whose alignment is 2 or 4, with
 more than 8 pieces (such as `[24]uint32`), copied a quarter or a half

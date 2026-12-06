@@ -1380,3 +1380,143 @@ func loopEndings(n int) int {
 	print(loopReturn(n))
 	return 0
 }
+
+// Labeled break and continue in for, range, and switch statements, and
+// unlabeled ones in a loop after a labeled or unlabeled switch.
+func labeledBranches(n int) int {
+	// continue and break to an outer for loop.
+	count := 0
+outer:
+	for i := 0; i < n; i++ {
+		for j := 0; j < n; j++ {
+			if j == i {
+				continue outer
+			}
+			if i == 3 {
+				break outer
+			}
+			count += 10*i + j
+		}
+	}
+	print(count)
+	// continue and break to an outer range loop, from an inner range loop.
+	sum := 0
+rows:
+	for i, x := range []int{1, 2, 3, n} {
+		for _, y := range []int{4, 5, 6} {
+			if y == 5 && i == 1 {
+				continue rows
+			}
+			if x == n {
+				break rows
+			}
+			sum += x * y
+		}
+	}
+	print(sum)
+	// break to a labeled switch, and from a switch to its loop.
+	got := 0
+loop:
+	for i := 0; i < 10; i++ {
+	cases:
+		switch i {
+		case 2:
+			if n < 10 {
+				break cases
+			}
+			got += 1000
+		case n:
+			break loop
+		default:
+			got += i
+		}
+		got += 100
+	}
+	print(got)
+	// continue an outer loop from inside a switch.
+	odd := 0
+next:
+	for i := 0; i < n; i++ {
+		switch i % 2 {
+		case 0:
+			continue next
+		}
+		odd += i
+	}
+	print(odd)
+	// Unlabeled break and continue in a loop after a switch.
+	k := 0
+	for {
+		switch k {
+		case 1:
+			k += 10
+		}
+		k++
+		if k < n {
+			continue
+		}
+		break
+	}
+	print(k)
+	return 0
+}
+
+type eqPairT struct {
+	a int
+	b int
+}
+
+// Aligned to 2 bytes, so compared byte by byte.
+type eqSmallT struct {
+	flag  bool
+	small int8
+	mid   int16
+}
+
+type eqNestedT struct {
+	pair eqPairT
+	arr  [3]int16
+	ptr  *int
+}
+
+// Structs and arrays are compared by their contents, not their
+// addresses, whether the result is tested by an 'if' or used as a
+// value.
+func aggregateEquality(n int) int {
+	x := eqPairT{1, n}
+	y := eqPairT{1, 5}
+	if x == y {
+		print(1)
+	} else {
+		print(0)
+	}
+	y.b = 6
+	results := [2]bool{x == y, x != y}
+	print(useBool(results[0]) + 2*useBool(results[1]))
+	s := eqSmallT{true, int8(n), -3}
+	t := eqSmallT{true, 5, -3}
+	print(useBool(s == t))
+	t.flag = false
+	print(useBool(s == t))
+	k := n
+	u := eqNestedT{eqPairT{1, 2}, [3]int16{3, 4, int16(n)}, &k}
+	v := u
+	print(useBool(u == v))
+	v.arr[2] = 9
+	print(useBool(u == v))
+	v = u
+	j := n
+	v.ptr = &j
+	print(useBool(u == v))
+	print(useBool([2]eqPairT{x, y} == [2]eqPairT{x, y}))
+	print(useBool(struct{}{} == struct{}{}))
+	p, q := &x, &eqPairT{1, n}
+	print(useBool(p == q) + 2*useBool(*p == *q))
+	switch x {
+	case y:
+		print(10)
+	case eqPairT{1, n}:
+		print(11)
+	}
+	return 0
+}

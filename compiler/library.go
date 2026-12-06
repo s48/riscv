@@ -36,6 +36,8 @@ var libraryRoutines = []libraryRoutineT{
 	{"sliceToArray", generateSliceToArray},
 	{"concatStrings", generateConcatStrings},
 	{"compareStrings", generateCompareStrings},
+	{"compareBytes", func(insts *riscvInstsT) { generateCompareLoop(insts, 1) }},
+	{"compareDoublewords", func(insts *riscvInstsT) { generateCompareLoop(insts, 8) }},
 	{"allocateObject", generateAllocateObject},
 	{"allocateArray", generateAllocateArray},
 }
@@ -244,6 +246,33 @@ func generateCompareStrings(insts *riscvInstsT) {
 	insts.rFormat(0, xLength, yLength, 3, yByte, 0x33) // sltu: y < x
 	insts.rFormat(0x20, rTemp, yByte, 0, x, 0x33)      // sub
 	insts.iFormat(0, rReturn, 0, r0, 0x67)             // jalr zero, 0(ra)
+}
+
+// The compare routines compare a2 pieces, each 'piece' bytes, at a0
+// with those at a1, and leave 0 in a0 if they are all the same and 1 if
+// any differ.  a2 may be zero.  a0-a3 are changed.
+func compareRoutineClobbers() []cps.RegisterT {
+	return []cps.RegisterT{rReturn, reg(10), reg(11), reg(12), reg(13)}
+}
+
+func generateCompareLoop(insts *riscvInstsT, piece int) {
+	x, y, count, yPiece := reg(10), reg(11), reg(12), reg(13)
+	xPiece := rTemp
+	// loop:
+	insts.branch(0, count, r0, 32) // beq: equal if no pieces are left
+	insts.loadSized(x, 0, xPiece, piece, false)
+	insts.loadSized(y, 0, yPiece, piece, false)
+	insts.branch(1, xPiece, yPiece, 28) // bne: they differ
+	insts.addImm(x, x, piece)
+	insts.addImm(y, y, piece)
+	insts.addImm(count, count, -1)
+	insts.jFormat(-28, r0, 0x6f) // j loop
+	// equal:
+	insts.addImm(r0, x, 0)                 // li a0, 0
+	insts.iFormat(0, rReturn, 0, r0, 0x67) // jalr zero, 0(ra)
+	// differ:
+	insts.addImm(r0, x, 1)                 // li a0, 1
+	insts.iFormat(0, rReturn, 0, r0, 0x67) // jalr zero, 0(ra)
 }
 
 //----------------------------------------------------------------

@@ -154,6 +154,7 @@ var tests = []*testT{
 	{"sliceArgs", []uint64{5}, []uint64{210}, 0},
 	{"arrayNarrowConstStore", []uint64{5}, []uint64{uint64(-3 & 0xFFFFFFFFFFFFFFFF)}, 0},
 	{"structValues", []uint64{5}, []uint64{7}, 0},
+	{"aggregateEquality", []uint64{5}, []uint64{1, 2, 1, 0, 1, 0, 0, 1, 1, 2, 11}, 0},
 	{"structFields", []uint64{5}, []uint64{114, 28, 5, 56, 111}, 0},
 	{"structLiterals", []uint64{5}, []uint64{12, 6, 9, 9, 9, 4, 18}, 0},
 	{"keyedLiterals", []uint64{5}, []uint64{12, 18, 15, 15}, 0},
@@ -194,6 +195,7 @@ var tests = []*testT{
 	{"minMaxBuiltin", []uint64{3}, []uint64{uint64(-7 & 0xFFFFFFFFFFFFFFFF), 3, uint64(-7 & 0xFFFFFFFFFFFFFFFF), 7, 3, 8, 3, 8, uint64(-5 & 0xFFFFFFFFFFFFFFFF), 3, 3, 200, 10, 20, 30, 30, 30}, 0},
 	{"errorValues", []uint64{3}, []uint64{1, 1, 8, 110, 1, 0, 4, 1, 16, 100, 2, 1}, 0},
 	{"loopEndings", []uint64{3}, []uint64{1, 3, 10}, 0},
+	{"labeledBranches", []uint64{5}, []uint64{51, 68, 508, 4, 12}, 0},
 	{"stringConcat", []uint64{3}, []uint64{3, 1, 9, 1, 0, 1, 1, 1, 16, 98, 1, 1}, 0},
 	{"itoa", []uint64{3}, []uint64{1, 1, 1, 1, 1, 1, 20, 1}, 0},
 	{"randomBytes", []uint64{3}, []uint64{56347, 25840, 1, 221, 161, 215, 50, 20, 1, 1}, 0},
@@ -269,6 +271,7 @@ var errorTests = []*errorTestT{
 	{"multitests/errormethod", "errorMethod", "errormethod.go:13:20: the method *example.com/multi/errormethod.myErrorT.Error is not supported, as only the errors package may make errors"},
 	{"tests", "remZeroConst", "error.go:18:10: division by zero"},
 	{"tests", "stringCompareValue", "a string comparison whose value is used"},
+	{"tests", "stringStructCompare", "which contain strings, is not supported"},
 }
 
 var gdbServer = flag.Bool("gdb", false, "Run GDB server.")

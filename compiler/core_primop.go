@@ -6,6 +6,7 @@ package compiler
 import (
 	"fmt"
 	"go/constant"
+	"go/types"
 	"math"
 	"math/bits"
 	"slices"
@@ -45,6 +46,7 @@ func init() {
 	addPrimop(&compPrimopT{cps.CompPrimopT{">=", "if<", true}})
 	addPrimop(&compPrimopT{cps.CompPrimopT{"==", "if=", false}})
 	addPrimop(&compPrimopT{cps.CompPrimopT{"!=", "if=", true}})
+	addPrimop(&memoryComparePrimopT{})
 	addPrimop(&letPrimopT{})
 	addPrimop(&letrecPrimopT{})
 	addPrimop(&makeCellPrimopT{})
@@ -427,6 +429,86 @@ func (primop *compPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUses
 		panicf("a string comparison whose value is used, other than by an 'if', is not supported")
 	}
 	return uses(intIn, intIn), uses(intOut)
+}
+
+// Structs and arrays are compared by their contents, not by the
+// addresses that are their values: x == y becomes
+//
+//	memoryCompare(x, y) -> diff
+//	== (diff, 0)
+//
+// so that the comparison of 'diff' is combined with an 'if' that tests
+// it, as any other comparison is.  Only == and != apply to aggregates.
+func (primop *compPrimopT) ToCps(args []cps.NodeT, resultVars []*cps.VariableT, calls *cps.CallsT) {
+	typ := goNodeType(args[0])
+	if !isAggregateGoType(typ) {
+		calls.AppendCall(cps.MakeCall(primop, resultVars, args...))
+		return
+	}
+	if containsString(typ) {
+		panicf("comparing values of type %s, which contain strings, is not supported", typ)
+	}
+	intType := types.Typ[types.Int]
+	diff := cps.MakeVariable("diff", intType)
+	calls.AppendCall(cps.MakeCall(cps.LookupPrimop("memoryCompare"), []*cps.VariableT{diff}, args...))
+	calls.AppendCall(cps.MakeCall(primop, resultVars, cps.MakeReferenceNode(diff), cps.MakeLiteral(int64(0), intType)))
+}
+
+// Whether the Go type 'typ' is an array or a struct.
+func isAggregateGoType(typ types.Type) bool {
+	switch typ.Underlying().(type) {
+	case *types.Array, *types.Struct:
+		return true
+	}
+	return false
+}
+
+// Whether the Go type 'typ' is a string or is an array or struct that
+// has one in it.
+func containsString(typ types.Type) bool {
+	switch typ := typ.Underlying().(type) {
+	case *types.Basic:
+		return typ.Info()&types.IsString != 0
+	case *types.Array:
+		return containsString(typ.Elem())
+	case *types.Struct:
+		for i := range typ.NumFields() {
+			if containsString(typ.Field(i).Type()) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// memoryCompare(x, y) is zero if the aggregates 'x' and 'y', which are
+// of the same type, have the same contents, and not zero if they
+// differ.  It compares their bytes with the compareBytes or
+// compareDoublewords library routine.  Their padding is always zero,
+// as aggregates start out as zeros and their fields are stored with
+// their own sizes, so the bytes are the same when the fields are.  It
+// does not apply to strings, whose data pointers would be compared.
+type memoryComparePrimopT struct{}
+
+func (primop *memoryComparePrimopT) Name() string                 { return "memoryCompare" }
+func (primop *memoryComparePrimopT) Simplify(call *cps.CallNodeT) { cps.DefaultSimplify(call) }
+func (primop *memoryComparePrimopT) InputKept(call *cps.CallNodeT, i int) bool {
+	return false
+}
+func (primop *memoryComparePrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
+	return uses(argSpec(0, cps.EarlyRegUse), argSpec(1, cps.EarlyRegUse)), uses(argSpec(0, cps.LateRegUse))
+}
+func (primop *memoryComparePrimopT) ClobberedRegisters(call *cps.CallNodeT) []cps.RegisterT {
+	return compareRoutineClobbers()
+}
+func (primop *memoryComparePrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {
+	typ := nodeAggregateType(call.Inputs[0])
+	routine, piece := "compareBytes", 1
+	if alignment(typ) == 8 {
+		routine, piece = "compareDoublewords", 8
+	}
+	insts.loadImmediate(typ.sizeBytes()/piece, reg(12)) // a2 is the count
+	insts.callRoutine(routine)
 }
 
 // Whether 'call' compares strings, which are the only values with
