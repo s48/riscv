@@ -18,6 +18,7 @@ import (
 
 	"github.com/s48/riscv/emulator"
 	"github.com/s48/transform/cps"
+	"github.com/s48/transform/front"
 )
 
 // The compiled modules of a program, and the library routines, are put
@@ -409,23 +410,32 @@ func objectName(obj types.Object) string {
 	return recvType.(*types.Named).Obj().Name() + "." + obj.Name()
 }
 
+// The types.Object of 'vart', or nil if it is not a package-level
+// variable declared in the source.
+func packageObject(vart *cps.VariableT) types.Object {
+	binding := front.PackageBinding(vart)
+	if binding == nil {
+		return nil
+	}
+	return binding.Object
+}
+
 // The symbol of 'vart', a package procedure or variable, from its
 // types.Object or, if it has none, as a forwarder for a method
-// expression does not, from its package path and name flags.
+// expression does not, from its package path and name.
 func packageSymbol(vart *cps.VariableT) string {
-	obj, hasObject := vart.Flags["object"].(types.Object)
-	if hasObject {
-		return objectSymbol(obj)
+	binding := front.PackageBinding(vart)
+	if binding.Object != nil {
+		return objectSymbol(binding.Object)
 	}
-	packagePath := vart.Flags[cps.PackagePathFlag].(string)
-	return pathToPrefix(packagePath) + "." + vart.Flags[cps.ObjectNameFlag].(string)
+	return pathToPrefix(binding.Path) + "." + binding.Name
 }
 
 // The symbol of the package procedure 'val', bound to 'vart'.  Those that
 // the front end makes have no types.Object, and are local to the package
 // 'packagePath'.
 func procSymbol(packagePath string, vart *cps.VariableT, val *cps.CallNodeT) string {
-	if vart.HasFlag("object") {
+	if packageObject(vart) != nil {
 		return packageSymbol(vart)
 	}
 	return pathToPrefix(packagePath) + "." + val.Name

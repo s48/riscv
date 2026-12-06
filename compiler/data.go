@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"go/constant"
 	"go/token"
-	"go/types"
 	"slices"
 
 	"github.com/s48/riscv/emulator"
@@ -81,7 +80,7 @@ func makeObjectVar(packageVar front.PackageVarT) objectVarT {
 	vart := packageVar.Var
 	nativeType := convertType(vart.Type)
 	result := objectVarT{
-		symbol: objectSymbol(vart.Flags["object"].(types.Object)),
+		symbol: objectSymbol(front.PackageBinding(vart).Object),
 		name:   vart.Name,
 		global: token.IsExported(vart.Name),
 		size:   nativeType.sizeBytes(),

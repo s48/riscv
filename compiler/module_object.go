@@ -9,6 +9,7 @@ import (
 
 	"github.com/s48/riscv/emulator"
 	"github.com/s48/transform/backend"
+	"github.com/s48/transform/front"
 )
 
 // A compiled module, as link needs it, and as the modules compiled after
@@ -209,14 +210,14 @@ func (module *moduleT) makeObject() *moduleObjectT {
 	}
 	object.procNames = map[string]int{}
 	for i, vart := range module.funcVars {
-		obj, hasObject := vart.Flags["object"].(types.Object)
-		if hasObject {
+		obj := packageObject(vart)
+		if obj != nil {
 			object.procNames[objectName(obj)] = i
 		}
 	}
 	object.varNames = map[string]int{}
 	for _, packageVar := range module.frontEnd.PackageVars() {
-		obj := packageVar.Var.Flags["object"].(types.Object)
+		obj := front.PackageBinding(packageVar.Var).Object
 		object.varNames[objectName(obj)] = len(object.vars)
 		object.vars = append(object.vars, makeObjectVar(packageVar))
 	}

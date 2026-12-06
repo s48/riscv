@@ -108,11 +108,11 @@ func (primop *procCallPrimopT) EscapingParams(call *cps.CallNodeT) []bool {
 	if callee == nil {
 		return nil
 	}
-	packagePath, hasPath := callee.Flags[cps.PackagePathFlag].(string)
-	if !hasPath {
+	binding := front.PackageBinding(callee)
+	if binding == nil || binding.Path == "" {
 		return nil
 	}
-	proc := compiledModules.proc(packagePath, callee.Flags[cps.ObjectNameFlag].(string))
+	proc := compiledModules.proc(binding.Path, binding.Name)
 	if proc == nil {
 		return nil
 	}

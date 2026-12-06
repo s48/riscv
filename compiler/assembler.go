@@ -6,10 +6,10 @@ package compiler
 import (
 	"fmt"
 	"go/token"
-	"go/types"
 	"math/bits"
 
 	"github.com/s48/transform/cps"
+	"github.com/s48/transform/front"
 	"github.com/s48/transform/regs"
 )
 
@@ -367,7 +367,7 @@ func (insts *riscvInstsT) loadDataAddress(template []byte, dest any) {
 // Load the address of the package variable 'vart', which is in the data
 // section, and may be another module's.
 func (insts *riscvInstsT) loadVariableAddress(vart *cps.VariableT, dest any) {
-	symbol := objectSymbol(vart.Flags["object"].(types.Object))
+	symbol := objectSymbol(front.PackageBinding(vart).Object)
 	insts.addressLoad(dest, &fixupT{kind: symbolAddress, symbol: symbol})
 }
 

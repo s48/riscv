@@ -259,8 +259,8 @@ func (module *moduleT) generateProcs() {
 	generator := module.generator
 	for i, val := range module.funcVals {
 		vart := module.funcVars[i]
-		backend.ConvertPackageProc(val, vart, closureTypesT{})
-		procs := backend.ConvertClosures(val, closureTypesT{})
+		convertPackageProc(val, vart)
+		procs := convertClosures(val)
 		outgoing := map[*cps.CallNodeT]int{} // the sizes of their outgoing areas
 		for _, proc := range procs {
 			outgoing[proc] = passOnStack(proc)
@@ -277,7 +277,7 @@ func (module *moduleT) generateProcs() {
 			cps.PpCps(val)
 		}
 		for _, proc := range procs {
-			if proc == val && vart.HasFlag("method") {
+			if proc == val && front.IsMethod(vart) {
 				module.entryBlocks.Add(len(module.codeBlocks))
 				module.instCount += methodEntrySize
 			}
@@ -339,8 +339,7 @@ func knownProc(call *cps.CallNodeT) *codeTargetT {
 // Whether 'vart' is a procedure of another package, one that is a package
 // procedure but is not compiled here.
 func isExternalProc(vart *cps.VariableT) bool {
-	return vart.HasFlag("package") && !vart.HasFlag("packageVar") &&
-		vart.Flags["primop"] == nil && packageProcs[vart] == nil
+	return front.IsPackageProc(vart) && packageProcs[vart] == nil
 }
 
 // Each package procedure is compiled separately, except that an

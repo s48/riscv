@@ -482,28 +482,3 @@ func (proc *nativeProcT) kind() nativeTypeKindT  { return procType }
 func (proc *nativeProcT) sizeBytes() int         { return 8 }
 func (proc *nativeProcT) Underlying() types.Type { return proc }
 func (proc *nativeProcT) String() string         { return "proc" }
-
-// The types for closure conversion; see transform/backend/closure.go.
-type closureTypesT struct{}
-
-func (closureTypesT) StructType(fieldTypes []types.Type) types.Type {
-	fields := make([]structFieldT, len(fieldTypes))
-	for i, typ := range fieldTypes {
-		fields[i] = structFieldT{name: fmt.Sprintf("f%d", i), typ: typ.(nativeTypeT)}
-	}
-	return &nativeStructT{fields: fields}
-}
-
-func (closureTypesT) PointerType(contents types.Type) types.Type {
-	return &nativePointerT{contents.(nativeTypeT)}
-}
-
-func (closureTypesT) IsAggregate(typ types.Type) bool { return isAggregate(typ.(nativeTypeT)) }
-
-func (closureTypesT) IntType() types.Type { return theInt64Type }
-
-func (closureTypesT) SizeBytes(typ types.Type) int { return typ.(nativeTypeT).sizeBytes() }
-
-func (closureTypesT) ProcType() types.Type { return theProcType }
-
-func (closureTypesT) CodeType() types.Type { return theUint64Type }
