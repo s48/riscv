@@ -12,7 +12,7 @@ These are marked *(probe)*. All of the suite's tests passed at that
 time.
 
 Most unsupported constructs make the compiler panic with a message.
-Four do not, and they are the most important to know about (see
+Three do not, and they are the most important to know about (see
 **Wrong results**).
 
 ## Programs and packages
@@ -166,12 +166,13 @@ new struct's field.
 | `&^`, `&^=` | **no** ("no primop named '&^'") *(probe)* |
 | `if` with init and `else` chains | yes |
 | `for` with init/cond/post, cond only, or neither | yes |
+| per-iteration loop variables (Go 1.22) | yes (test `loopVariables`); see **Wrong results** for one exception |
 | `for range` over an integer, array, `*array` or slice, with key and/or value | yes |
 | `for range` over a string | **no**. With a value it is a compile error. With only a key, **the compiler does not terminate**. *(probe)* |
 | `switch` with a tag, with no tag, with init, multi-value `case`, `default`, `fallthrough` | yes |
 | `break` and `continue` without labels | yes |
 | labels, `goto` | yes (fixed 2026-11-30; test `gotoLabels`) |
-| labeled `break`/`continue` | **compile, but wrong**: never implemented, so the label is ignored (see below). Deferred, as TLS does not use them. |
+| labeled `break`/`continue`, on `for`, `range` and `switch` | yes (test `labeledBranches`) |
 | `return`, including returning a multi-value call | yes |
 | `defer`, `go`, `select` | **no** ("unrecognized statement") *(probe)* |
 | type switches, type assertions | **no**, and not planned (no run-time type information) |
@@ -253,26 +254,46 @@ label variables had the type of their `types.Label` object,
 `Typ[Invalid]`. `cpsBlockLabels` now gives them no type, like the
 other jump variables.
 
-Labeled `break` and `continue` were never implemented (the comment
-above `MakeEnv` says so), and they **ignore the label**: the `BranchStmt`
-case uses `breakVars.Top()` and `continueVars.Top()`, which are the
-innermost loop's targets. `continueBindings` and `breakBindings` in
-`envT` exist for labels but are not used yet. A probe that should print
-`[0 10 99]` prints `[0 2 -1 10 12 -1 -1 99]`.
+An array or struct variable declared before a label, in the same
+block, can't be used after the label: the front end panics with
+"referenced out of scope". `cpsBlockLabels` binds the labeled parts of
+the block before the first part, which binds the variable. Variables
+held in cells are not affected, as their cells are made at the start
+of the block. *(probe)*
 
 ## Wrong results
 
 These compile but give wrong answers. *(all probe)*
 
-1. **Loop variables are not per-iteration** (Go 1.22 semantics).
-   Closures made in a 3-clause `for` loop all see the final value
-   (`[3 3 3]` instead of `[0 1 2]`).
-2. **Labeled `break` / `continue`** act on the innermost loop (see
-   Labels).
-3. **`for i := range someString`** (key only) hangs the compiler.
-4. **A nil pointer dereference** is not checked. The emulator stops on
+1. **`for i := range someString`** (key only) hangs the compiler.
+2. **A nil pointer dereference** is not checked. The emulator stops on
    an access to address 0 ("address before start 0"), and this is
    reported as an error, not as a trap.
+3. **A closure or pointer made in a 3-clause loop's post statement**
+   gets the loop's variable, not the next iteration's. The post
+   statement runs on the loop's cell, which is copied into the next
+   iteration's cell afterwards (see `makeForLoop`). For example, the
+   closures made by `i, f = i+1, func() int { return i }` all see the
+   same variable.
+
+Fixed: loop variables were not per-iteration, so closures made in a
+3-clause `for` loop all saw the final value (`[3 3 3]` instead of
+`[0 1 2]`), and so did those made in a `range` loop. Each iteration now
+has its own variables. In a 3-clause loop, each variable declared by the
+init statement gets a new cell at the start of each iteration, copied
+from the loop's cell, and copied back at the end of the iteration,
+before the post statement. An array or struct variable is copied the
+same way, into a new aggregate made at the start of each iteration, and
+back; unlike the cells' copies, these copies are always done. A `range`
+loop counts with a hidden counter and binds or assigns the key and value
+at the start of each iteration, so assigning to the key in the body no
+longer changes which iterations are done, and a key assigned with `=`
+ends with the last iteration's value, not the limit. Loops whose
+variables are not captured, and are not arrays or structs, compile to
+the same code as before. The test is `loopVariables`.
+
+Fixed: labeled `break` and `continue` ignored the label and acted on
+the innermost loop. The test is `labeledBranches`.
 
 Fixed: struct and array `==` and `!=` compared the addresses of the
 data, not the contents, so two equal structs `{1,2} == {1,2}` gave

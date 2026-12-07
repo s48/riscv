@@ -1461,6 +1461,119 @@ next:
 	return 0
 }
 
+// Each iteration of a loop has its own loop variables, which closures
+// and pointers made in that iteration keep (Go 1.22).
+// n = 3
+func loopVariables(n int) int {
+	fs := make([]func() int, 6)
+	for i := 0; i < n; i++ {
+		fs[i] = func() int { return i }
+	}
+	print(fs[0]()*100 + fs[1]()*10 + fs[2]())
+	// Assigning to a closure's variable after the loop leaves the others
+	// alone.
+	for i := 0; i < n; i++ {
+		fs[i] = func() int { i += 10; return i }
+	}
+	print(fs[0]())
+	print(fs[0]())
+	print(fs[2]())
+	// The body's changes carry over to the next iteration.
+	k := 0
+	for i := 0; i < 10; i++ {
+		fs[k] = func() int { return i }
+		k++
+		i += 3
+	}
+	print(k)
+	print(fs[0]()*10000 + fs[1]()*100 + fs[2]())
+	// continue, also from an inner loop, and break, with no condition.
+	k = 0
+outer:
+	for i := 0; ; i++ {
+		if i == 4 {
+			i++
+			continue
+		}
+		if 6 < i {
+			break
+		}
+		fs[k] = func() int { return i }
+		k++
+		for {
+			i++
+			continue outer
+		}
+	}
+	print(k)
+	print(fs[0]()*10000 + fs[1]()*100 + fs[2]())
+	// Strings, pointers, two variables, and nested loops.
+	var ss [3]func() string
+	k = 0
+	for s := "a"; len(s) <= n; s += "b" {
+		ss[k] = func() string { return s }
+		k++
+	}
+	print(len(ss[0]())*100 + len(ss[1]())*10 + len(ss[2]()))
+	var ps [3]*int
+	for i := 0; i < n; i++ {
+		ps[i] = &i
+	}
+	print(*ps[0]*100 + *ps[1]*10 + *ps[2])
+	for i, j := 0, 10; i < n; i, j = i+1, j-1 {
+		fs[i] = func() int { return i * j }
+	}
+	print(fs[0]()*10000 + fs[1]()*100 + fs[2]())
+	for i := 0; i < 2; i++ {
+		for j := 0; j < 2; j++ {
+			fs[2*i+j] = func() int { return 10*i + j }
+		}
+	}
+	print(fs[0]()*1000000 + fs[1]()*10000 + fs[2]()*100 + fs[3]())
+	// range loops, over an integer, a slice, and an array.
+	for i := range n {
+		fs[i] = func() int { return i }
+	}
+	print(fs[0]()*100 + fs[1]()*10 + fs[2]())
+	for i, v := range []int{5, 6, n} {
+		fs[i] = func() int { return v*10 + i }
+	}
+	print(fs[0]()*10000 + fs[1]()*100 + fs[2]())
+	for i, p := range [2]eqPairT{{1, 2}, {3, n}} {
+		fs[i] = func() int { return p.a*10 + p.b }
+	}
+	print(fs[0]()*100 + fs[1]())
+	for i := range n {
+		ps[i] = &i
+	}
+	print(*ps[0]*100 + *ps[1]*10 + *ps[2])
+	// Assigning to the key does not change the iterations, and with =
+	// the key ends with the last iteration's.
+	count := 0
+	for i := range n {
+		i += 10
+		count += i
+	}
+	print(count)
+	last := -1
+	for last = range n + 2 {
+	}
+	print(last)
+	// Struct and array variables declared by the init statement.
+	k = 0
+	for p := (eqPairT{0, n}); p.a < n; p.a++ {
+		fs[k] = func() int { return p.a*10 + p.b }
+		p.b++
+		k++
+	}
+	print(fs[0]()*10000 + fs[1]()*100 + fs[2]())
+	for a := [2]int{0, n}; a[0] < 2; a[0]++ {
+		fs[a[0]] = func() int { return a[0]*10 + a[1] }
+	}
+	print(fs[0]()*100 + fs[1]())
+	return 0
+}
+
 type eqPairT struct {
 	a int
 	b int
