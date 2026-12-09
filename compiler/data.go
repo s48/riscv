@@ -80,7 +80,7 @@ func makeObjectVar(packageVar front.PackageVarT) objectVarT {
 	vart := packageVar.Var
 	nativeType := convertType(vart.Type)
 	result := objectVarT{
-		symbol: objectSymbol(front.PackageBinding(vart).Object),
+		symbol: packageSymbol(vart),
 		name:   vart.Name,
 		global: token.IsExported(vart.Name),
 		size:   nativeType.sizeBytes(),

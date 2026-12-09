@@ -5,7 +5,6 @@ package compiler
 
 import (
 	"go/token"
-	"go/types"
 
 	"github.com/s48/riscv/emulator"
 	"github.com/s48/transform/backend"
@@ -38,7 +37,7 @@ type moduleObjectT struct {
 	procs []objectProcT // the procedures, or the library routines
 	vars  []objectVarT  // the package variables, in source order
 	// The indices in 'procs' and 'vars' of the package's procedures and
-	// variables, by their names in the package (see objectName).  The
+	// variables, by their names in the package (see PackageBindingT).  The
 	// procedures that the front end makes, which have no types.Object,
 	// and the library routines are not named here, as other packages
 	// cannot refer to them.
@@ -158,14 +157,15 @@ func (modules compiledModulesT) proc(packagePath string, name string) *objectPro
 	return &module.procs[i]
 }
 
-// What is known of the package variable 'obj', of a package compiled
-// before the module being compiled, or nil if nothing is.
-func (modules compiledModulesT) variable(obj *types.Var) *objectVarT {
-	module := modules[obj.Pkg().Path()]
+// What is known of the package variable 'name' of the package
+// 'packagePath', if that package was compiled before the module being
+// compiled, or nil if nothing is.
+func (modules compiledModulesT) variable(packagePath string, name string) *objectVarT {
+	module := modules[packagePath]
 	if module == nil {
 		return nil
 	}
-	i, found := module.varNames[objectName(obj)]
+	i, found := module.varNames[name]
 	if !found {
 		return nil
 	}
@@ -210,15 +210,13 @@ func (module *moduleT) makeObject() *moduleObjectT {
 	}
 	object.procNames = map[string]int{}
 	for i, vart := range module.funcVars {
-		obj := packageObject(vart)
-		if obj != nil {
-			object.procNames[objectName(obj)] = i
+		if packageObject(vart) != nil {
+			object.procNames[front.PackageBinding(vart).Name] = i
 		}
 	}
 	object.varNames = map[string]int{}
 	for _, packageVar := range module.frontEnd.PackageVars() {
-		obj := front.PackageBinding(packageVar.Var).Object
-		object.varNames[objectName(obj)] = len(object.vars)
+		object.varNames[front.PackageBinding(packageVar.Var).Name] = len(object.vars)
 		object.vars = append(object.vars, makeObjectVar(packageVar))
 	}
 	if module.initProc != nil {

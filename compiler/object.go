@@ -421,13 +421,10 @@ func packageObject(vart *cps.VariableT) types.Object {
 }
 
 // The symbol of 'vart', a package procedure or variable, from its
-// types.Object or, if it has none, as a forwarder for a method
-// expression does not, from its package path and name.
+// package path and name.  These are the same in every package that
+// refers to it.
 func packageSymbol(vart *cps.VariableT) string {
 	binding := front.PackageBinding(vart)
-	if binding.Object != nil {
-		return objectSymbol(binding.Object)
-	}
 	return pathToPrefix(binding.Path) + "." + binding.Name
 }
 

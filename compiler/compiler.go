@@ -182,20 +182,13 @@ func (module *moduleT) convert(sourceDir string, entryPointName string) {
 	resetTypeCache()
 
 	frontEnd.ProcessDecls()
-	var entryVar *cps.VariableT
-	var roots []*cps.VariableT
-	if entryPointName == "" {
-		roots = frontEnd.CompiledFuncs()
-	} else {
-		entryVar = module.findEntryPoint(entryPointName)
-		roots = []*cps.VariableT{entryVar}
+	if entryPointName != "" {
+		frontEnd.SetEntryPoint(entryPointName)
 	}
+	funcVars, funcVals, forwarders := frontEnd.ConvertFuncs(module.debug.Contains("convert"))
+	entryVar := frontEnd.EntryPoint()
 	// The runtime calls the initialization procedure, through .init_array.
-	initVar := frontEnd.MakeInitProc()
-	if initVar != nil {
-		roots = append(roots, initVar)
-	}
-	funcVars, funcVals, forwarders := frontEnd.ConvertFuncs(roots, module.debug.Contains("convert"))
+	initVar := frontEnd.InitProc()
 
 	for lambda := range cps.Lambdas {
 		convertTypes(lambda)
@@ -233,21 +226,6 @@ func (module *moduleT) convert(sourceDir string, entryPointName string) {
 	for i, vart := range module.funcVars {
 		packageProcs[vart] = module.funcVals[i]
 	}
-}
-
-// The variable of the entry point, a function in the module's package.
-func (module *moduleT) findEntryPoint(entryPointName string) *cps.VariableT {
-	frontEnd := module.frontEnd
-	entryPackage := frontEnd.Packages[0]
-	for vart, decl := range frontEnd.Funcs {
-		def := frontEnd.TypesInfo.Defs[decl.Name]
-		// Methods can have the same name as the entry point.
-		if decl.Recv == nil && def.Pkg() == entryPackage.TypesPackage && def.Name() == entryPointName {
-			return vart
-		}
-	}
-	panicf("entry point '%s' not found", entryPointName)
-	return nil
 }
 
 // Each package procedure is compiled separately: converted to the
