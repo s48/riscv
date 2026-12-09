@@ -64,6 +64,20 @@ func initOrder() int {
 	return 0
 }
 
+// A blank variable's initializer is called, and its value discarded.
+var pvBlankCalls int
+var _ = pvBlankInit()
+
+func pvBlankInit() int {
+	pvBlankCalls += 1
+	return 7
+}
+
+func blankVar() int {
+	print(pvBlankCalls)
+	return 0
+}
+
 func pvBump(p *int, k int) {
 	*p += k
 }

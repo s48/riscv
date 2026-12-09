@@ -215,7 +215,7 @@ func (module *moduleT) makeObject() *moduleObjectT {
 		}
 	}
 	object.varNames = map[string]int{}
-	for _, packageVar := range module.frontEnd.PackageVars() {
+	for _, packageVar := range module.frontEnd.PackageVars {
 		object.varNames[front.PackageBinding(packageVar.Var).Name] = len(object.vars)
 		object.vars = append(object.vars, makeObjectVar(packageVar))
 	}
