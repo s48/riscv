@@ -39,7 +39,10 @@ func (primop *codePointerPrimopT) generate(insts *riscvInstsT, call *cps.CallNod
 // be made without knowing whether its method has one.  The closure is
 // allocated by the allocateObject routine, and is in a0; the receiver is
 // in a4, which the routine does not change.
-type methodValuePrimopT struct{ cps.MethodValuePrimopT }
+type methodValuePrimopT struct{}
+
+func (primop *methodValuePrimopT) Name() string                 { return "methodValue" }
+func (primop *methodValuePrimopT) Simplify(call *cps.CallNodeT) { cps.SimplifyMethodValue(call) }
 
 const methodValueSize = 16
 

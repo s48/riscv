@@ -6,6 +6,7 @@ package compiler
 import (
 	"fmt"
 	"go/constant"
+	"go/token"
 	"go/types"
 	"math"
 	"math/bits"
@@ -42,10 +43,10 @@ func init() {
 	addPrimop(&ifPrimopT{})
 	addPrimop(&ifEqPrimopT{})
 	addPrimop(&ifLtPrimopT{})
-	addPrimop(&compPrimopT{cps.CompPrimopT{"<", "if<", false}})
-	addPrimop(&compPrimopT{cps.CompPrimopT{">=", "if<", true}})
-	addPrimop(&compPrimopT{cps.CompPrimopT{"==", "if=", false}})
-	addPrimop(&compPrimopT{cps.CompPrimopT{"!=", "if=", true}})
+	addPrimop(&compPrimopT{"<", "if<", false})
+	addPrimop(&compPrimopT{">=", "if<", true})
+	addPrimop(&compPrimopT{"==", "if=", false})
+	addPrimop(&compPrimopT{"!=", "if=", true})
 	addPrimop(&memoryComparePrimopT{})
 	addPrimop(&letPrimopT{})
 	addPrimop(&letrecPrimopT{})
@@ -58,9 +59,9 @@ func init() {
 	addPrimop(&syscallPrimopT{})
 }
 
-// These inherit simplifiers and other methods from the compiler core.
+type procLambdaPrimopT struct{}
 
-type procLambdaPrimopT struct{ cps.ProcLambdaPrimopT }
+func (primop *procLambdaPrimopT) Name() string { return "procLambda" }
 
 // The continuation is in ra and the arguments in a0-a7.  passOnStack
 // has removed any others, which are on the stack.
@@ -83,7 +84,16 @@ func (primop *procLambdaPrimopT) generate(insts *riscvInstsT, call *cps.CallNode
 	}
 }
 
-type procCallPrimopT struct{ cps.ProcCallPrimopT }
+type procCallPrimopT struct{}
+
+func (primop *procCallPrimopT) Name() string                      { return "procCall" }
+func (primop *procCallPrimopT) SideEffects() bool                 { return true }
+func (primop *procCallPrimopT) Simplify(call *cps.CallNodeT)      { cps.SimplifyProcCall(call) }
+func (primop *procCallPrimopT) CalledArg(call *cps.CallNodeT) int { return 0 }
+func (primop *procCallPrimopT) ArgumentStart() int                { return 1 }
+func (primop *procCallPrimopT) InlineProcedureCall(call *cps.CallNodeT, proc *cps.CallNodeT) {
+	cps.TurnCallIntoLet(call, proc)
+}
 
 // A known procedure needs no register, as its code is jumped to
 // directly, and the arguments, the first of which may be its closure,
@@ -131,7 +141,9 @@ func procCallFirstArg(call *cps.CallNodeT) int {
 	return call.ArgumentStart()
 }
 
-type returnPrimopT struct{ cps.ReturnPrimopT }
+type returnPrimopT struct{}
+
+func (primop *returnPrimopT) Name() string { return "return" }
 
 func (primop *returnPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
 	inputs := make(regUsesT, len(call.Inputs))
@@ -218,20 +230,28 @@ func (primop *methodCallPrimopT) InlineProcedureCall(call *cps.CallNodeT, proc *
 	cps.TurnCallIntoLet(call, proc)
 }
 
-type jumpLambdaPrimopT struct{ cps.JumpLambdaPrimopT }
+type jumpLambdaPrimopT struct{}
+
+func (primop *jumpLambdaPrimopT) Name() string { return "jumpLambda" }
 
 func (primop *jumpLambdaPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
 	return nil, lambdaOutRegSpecs(call)
 }
 func (primop *jumpLambdaPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {}
 
-type jumpPrimopT struct{ cps.JumpPrimopT }
+type jumpPrimopT struct{}
+
+func (primop *jumpPrimopT) Name() string                 { return "jump" }
+func (primop *jumpPrimopT) Simplify(call *cps.CallNodeT) { cps.SimplifyJump(call) }
 
 // if(x), for a bool 'x' that is not the result of a comparison, such as
 // one returned by a procedure.  A comparison whose result is only tested
 // by an 'if' is combined with it, becoming if< or if=.  This branches on
 // whether x is nonzero.
-type ifPrimopT struct{ cps.IfPrimopT }
+type ifPrimopT struct{}
+
+func (primop *ifPrimopT) Name() string                 { return "if" }
+func (primop *ifPrimopT) Simplify(call *cps.CallNodeT) { cps.SimplifyIf(call) }
 
 func (primop *ifPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
 	return uses(intIn), nil
@@ -253,15 +273,39 @@ func (ifPrimopT) generateJump(
 	branch(insts, call.Inputs[0], r0, offset, offsets, jumpSize, 0x1, 0x0) // bne, beq
 }
 
-type letPrimopT struct{ cps.LetPrimopT }
-type letrecPrimopT struct{ cps.LetrecPrimopT }
+type letPrimopT struct{}
 
-type makeCellPrimopT struct{ cps.MakeCellPrimopT }
-type cellRefPrimopT struct{ cps.CellRefPrimopT }
-type cellSetPrimopT struct{ cps.CellSetPrimopT }
+func (primop *letPrimopT) Name() string                 { return "let" }
+func (primop *letPrimopT) Simplify(call *cps.CallNodeT) { cps.SimplifyLet(call) }
 
-type pointerRefPrimopT struct{ cps.PointerRefPrimopT }
-type pointerSetPrimopT struct{ cps.PointerSetPrimopT }
+type letrecPrimopT struct{}
+
+func (primop *letrecPrimopT) Name() string                 { return "letrec" }
+func (primop *letrecPrimopT) Simplify(call *cps.CallNodeT) { cps.SimplifyLetrec(call) }
+
+type makeCellPrimopT struct{}
+
+func (primop *makeCellPrimopT) Name() string                 { return "makeCell" }
+func (primop *makeCellPrimopT) Simplify(call *cps.CallNodeT) { cps.SimplifyMakeCell(call) }
+
+type cellRefPrimopT struct{}
+
+func (primop *cellRefPrimopT) Name() string      { return "cellRef" }
+func (primop *cellRefPrimopT) SideEffects() bool { return true }
+
+type cellSetPrimopT struct{}
+
+func (primop *cellSetPrimopT) Name() string      { return "cellSet" }
+func (primop *cellSetPrimopT) SideEffects() bool { return true }
+
+type pointerRefPrimopT struct{}
+
+func (primop *pointerRefPrimopT) Name() string { return "pointerRef" }
+
+type pointerSetPrimopT struct{}
+
+func (primop *pointerSetPrimopT) Name() string      { return "pointerSet" }
+func (primop *pointerSetPrimopT) SideEffects() bool { return true }
 
 // A cell is allocated in the heap, with a header (see library.go), and
 // holds a 64-bit word, or, for a variable whose address is taken and
@@ -419,7 +463,16 @@ func (primop *cellSetPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) 
 
 // A comparison whose result is only tested by an 'if' is combined with
 // it, becoming if< or if=.  Otherwise the result is a bool value, 1 or 0.
-type compPrimopT struct{ cps.CompPrimopT }
+type compPrimopT struct {
+	name       string
+	condPrimop string // the conditional that it becomes when combined with an 'if'
+	condNegate bool   // whether the 'if' arms are swapped when combining
+}
+
+func (primop *compPrimopT) Name() string { return primop.name }
+func (primop *compPrimopT) Simplify(call *cps.CallNodeT) {
+	cps.SimplifyBooleanOp(call, primop.condPrimop, primop.condNegate)
+}
 
 // The inputs, which may be pointers or strings, are only read.
 func (primop *compPrimopT) InputKept(call *cps.CallNodeT, i int) bool { return false }
@@ -551,7 +604,10 @@ func (primop *compPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {
 	}
 }
 
-type ifLtPrimopT struct{ cps.IfLtPrimopT }
+type ifLtPrimopT struct{}
+
+func (primop *ifLtPrimopT) Name() string                 { return "if<" }
+func (primop *ifLtPrimopT) Simplify(call *cps.CallNodeT) { cps.SimplifyCond(call, token.LSS) }
 
 // The inputs, which may be strings, are only read.
 func (primop *ifLtPrimopT) InputKept(call *cps.CallNodeT, i int) bool { return false }
@@ -596,7 +652,10 @@ func (ifLtPrimopT) generateJump(
 	}
 }
 
-type ifEqPrimopT struct{ cps.IfEqPrimopT }
+type ifEqPrimopT struct{}
+
+func (primop *ifEqPrimopT) Name() string                 { return "if=" }
+func (primop *ifEqPrimopT) Simplify(call *cps.CallNodeT) { cps.SimplifyCond(call, token.EQL) }
 
 // The inputs, which may be pointers or strings, are only read.
 func (primop *ifEqPrimopT) InputKept(call *cps.CallNodeT, i int) bool { return false }
@@ -929,7 +988,9 @@ func (insts *riscvInstsT) moveLocation(from regs.RegLocationT, to regs.RegLocati
 	}
 }
 
-type loadRegPrimopT struct{ cps.LoadRegPrimopT }
+type loadRegPrimopT struct{}
+
+func (primop *loadRegPrimopT) Name() string { return "loadReg" }
 
 func (primop *loadRegPrimopT) RegisterUsage(call *cps.CallNodeT) ([]*cps.RegUseSpecT, []*cps.RegUseSpecT) {
 	return nil, uses(intOut)

@@ -74,8 +74,9 @@ func (insts *riscvInstsT) trap() {
 // or a string, given as its parts, are its length and capacity, so
 // there is never any code to generate.
 
-type lenPrimopT struct{ cps.LenPrimopT }
+type lenPrimopT struct{}
 
+func (primop *lenPrimopT) Name() string                              { return "len" }
 func (primop *lenPrimopT) Simplify(call *cps.CallNodeT)              { letInput(call, 1) }
 func (primop *lenPrimopT) InputKept(call *cps.CallNodeT, i int) bool { return false }
 func (primop *lenPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
@@ -122,7 +123,9 @@ func dropInput(call *cps.CallNodeT, i int) {
 // string's two, and the simplifier changes the call to dataIndex of the
 // data pointer and the length, so there is never any code to generate.
 
-type sliceIndexPrimopT struct{ cps.SliceIndexPrimopT }
+type sliceIndexPrimopT struct{}
+
+func (primop *sliceIndexPrimopT) Name() string { return "sliceIndex" }
 
 func (primop *sliceIndexPrimopT) Simplify(call *cps.CallNodeT) {
 	if len(call.Inputs) == 4 {
