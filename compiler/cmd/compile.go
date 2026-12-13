@@ -71,6 +71,7 @@ var tests = []*testT{
 	{"rem", []uint64{17, 5}, []uint64{2}, 0},
 	{"shl", []uint64{3, 4}, []uint64{48}, 0},
 	{"shr", []uint64{100, 2}, []uint64{25}, 0},
+	{"bigVariableShifts", []uint64{uint64(-5 & 0xFFFFFFFFFFFFFFFF), 64}, []uint64{0, uint64(-1 & 0xFFFFFFFFFFFFFFFF), 0, 0, uint64(-40 & 0xFFFFFFFFFFFFFFFF), uint64(-1 & 0xFFFFFFFFFFFFFFFF), uint64(-1 & 0xFFFFFFFFFFFFFFFF), 0}, 0},
 	{"negate", []uint64{3}, []uint64{uint64(-3 & 0xFFFFFFFFFFFFFFFF)}, 0},
 	{"bitNot", []uint64{12}, []uint64{uint64(-13 & 0xFFFFFFFFFFFFFFFF)}, 0},
 	{"unaryNarrow", []uint64{5}, []uint64{uint64(-5 & 0xFFFFFFFFFFFFFFFF), 251, uint64(-6 & 0xFFFFFFFFFFFFFFFF), 250}, 0},
@@ -119,6 +120,22 @@ var tests = []*testT{
 	{"signedDivConst", nil, []uint64{18446744073709551613, 18446744073709551614, 18446744073709551611}, 13},
 	{"negateConst", nil, []uint64{uint64(-5 & 0xFFFFFFFFFFFFFFFF)}, 7},
 	{"bitNotConst", nil, []uint64{uint64(-13 & 0xFFFFFFFFFFFFFFFF)}, 7},
+
+	// rules.go: the arithmetic rewrite rules.
+	{"reassociateAdd", []uint64{5}, []uint64{12}, 8},
+	{"reassociateShared", []uint64{5}, []uint64{25}, 9},
+	{"reassociateUses", []uint64{5}, []uint64{12, 13}, 12},
+	{"reassociateKept", []uint64{5}, []uint64{8, 12}, 13},
+	{"reassociateSub", []uint64{5}, []uint64{4, 12, 2, 18, 30, 0, 7, 3, uint64(-5 & 0xFFFFFFFFFFFFFFFF)}, 39},
+	{"reassociateBitwise", []uint64{5}, []uint64{4, 15, 0}, 16},
+	{"literalsSecond", []uint64{5}, []uint64{8, 15, 4, 13, 3}, 23},
+	{"reassociateMinusOne", []uint64{5}, []uint64{uint64(-15 & 0xFFFFFFFFFFFFFFFF), uint64(-7 & 0xFFFFFFFFFFFFFFFF)}, 12},
+	{"reassociateNarrow", []uint64{5}, []uint64{49}, 11},
+	{"bigLiteralShifts", []uint64{5}, []uint64{0, uint64(-1 & 0xFFFFFFFFFFFFFFFF), 0, 0}, 18},
+	{"mergeShifts", []uint64{1}, []uint64{128, 0, uint64(-8 & 0xFFFFFFFFFFFFFFFF), uint64(-1 & 0xFFFFFFFFFFFFFFFF), 0, 0}, 27},
+	{"identities", []uint64{5}, []uint64{5, 0, 5, 0, 0, 5, 0, 5, 5, 5, 5, 5, 5}, 43},
+	{"moreIdentities", []uint64{5, 7}, []uint64{uint64(-5 & 0xFFFFFFFFFFFFFFFF), uint64(-6 & 0xFFFFFFFFFFFFFFFF), 5, uint64(-1 & 0xFFFFFFFFFFFFFFFF), 5, 5, 2, uint64(-2 & 0xFFFFFFFFFFFFFFFF), uint64(-2 & 0xFFFFFFFFFFFFFFFF), 0, 0, uint64(-1 & 0xFFFFFFFFFFFFFFFF), uint64(-1 & 0xFFFFFFFFFFFFFFFF), uint64(-1 & 0xFFFFFFFFFFFFFFFF), uint64(-1 & 0xFFFFFFFFFFFFFFFF), uint64(-1 & 0xFFFFFFFFFFFFFFFF), uint64(-1 & 0xFFFFFFFFFFFFFFFF), uint64(-5 & 0xFFFFFFFFFFFFFFFF), 6, uint64(-5 & 0xFFFFFFFFFFFFFFFF), uint64(-5 & 0xFFFFFFFFFFFFFFFF), uint64(-6 & 0xFFFFFFFFFFFFFFFF), 5, uint64(-1 & 0xFFFFFFFFFFFFFFFF), 0, 0}, 86},
+	{"conversions", []uint64{300}, []uint64{44, 300, 300, 44}, 21},
 
 	// regression.go: bugs that have been fixed.
 	{"negVar", []uint64{3}, []uint64{7}, 0},
@@ -247,6 +264,7 @@ var bugTests = []*testT{}
 var trapTests = []*testT{
 	{"divZero", []uint64{7, 0}, []uint64{3}, 0},
 	{"remZero", []uint64{7, 0}, []uint64{1}, 0},
+	{"shiftNegative", []uint64{3, uint64(-1 & 0xFFFFFFFFFFFFFFFF)}, []uint64{3}, 0},
 	{"indexTooBig", []uint64{4}, []uint64{1}, 0},
 	{"indexNegative", []uint64{uint64(-1 & 0xFFFFFFFFFFFFFFFF)}, []uint64{1}, 0},
 	{"heapOverflow", []uint64{1}, []uint64{1}, 0},
@@ -284,9 +302,15 @@ var writeHeapDump = flag.Bool("dumpheap", false,
 	"Write the run's heap dump, as <test>.heap (see heap_dump.go).")
 var checkDumpFile = flag.String("checkdump", "",
 	"Check the heap in this heap dump, natively, and exit.")
+var printPatterns = flag.Bool("patterns", false,
+	"Print the pattern rules, each preceded by its index, and exit.")
 
 func main() {
 	flag.Parse()
+	if *printPatterns {
+		compiler.PrintPatternRules()
+		return
+	}
 	if *checkDumpFile != "" {
 		fmt.Printf("%s\n", checkDump(*checkDumpFile))
 		return

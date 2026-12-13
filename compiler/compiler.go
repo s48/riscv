@@ -153,9 +153,12 @@ func compilePackage(
 ) *moduleObjectT {
 	module := makeModule(compiled)
 	compiledModules = compiled
+	cps.ResetPatternUses()
 	module.convert(sourceDir, entryPointName)
 	module.generateProcs()
-	return module.makeObject()
+	object := module.makeObject()
+	writePatternUses(module.packagePath, entryPointName)
+	return object
 }
 
 // A front end that loads the substitute packages in place of the

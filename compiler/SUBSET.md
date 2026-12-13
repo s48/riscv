@@ -199,7 +199,11 @@ new struct's field.
 - Indexing and slicing (`s[i]`, `s[i:j]`, `s[i:j:k]`) of arrays,
   pointers to arrays, slices and strings.
 - Composite literals for arrays (including `[...]T`), slices and
-  structs, keyed or positional, nested.
+  structs, keyed or positional, nested. An element that is a pointer
+  with its `&T` elided, as in `[]*T{{X: 1}}`, is **not** supported
+  ("makeLiteral of unsupported type pointer(struct(T))"); writing
+  `[]*T{&T{X: 1}}` works. (Found 2026-12-09 compiling the protobuf
+  emulator test, `protobuf/emutest/device`.)
 - Function literals and closures, including closures that assign to
   captured variables. Procedure values, including values stored in
   structs and arrays and returned from functions. Recursive local

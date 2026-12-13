@@ -115,25 +115,6 @@ type monopPrimopT struct {
 }
 
 func (primop *monopPrimopT) Name() string { return primop.name }
-func (primop *monopPrimopT) Simplify(call *cps.CallNodeT) {
-	x := call.Inputs[0]
-	if !cps.IsLiteralNode(x) {
-		cps.DefaultSimplify(call)
-		return
-	}
-	xLit := x.(*cps.LiteralNodeT)
-	// For XOR, a nonzero precision gives the unsigned complement
-	// (x ^ (1<<prec - 1)), so signed types use 0, which gives -x-1.
-	typ := xLit.Type.(nativeTypeT)
-	prec := uint(0)
-	if !isSignedType(typ) {
-		prec = uint(typ.sizeBytes() * 8)
-	}
-	xLit.Value = constant.UnaryOp(primop.token, xLit.Constant(), prec)
-	cps.WrapIntLiteral(xLit)
-	call.Primop = cps.LookupPrimop("let")
-	cps.MarkChanged(call)
-}
 
 func (primop *monopPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
 	return uses(intIn), uses(intOut)
@@ -164,46 +145,71 @@ func init() {
 	// logical shift SRL for unsigned values and the arithmetic shift
 	// SRA for signed ones.  The output has the type of the value
 	// shifted.  An arithmetic shift of a sign-extended value stays
-	// sign-extended.  The shift amount is masked to the low 6 bits
-	// (RV64's shamt width), so there's no need to do that here.
-	addPrimop(&shiftPrimopT{"<<", token.SHL, funct37T{0x1, 0x00, true}, nil})                          // SLL
-	addPrimop(&shiftPrimopT{">>", token.SHR, funct37T{0x5, 0x00, false}, &funct37T{0x5, 0x20, false}}) // SRL, SRA
+	// sign-extended.  The instructions use only the low 6 bits of the
+	// count, so a count of 64 or more is checked for (see generate).
+	addPrimop(&shiftPrimopT{"<<", funct37T{0x1, 0x00, true}, nil})                          // SLL
+	addPrimop(&shiftPrimopT{">>", funct37T{0x5, 0x00, false}, &funct37T{0x5, 0x20, false}}) // SRL, SRA
 }
 
 type shiftPrimopT struct {
-	name       string
-	constantOp token.Token
-	unsigned   funct37T  // see binopPrimopT
-	signed     *funct37T // see binopPrimopT
+	name     string
+	unsigned funct37T  // see binopPrimopT
+	signed   *funct37T // see binopPrimopT
 }
 
 func (primop *shiftPrimopT) Name() string { return primop.name }
-func (primop *shiftPrimopT) Simplify(call *cps.CallNodeT) {
-	n := call.Inputs[0]
-	shift := call.Inputs[1]
-	if cps.IsLiteralNode(n) && cps.IsLiteralNode(shift) {
-		nLit := n.(*cps.LiteralNodeT)
-		shiftValue := uint(valueAsInt(shift))
-		nLit.Value = constant.Shift(nLit.Constant(), primop.constantOp, shiftValue)
-		cps.WrapIntLiteral(nLit)
-		cps.DetachInput(shift)
-		cps.RemoveNullInputs(call, 1)
-		call.Primop = cps.LookupPrimop("let")
-		cps.MarkChanged(call)
-		return
-	}
-	cps.DefaultSimplify(call)
-}
 func (primop *shiftPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
 	return uses(intIn, intIn), uses(intOut)
 }
 
+// A shift by 64 or more gives 0, except that a signed right shift gives
+// -1 for a negative value, the same as shifting it by 63.  Go panics on
+// a negative count; we trap with an ebreak, as for division by zero.
 func (primop *shiftPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {
 	funct37 := signedOrNot(call, &primop.unsigned, primop.signed)
-	insts.rFormat(funct37.funct7, call.Inputs[1], call.Inputs[0], funct37.funct3, call.Outputs[0], 0x33)
+	value := call.Inputs[0]
+	count := call.Inputs[1]
+	out := call.Outputs[0]
+	small := isSmallShiftCount(count)
+	if !small && isSignedType(nodeType(count)) {
+		insts.branch(5, count, r0, 8)     // bge: skip the ebreak if count >= 0
+		insts.iFormat(1, r0, 0, r0, 0x73) // ebreak
+	}
+	switch {
+	case small:
+		insts.rFormat(funct37.funct7, count, value, funct37.funct3, out, 0x33)
+	case funct37 == primop.signed:
+		insts.iFormat(64, count, 3, rTemp, 0x13)       // sltiu t0, count, 64
+		insts.iFormat(-1, rTemp, 0, rTemp, 0x13)       // addi t0, t0, -1
+		insts.rFormat(0, count, rTemp, 6, rTemp, 0x33) // or t0, t0, count
+		insts.rFormat(funct37.funct7, rTemp, value, funct37.funct3, out, 0x33)
+	default:
+		insts.iFormat(64, count, 3, rTemp, 0x13) // sltiu t0, count, 64
+		insts.rFormat(funct37.funct7, count, value, funct37.funct3, out, 0x33)
+		insts.rFormat(0x20, rTemp, r0, 0, rTemp, 0x33) // sub t0, zero, t0
+		insts.rFormat(0, rTemp, out, 7, out, 0x33)     // and out, out, t0
+	}
 	if funct37.wraps {
 		insts.extendResult(call)
 	}
+}
+
+// True if 'count' is a literal from 0 to 63, or a variable loaded with
+// one.
+func isSmallShiftCount(count cps.NodeT) bool {
+	reference, isReference := count.(*cps.ReferenceNodeT)
+	if isReference {
+		binder := reference.Variable.Binder
+		if binder == nil || binder.Primop.Name() != "loadReg" {
+			return false
+		}
+		count = binder.Inputs[0]
+	}
+	if !cps.IsLiteralNode(count) {
+		return false
+	}
+	value, exact := constant.Int64Val(count.(*cps.LiteralNodeT).Constant())
+	return exact && 0 <= value && value < 64
 }
 
 //----------------------------------------------------------------
@@ -238,19 +244,9 @@ type convertIntPrimopT struct {
 
 func (primop *convertIntPrimopT) Name() string { return primop.name }
 
-// A literal input is converted here: it gets the output's type and is
-// wrapped to that type's range.
-func (primop *convertIntPrimopT) Simplify(call *cps.CallNodeT) {
-	x := call.Inputs[0]
-	if !cps.IsLiteralNode(x) {
-		cps.DefaultSimplify(call)
-		return
-	}
-	xLit := x.(*cps.LiteralNodeT)
-	xLit.Type = call.Outputs[0].Type
-	cps.WrapIntLiteral(xLit)
-	call.Primop = cps.LookupPrimop("let")
-	cps.MarkChanged(call)
+// For cps.ConversionPrimopT.
+func (primop *convertIntPrimopT) ConvertsTo(call *cps.CallNodeT) cps.PatternTypeT {
+	return call.Outputs[0].Type.(cps.PatternTypeT)
 }
 func (primop *convertIntPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
 	return uses(intIn), uses(intOut)

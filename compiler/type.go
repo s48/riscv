@@ -218,6 +218,14 @@ func (atomic *atomicTypeT) IntegerSize() (int, bool) {
 	return atomic.size, isSignedType(atomic)
 }
 
+// For cps.PatternTypeT.  The conversion primops have the types' names.
+func (atomic *atomicTypeT) ConversionPrimop() cps.PrimopT {
+	if atomic.nativeKind == boolType {
+		return nil
+	}
+	return cps.LookupPrimop(atomic.name)
+}
+
 var theBoolType = &atomicTypeT{boolType, "bool", 1}
 var theInt8Type = &atomicTypeT{int8Type, "int8", 1}
 var theUint8Type = &atomicTypeT{uint8Type, "uint8", 1}

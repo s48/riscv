@@ -27,6 +27,13 @@ func remZero(x int, y int) int {
 	return 0
 }
 
+// x = 3, n = -1 -> 3, then a trap
+func shiftNegative(x int, n int) int {
+	print(x << (n + 1))
+	print(x << n)
+	return 0
+}
+
 // n = 4 -> 1, then a trap
 func indexTooBig(n int) int {
 	var a [4]int

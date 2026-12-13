@@ -42,6 +42,8 @@ var executable = flag.String("executable", "",
 	"Write the device's linked program, as <executable>-<role>, for objdump and addr2line.")
 var allocProfile = flag.Bool("allocprofile", false,
 	"Print the device's allocations by function and kind (see allocprofile.go).")
+var printPatterns = flag.Bool("patterns", false,
+	"Print the pattern rules, each preceded by its index, and exit.")
 
 // The names in the certificates, which the device's client checks
 // (see the device package).
@@ -68,6 +70,10 @@ func main() {
 	// otherwise.
 	flag.Set("heapspace", strconv.Itoa(emulator.MaxHeapSpaceSize))
 	flag.Parse()
+	if *printPatterns {
+		compiler.PrintPatternRules()
+		return
+	}
 	roles := []string{"client", "server"}
 	if *role != "both" {
 		roles = []string{*role}

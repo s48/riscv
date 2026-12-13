@@ -243,6 +243,21 @@ func shr(x int, y int) int {
 	return 0
 }
 
+// Shifts by counts of 64 or more, which the shift instructions would
+// reduce to their low six bits, and by a smaller count.
+// x = -5, n = 64 -> 0, -1, 0, 0, -40, -1, -1, 0
+func bigVariableShifts(x int, n uint) int {
+	print(x << n)
+	print(x >> n)
+	print(-x >> n)
+	print(int(uint(x) >> n))
+	print(x << (n - 61))
+	print(x >> (n - 61))
+	print(int(int8(x) >> n))
+	print(int(uint8(x) << n))
+	return 0
+}
+
 func shrConst() int {
 	print(64 >> 3)
 	return 0
