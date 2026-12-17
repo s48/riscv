@@ -49,3 +49,17 @@ func stringStructCompare(n int) int {
 	print(useBool(x == y))
 	return 0
 }
+
+// The arguments of a variadic call are not put in a slice.
+func sumAll(xs ...int) int {
+	sum := 0
+	for _, x := range xs {
+		sum += x
+	}
+	return sum
+}
+
+func variadicCall() int {
+	print(sumAll(1, 2, 3))
+	return 0
+}

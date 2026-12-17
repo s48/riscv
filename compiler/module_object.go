@@ -8,6 +8,7 @@ import (
 
 	"github.com/s48/riscv/emulator"
 	"github.com/s48/transform/backend"
+	"github.com/s48/transform/cps"
 	"github.com/s48/transform/front"
 )
 
@@ -15,7 +16,8 @@ import (
 // it need to know of its package's procedures and variables.  It holds
 // only plain data, nothing of the compiler's internal state, such as CPS
 // nodes or the front end's types, so that what compiling the module made
-// can be discarded, and so that it could be saved.
+// can be discarded, and so that it could be saved.  The procedures'
+// templates are plain data, apart from their native types.
 //
 // A module compiled later finds a procedure or variable of this one that
 // it refers to by the import path and the name that it gets from its
@@ -71,10 +73,13 @@ type objectProcT struct {
 	offset         int
 	global         bool
 	escapingParams []bool
+	// The procedure's template, if later packages may inline it (see
+	// inlineSmallProcs), or nil.
+	template []cps.NodeTemplateT
 }
 
 // A package variable: its symbol, its name, for the listing, whether
-// it is exported, its size and starting value, and, if it is one of the
+// its symbol is global, its size and starting value, and, if it is one of the
 // garbage collector's roots, the descriptor of its type.  A variable
 // that starts with a string has the address of a string literal's
 // bytes, which link adds to the data and fills in, and its length.
@@ -204,8 +209,9 @@ func (module *moduleT) makeObject() *moduleObjectT {
 		object.procs = append(object.procs, objectProcT{
 			symbol:         procSymbol(module.packagePath, vart, val),
 			offset:         module.procOffsets[val],
-			global:         val == module.entryPoint || token.IsExported(vart.Name),
+			global:         true,
 			escapingParams: escaping,
+			template:       module.templates[vart],
 		})
 	}
 	object.procNames = map[string]int{}
@@ -215,7 +221,7 @@ func (module *moduleT) makeObject() *moduleObjectT {
 		}
 	}
 	object.varNames = map[string]int{}
-	for _, packageVar := range module.frontEnd.PackageVars {
+	for _, packageVar := range module.packageVars {
 		object.varNames[front.PackageBinding(packageVar.Var).Name] = len(object.vars)
 		object.vars = append(object.vars, makeObjectVar(packageVar))
 	}
@@ -257,7 +263,7 @@ func (object *moduleObjectT) addInst(module *moduleT, at int, inst instT) {
 	object.code[at] = inst.bits
 	line := emulator.LineRecord{}
 	if inst.pos != token.NoPos {
-		position := module.frontEnd.FileSet.Position(inst.pos)
+		position := module.fileSet.Position(inst.pos)
 		line = emulator.LineRecord{Filename: position.Filename, Line: position.Line}
 	}
 	object.addLine(line, 1)

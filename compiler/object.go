@@ -34,8 +34,9 @@ import (
 // data pointer, has an R_RISCV_64 relocation.
 //
 // The package procedures and variables have symbols, named for their
-// package, which are global if they are exported.  The entry point's is
-// always global, as the start object refers to it.  A module's
+// package, which are all global, as the start object refers to the
+// entry point, and other packages' copies of inlined procedures (see
+// inlineSmallProcs) may refer to unexported ones.  A module's
 // references to the procedures and variables of other modules, and to
 // the library routines, are relocated against their symbols, which are
 // defined in the same object.

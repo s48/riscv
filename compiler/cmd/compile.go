@@ -137,6 +137,15 @@ var tests = []*testT{
 	{"moreIdentities", []uint64{5, 7}, []uint64{uint64(-5 & 0xFFFFFFFFFFFFFFFF), uint64(-6 & 0xFFFFFFFFFFFFFFFF), 5, uint64(-1 & 0xFFFFFFFFFFFFFFFF), 5, 5, 2, uint64(-2 & 0xFFFFFFFFFFFFFFFF), uint64(-2 & 0xFFFFFFFFFFFFFFFF), 0, 0, uint64(-1 & 0xFFFFFFFFFFFFFFFF), uint64(-1 & 0xFFFFFFFFFFFFFFFF), uint64(-1 & 0xFFFFFFFFFFFFFFFF), uint64(-1 & 0xFFFFFFFFFFFFFFFF), uint64(-1 & 0xFFFFFFFFFFFFFFFF), uint64(-1 & 0xFFFFFFFFFFFFFFFF), uint64(-5 & 0xFFFFFFFFFFFFFFFF), 6, uint64(-5 & 0xFFFFFFFFFFFFFFFF), uint64(-5 & 0xFFFFFFFFFFFFFFFF), uint64(-6 & 0xFFFFFFFFFFFFFFFF), 5, uint64(-1 & 0xFFFFFFFFFFFFFFFF), 0, 0}, 86},
 	{"conversions", []uint64{300}, []uint64{44, 300, 300, 44}, 21},
 
+	// context.go: conditionals decided by the conditionals they are inside of.
+	{"repeatedTests", []uint64{3, 5}, []uint64{1, 6, 8, 11}, 36},
+	{"repeatedBool", []uint64{3, 5}, []uint64{1, 4}, 18},
+	{"repeatedOr", []uint64{3, 5}, []uint64{0}, 12},
+	{"knownLiteral", []uint64{3}, []uint64{2, 3, 6}, 18},
+	{"knownLiteralUnsigned", []uint64{1 << 63}, []uint64{2}, 13},
+	{"repeatedNil", []uint64{0, 0, 0}, []uint64{2}, 12},
+	{"repeatedErrorNil", []uint64{5}, []uint64{2}, 33},
+
 	// regression.go: bugs that have been fixed.
 	{"negVar", []uint64{3}, []uint64{7}, 0},
 	{"negConst", []uint64{100}, []uint64{44}, 0},
@@ -292,6 +301,7 @@ var errorTests = []*errorTestT{
 	{"tests", "remZeroConst", "error.go:18:10: division by zero"},
 	{"tests", "stringCompareValue", "a string comparison whose value is used"},
 	{"tests", "stringStructCompare", "which contain strings, is not supported"},
+	{"tests", "variadicCall", "a call to a variadic function is not supported at"},
 }
 
 var gdbServer = flag.Bool("gdb", false, "Run GDB server.")

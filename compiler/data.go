@@ -8,7 +8,6 @@ import (
 	"encoding/binary"
 	"fmt"
 	"go/constant"
-	"go/token"
 	"slices"
 
 	"github.com/s48/riscv/emulator"
@@ -82,7 +81,7 @@ func makeObjectVar(packageVar front.PackageVarT) objectVarT {
 	result := objectVarT{
 		symbol: packageSymbol(vart),
 		name:   vart.Name,
-		global: token.IsExported(vart.Name),
+		global: true,
 		size:   nativeType.sizeBytes(),
 	}
 	if packageVar.Value != nil && packageVar.Value.Constant().Kind() == constant.String {

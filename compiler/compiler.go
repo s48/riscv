@@ -29,16 +29,28 @@ var printListing = flag.Bool("listing", false, "Print listing.")
 // linker puts in an executable with the runtime (see object.go).  Instruction offsets are in instructions, and the
 // other offsets in bytes, from the start of their sections.
 type moduleT struct {
-	frontEnd    *front.FrontEndT
 	debug       util.SetT[string]
 	packagePath string
 	compiled    compiledModulesT // the modules compiled before this one
+
+	// What is needed from the front end once the declarations are
+	// processed: the source positions and the package variables, in
+	// source order.
+	fileSet     *token.FileSet
+	packageVars []front.PackageVarT
+	// The variables for other packages' procedures and variables, by
+	// their package paths and names (see packageVariable).  This is used
+	// when printing templates for inlining.
+	importedVars map[packageNameT]*cps.VariableT
 
 	// The package procedures, with the entry point, if there is one,
 	// first.
 	funcVars   []*cps.VariableT
 	funcVals   []*cps.CallNodeT
 	entryPoint *cps.CallNodeT // nil for a package that is not the main one
+	// The templates of the procedures that later packages may inline
+	// (see inlineSmallProcs).
+	templates map[*cps.VariableT][]cps.NodeTemplateT
 	// The package's initialization procedure, if it needs one, and its
 	// height in the import graph, which orders the packages' initialization
 	// (see addInitArray).
@@ -61,11 +73,13 @@ type moduleT struct {
 
 func makeModule(compiled compiledModulesT) *moduleT {
 	return &moduleT{
-		compiled:    compiled,
-		debug:       parseDebugPhases(),
-		generator:   makeCodeGenerator(),
-		procOffsets: map[*cps.CallNodeT]int{},
-		entryBlocks: util.NewSet[int](),
+		compiled:     compiled,
+		debug:        parseDebugPhases(),
+		importedVars: map[packageNameT]*cps.VariableT{},
+		generator:    makeCodeGenerator(),
+		procOffsets:  map[*cps.CallNodeT]int{},
+		entryBlocks:  util.NewSet[int](),
+		templates:    map[*cps.VariableT][]cps.NodeTemplateT{},
 	}
 }
 
@@ -152,7 +166,6 @@ func compilePackage(
 	compiled compiledModulesT,
 ) *moduleObjectT {
 	module := makeModule(compiled)
-	compiledModules = compiled
 	cps.ResetPatternUses()
 	module.convert(sourceDir, entryPointName)
 	module.generateProcs()
@@ -175,7 +188,6 @@ func makeFrontEnd() *front.FrontEndT {
 // simplifies them.
 func (module *moduleT) convert(sourceDir string, entryPointName string) {
 	frontEnd := makeFrontEnd()
-	module.frontEnd = frontEnd
 	frontEnd.LoadPackage(sourceDir)
 	frontEnd.ParseAndTypeCheck()
 	module.packagePath = frontEnd.Packages[0].PackagePath
@@ -185,6 +197,9 @@ func (module *moduleT) convert(sourceDir string, entryPointName string) {
 	resetTypeCache()
 
 	frontEnd.ProcessDecls()
+	module.fileSet = frontEnd.FileSet
+	module.packageVars = frontEnd.PackageVars
+	module.bindImports(frontEnd.Bindings)
 	if entryPointName != "" {
 		frontEnd.SetEntryPoint(entryPointName)
 	}
@@ -213,7 +228,7 @@ func (module *moduleT) convert(sourceDir string, entryPointName string) {
 			keep = append(keep, forwarder.Flags[front.ForwarderFlag].(*front.ForwarderT).Method)
 		}
 	}
-	module.funcVars, module.funcVals = inlinePackageProcs(funcVars, funcVals, keep...)
+	module.funcVars, module.funcVals = module.inlinePackageProcs(funcVars, funcVals, keep)
 	module.takeForwarders(forwarders)
 	backend.FindEscapes(module.funcVars, module.funcVals, module.debug.Contains("escape"))
 	if entryVar != nil {
@@ -282,10 +297,6 @@ func (module *moduleT) generateProcs() {
 // procedures are not bound by 'let' or 'letrec'.
 var packageProcs map[*cps.VariableT]*cps.CallNodeT
 
-// The modules compiled before the package being compiled, for the
-// procedure-call primop (see EscapingParams).
-var compiledModules compiledModulesT
-
 // A procedure that a call calls, or whose code it refers to, which is
 // known: either a lambda in this module or another package's procedure,
 // which is in another object and is referred to by its symbol.
@@ -325,20 +336,24 @@ func isExternalProc(vart *cps.VariableT) bool {
 
 // Each package procedure is compiled separately, except that an
 // unexported one, which can only be referred to from this package, is
-// erased if it is not referred to and inlined if it is called once.
-// The procedures in 'keep' are always kept: the entry point, if there is
-// one, and the initialization procedure, which are called from the
-// runtime, and the tests' entry points are not exported, and the methods
-// that the forwarders for method expressions call.
-// Returns the procedures that are kept.
-func inlinePackageProcs(
+// erased if it is not referred to and inlined if it is called once, and
+// small ones are inlined where they are called.  (The simplifier has
+// already inlined other packages' procedures that have templates; see
+// procCallPrimopT.Simplify.)  The procedures
+// in 'keep' are always kept: the entry point, if there is one, and the
+// initialization procedure, which are called from the runtime, and the
+// tests' entry points are not exported, and the methods that the
+// forwarders for method expressions call.  The procedures that have
+// code inlined into them are simplified once all of the inlining is
+// done.  Returns the procedures that are kept.
+func (module *moduleT) inlinePackageProcs(
 	funcVars []*cps.VariableT,
 	funcVals []*cps.CallNodeT,
-	keep ...*cps.VariableT,
+	keep []*cps.VariableT,
 ) ([]*cps.VariableT, []*cps.CallNodeT) {
+	changed := util.NewSet[*cps.CallNodeT]()
 	vars := []*cps.VariableT{}
 	vals := []*cps.CallNodeT{}
-	inlined := false
 	for i, vart := range funcVars {
 		val := funcVals[i]
 		if !slices.Contains(keep, vart) && !token.IsExported(vart.Name) {
@@ -350,8 +365,7 @@ func inlinePackageProcs(
 				ref := vart.Refs[0]
 				call := ref.Parent()
 				if call.IsCall() && ref.Index() == call.CalledArg() && topProc(call) != val {
-					cps.InlineProcedureCall(call, val)
-					inlined = true
+					inlineCall(call, val, changed)
 					continue
 				}
 			}
@@ -359,13 +373,156 @@ func inlinePackageProcs(
 		vars = append(vars, vart)
 		vals = append(vals, val)
 	}
-	// Inlining leaves a 'let' binding the procedure's variables.
-	if inlined {
-		for _, val := range vals {
+	vars, vals = module.inlineSmallProcs(vars, vals, keep, changed)
+	for _, val := range vals {
+		if changed.Contains(val) {
 			front.SimplifyTopLevel(val)
 		}
 	}
 	return vars, vals
+}
+
+// Inlines 'proc' as the procedure that 'call' calls, and adds the
+// top-level procedure that 'call' is in to 'changed'.
+func inlineCall(call *cps.CallNodeT, proc *cps.CallNodeT, changed util.SetT[*cps.CallNodeT]) {
+	changed.Add(topProc(call).(*cps.CallNodeT))
+	// 'proc' may not have been simplified, so neither can the call be.
+	cps.MarkChanged(call)
+	cps.InlineProcedureCall(call, proc)
+}
+
+// Inlines a copy of the procedure 'vart', made by 'copyProc', at each
+// call to it.
+func inlineCalls(
+	vart *cps.VariableT,
+	copyProc func() *cps.CallNodeT,
+	changed util.SetT[*cps.CallNodeT],
+) {
+	for _, ref := range slices.Clone(vart.Refs) {
+		call := ref.Parent()
+		if call.IsCall() && ref.Index() == call.CalledArg() {
+			inlineCall(call, copyProc(), changed)
+		}
+	}
+}
+
+// Inlines copies of the procedures that are small and not recursive
+// wherever they are called (see cps.IsSmallProc).  Each is done after
+// those it calls, and is simplified first if anything was inlined into
+// it, in case it is no longer small.  An unexported one that is then no
+// longer referred to is erased, unless it is in 'keep', and the others
+// get templates, so that later packages can inline them too.  Returns
+// the procedures that are kept.
+func (module *moduleT) inlineSmallProcs(
+	funcVars []*cps.VariableT,
+	funcVals []*cps.CallNodeT,
+	keep []*cps.VariableT,
+	changed util.SetT[*cps.CallNodeT],
+) ([]*cps.VariableT, []*cps.CallNodeT) {
+	smallVars := []*cps.VariableT{}
+	smallVals := []*cps.CallNodeT{}
+	for i, val := range funcVals {
+		if cps.IsSmallProc(val) {
+			smallVars = append(smallVars, funcVars[i])
+			smallVals = append(smallVals, val)
+		}
+	}
+	order, recursive := cps.InlineOrder(smallVars, smallVals)
+	erased := util.NewSet[*cps.VariableT]()
+	for _, i := range order {
+		vart := smallVars[i]
+		val := smallVals[i]
+		if recursive.Contains(vart) {
+			continue
+		}
+		if changed.Contains(val) {
+			front.SimplifyTopLevel(val)
+			changed.Remove(val)
+			if !cps.IsSmallProc(val) {
+				continue
+			}
+		}
+		inlineCalls(vart, func() *cps.CallNodeT { return cps.CopyNodeTree(val).(*cps.CallNodeT) }, changed)
+		if len(vart.Refs) == 0 && !slices.Contains(keep, vart) && !token.IsExported(vart.Name) {
+			cps.Erase(val)
+			erased.Add(vart)
+		} else if canTemplate(vart, val) {
+			module.templates[vart] = cps.MakeTemplate(val, module.fileSet)
+		}
+	}
+	vars := []*cps.VariableT{}
+	vals := []*cps.CallNodeT{}
+	for i, vart := range funcVars {
+		if !erased.Contains(vart) {
+			vars = append(vars, vart)
+			vals = append(vals, funcVals[i])
+		}
+	}
+	return vars, vals
+}
+
+// Saves the variables in 'bindings' that belong to other packages in
+// importedVars, and puts what is known of the procedures among them that
+// were compiled earlier on their variables: how to copy the ones that
+// have templates, for inlining (see procCallPrimopT.Simplify), and which
+// of their parameters escape, for the escape analysis (see
+// backend.FindEscapes).  The 'init' functions are left out, as the source
+// can't refer to them.
+func (module *moduleT) bindImports(bindings front.BindingsT) {
+	for _, vart := range bindings {
+		binding := front.PackageBinding(vart)
+		if binding.Path == module.packagePath || binding.Name == "init" {
+			continue
+		}
+		module.importedVars[packageNameT{binding.Path, binding.Name}] = vart
+		proc := module.compiled.proc(binding.Path, binding.Name)
+		if proc == nil {
+			continue
+		}
+		vart.Flags[backend.EscapingParamsFlag] = proc.escapingParams
+		if proc.template != nil {
+			binding.CopyProc = func() *cps.CallNodeT {
+				return cps.PrintTemplate(proc.template, module.packageVariable, module.fileSet)
+			}
+		}
+	}
+}
+
+// The import path of a package and the name of one of its procedures or
+// variables, as front.PackageBindingT has them.
+type packageNameT struct {
+	path string
+	name string
+}
+
+// The variable in this module for the procedure or variable 'name' of
+// the package 'packagePath', which another package's template refers to,
+// or nil if there is none.  It is never one of this package's own, as the
+// template's package was compiled earlier.
+func (module *moduleT) packageVariable(packagePath string, name string) *cps.VariableT {
+	return module.importedVars[packageNameT{packagePath, name}]
+}
+
+// Whether the procedure 'vart', whose value is 'val', can have a
+// template.  Other packages find it, and the package variables that it
+// refers to, by their names, which only those declared in the source
+// have.  The front end makes the others, such as forwarders.
+func canTemplate(vart *cps.VariableT, val *cps.CallNodeT) bool {
+	if packageObject(vart) == nil {
+		return false
+	}
+	okay := true
+	cps.WalkCalls(val, func(call *cps.CallNodeT) {
+		for _, input := range call.Inputs {
+			if cps.IsReferenceNode(input) {
+				binding := front.PackageBinding(input.(*cps.ReferenceNodeT).Variable)
+				if binding != nil && binding.Object == nil {
+					okay = false
+				}
+			}
+		}
+	})
+	return okay
 }
 
 // The top-level procedure that 'node' is in.

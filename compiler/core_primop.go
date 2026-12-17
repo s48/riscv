@@ -88,11 +88,24 @@ type procCallPrimopT struct{}
 
 func (primop *procCallPrimopT) Name() string                      { return "procCall" }
 func (primop *procCallPrimopT) SideEffects() bool                 { return true }
-func (primop *procCallPrimopT) Simplify(call *cps.CallNodeT)      { cps.SimplifyProcCall(call) }
 func (primop *procCallPrimopT) CalledArg(call *cps.CallNodeT) int { return 0 }
 func (primop *procCallPrimopT) ArgumentStart() int                { return 1 }
 func (primop *procCallPrimopT) InlineProcedureCall(call *cps.CallNodeT, proc *cps.CallNodeT) {
 	cps.TurnCallIntoLet(call, proc)
+}
+
+// A call to a procedure of a package compiled earlier that has a
+// template is inlined.  The template was made after that package's own
+// inlining, so the copy has no calls to inline.
+func (primop *procCallPrimopT) Simplify(call *cps.CallNodeT) {
+	callee := call.InputVariable(call.CalledArg())
+	if callee != nil {
+		binding := front.PackageBinding(callee)
+		if binding != nil && binding.CopyProc != nil {
+			cps.ReplaceInput(call.Inputs[call.CalledArg()], binding.CopyProc())
+		}
+	}
+	cps.SimplifyProcCall(call)
 }
 
 // A known procedure needs no register, as its code is jumped to
@@ -110,25 +123,6 @@ func (primop *procCallPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, reg
 		outputs[i] = argSpec(i, cps.LateRegUse)
 	}
 	return inputs, outputs
-}
-
-// For a call to a procedure of a package compiled earlier, which of its
-// parameters escape, for the escape analysis (see backend.FindEscapes), and
-// nil for any other call.
-func (primop *procCallPrimopT) EscapingParams(call *cps.CallNodeT) []bool {
-	callee := call.InputVariable(0)
-	if callee == nil {
-		return nil
-	}
-	binding := front.PackageBinding(callee)
-	if binding == nil || binding.Path == "" {
-		return nil
-	}
-	proc := compiledModules.proc(binding.Path, binding.Name)
-	if proc == nil {
-		return nil
-	}
-	return proc.escapingParams
 }
 
 // The index of the first input of 'call', a procedure call, that is
@@ -252,6 +246,10 @@ type ifPrimopT struct{}
 
 func (primop *ifPrimopT) Name() string                 { return "if" }
 func (primop *ifPrimopT) Simplify(call *cps.CallNodeT) { cps.SimplifyIf(call) }
+
+func (primop *ifPrimopT) SimplifyInContext(call *cps.CallNodeT, context *cps.ContextT) {
+	cps.SimplifyIfInContext(call, context)
+}
 
 func (primop *ifPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
 	return uses(intIn), nil
@@ -609,6 +607,10 @@ type ifLtPrimopT struct{}
 func (primop *ifLtPrimopT) Name() string                 { return "if<" }
 func (primop *ifLtPrimopT) Simplify(call *cps.CallNodeT) { cps.SimplifyCond(call, token.LSS) }
 
+func (primop *ifLtPrimopT) SimplifyInContext(call *cps.CallNodeT, context *cps.ContextT) {
+	cps.SimplifyCondInContext(call, token.LSS, context)
+}
+
 // The inputs, which may be strings, are only read.
 func (primop *ifLtPrimopT) InputKept(call *cps.CallNodeT, i int) bool { return false }
 
@@ -656,6 +658,10 @@ type ifEqPrimopT struct{}
 
 func (primop *ifEqPrimopT) Name() string                 { return "if=" }
 func (primop *ifEqPrimopT) Simplify(call *cps.CallNodeT) { cps.SimplifyCond(call, token.EQL) }
+
+func (primop *ifEqPrimopT) SimplifyInContext(call *cps.CallNodeT, context *cps.ContextT) {
+	cps.SimplifyCondInContext(call, token.EQL, context)
+}
 
 // The inputs, which may be pointers or strings, are only read.
 func (primop *ifEqPrimopT) InputKept(call *cps.CallNodeT, i int) bool { return false }
