@@ -203,21 +203,18 @@ func (module *moduleT) makeObject() *moduleObjectT {
 			}
 		}
 	}
-	for i, val := range module.funcVals {
-		vart := module.funcVars[i]
-		escaping, _ := vart.Flags[backend.EscapingParamsFlag].([]bool)
+	object.procNames = map[string]int{}
+	for i, proc := range module.procs {
+		escaping, _ := proc.Var.Flags[backend.EscapingParamsFlag].([]bool)
 		object.procs = append(object.procs, objectProcT{
-			symbol:         procSymbol(module.packagePath, vart, val),
-			offset:         module.procOffsets[val],
+			symbol:         procSymbol(module.packagePath, proc.Var, proc.Val),
+			offset:         module.procOffsets[proc.Val],
 			global:         true,
 			escapingParams: escaping,
-			template:       module.templates[vart],
+			template:       module.templates[proc.Var],
 		})
-	}
-	object.procNames = map[string]int{}
-	for i, vart := range module.funcVars {
-		if packageObject(vart) != nil {
-			object.procNames[front.PackageBinding(vart).Name] = i
+		if packageObject(proc.Var) != nil {
+			object.procNames[front.PackageBinding(proc.Var).Name] = i
 		}
 	}
 	object.varNames = map[string]int{}
@@ -229,7 +226,7 @@ func (module *moduleT) makeObject() *moduleObjectT {
 		object.initProc = module.procOffsets[module.initProc]
 	}
 	if module.entryPoint != nil {
-		object.entrySymbol = procSymbol(module.packagePath, module.funcVars[0], module.entryPoint)
+		object.entrySymbol = procSymbol(module.packagePath, module.procs[0].Var, module.entryPoint)
 		// The entry point's outputs are its continuation, its closure,
 		// and its inputs.
 		object.entryInputs = len(module.entryPoint.Outputs) - 2

@@ -45,8 +45,7 @@ type moduleT struct {
 
 	// The package procedures, with the entry point, if there is one,
 	// first.
-	funcVars   []*cps.VariableT
-	funcVals   []*cps.CallNodeT
+	procs      []cps.PackageProcT
 	entryPoint *cps.CallNodeT // nil for a package that is not the main one
 	// The templates of the procedures that later packages may inline
 	// (see inlineSmallProcs).
@@ -203,7 +202,7 @@ func (module *moduleT) convert(sourceDir string, entryPointName string) {
 	if entryPointName != "" {
 		frontEnd.SetEntryPoint(entryPointName)
 	}
-	funcVars, funcVals, forwarders := frontEnd.ConvertFuncs(module.debug.Contains("convert"))
+	procs, forwarders := frontEnd.ConvertFuncs(module.debug.Contains("convert"))
 	entryVar := frontEnd.EntryPoint()
 	// The runtime calls the initialization procedure, through .init_array.
 	initVar := frontEnd.InitProc()
@@ -212,11 +211,11 @@ func (module *moduleT) convert(sourceDir string, entryPointName string) {
 		convertTypes(lambda)
 	}
 
-	for i, val := range funcVals {
-		front.SimplifyTopLevel(val)
+	for _, proc := range procs {
+		front.SimplifyTopLevel(proc.Val)
 		if module.debug.Contains("simplify") {
-			fmt.Printf("%s simplified ================", funcVars[i].Name)
-			cps.PpCps(val)
+			fmt.Printf("%s simplified ================", proc.Var.Name)
+			cps.PpCps(proc.Val)
 		}
 	}
 
@@ -228,21 +227,19 @@ func (module *moduleT) convert(sourceDir string, entryPointName string) {
 			keep = append(keep, forwarder.Flags[front.ForwarderFlag].(*front.ForwarderT).Method)
 		}
 	}
-	module.funcVars, module.funcVals = module.inlinePackageProcs(funcVars, funcVals, keep)
+	module.procs = module.inlinePackageProcs(procs, keep)
 	module.takeForwarders(forwarders)
-	backend.FindEscapes(module.funcVars, module.funcVals, module.debug.Contains("escape"))
+	backend.FindEscapes(module.procs, module.debug.Contains("escape"))
 	if entryVar != nil {
-		module.entryPoint = module.funcVals[0]
-	}
-	for i, vart := range module.funcVars {
-		if vart == initVar {
-			module.initProc = module.funcVals[i]
-		}
+		module.entryPoint = module.procs[0].Val
 	}
 	module.importHeight = frontEnd.ImportHeight()
 	packageProcs = map[*cps.VariableT]*cps.CallNodeT{}
-	for i, vart := range module.funcVars {
-		packageProcs[vart] = module.funcVals[i]
+	for _, proc := range module.procs {
+		packageProcs[proc.Var] = proc.Val
+		if proc.Var == initVar {
+			module.initProc = proc.Val
+		}
 	}
 }
 
@@ -253,8 +250,9 @@ func (module *moduleT) convert(sourceDir string, entryPointName string) {
 func (module *moduleT) generateProcs() {
 	debug := module.debug
 	generator := module.generator
-	for i, val := range module.funcVals {
-		vart := module.funcVars[i]
+	for _, packageProc := range module.procs {
+		vart := packageProc.Var
+		val := packageProc.Val
 		convertPackageProc(val, vart)
 		procs := convertClosures(val)
 		outgoing := map[*cps.CallNodeT]int{} // the sizes of their outgoing areas
@@ -347,15 +345,14 @@ func isExternalProc(vart *cps.VariableT) bool {
 // code inlined into them are simplified once all of the inlining is
 // done.  Returns the procedures that are kept.
 func (module *moduleT) inlinePackageProcs(
-	funcVars []*cps.VariableT,
-	funcVals []*cps.CallNodeT,
+	procs []cps.PackageProcT,
 	keep []*cps.VariableT,
-) ([]*cps.VariableT, []*cps.CallNodeT) {
+) []cps.PackageProcT {
 	changed := util.NewSet[*cps.CallNodeT]()
-	vars := []*cps.VariableT{}
-	vals := []*cps.CallNodeT{}
-	for i, vart := range funcVars {
-		val := funcVals[i]
+	kept := []cps.PackageProcT{}
+	for _, proc := range procs {
+		vart := proc.Var
+		val := proc.Val
 		if !slices.Contains(keep, vart) && !token.IsExported(vart.Name) {
 			if len(vart.Refs) == 0 {
 				cps.Erase(val)
@@ -370,16 +367,15 @@ func (module *moduleT) inlinePackageProcs(
 				}
 			}
 		}
-		vars = append(vars, vart)
-		vals = append(vals, val)
+		kept = append(kept, proc)
 	}
-	vars, vals = module.inlineSmallProcs(vars, vals, keep, changed)
-	for _, val := range vals {
-		if changed.Contains(val) {
-			front.SimplifyTopLevel(val)
+	kept = module.inlineSmallProcs(kept, keep, changed)
+	for _, proc := range kept {
+		if changed.Contains(proc.Val) {
+			front.SimplifyTopLevel(proc.Val)
 		}
 	}
-	return vars, vals
+	return kept
 }
 
 // Inlines 'proc' as the procedure that 'call' calls, and adds the
@@ -414,27 +410,20 @@ func inlineCalls(
 // get templates, so that later packages can inline them too.  Returns
 // the procedures that are kept.
 func (module *moduleT) inlineSmallProcs(
-	funcVars []*cps.VariableT,
-	funcVals []*cps.CallNodeT,
+	procs []cps.PackageProcT,
 	keep []*cps.VariableT,
 	changed util.SetT[*cps.CallNodeT],
-) ([]*cps.VariableT, []*cps.CallNodeT) {
-	smallVars := []*cps.VariableT{}
-	smallVals := []*cps.CallNodeT{}
-	for i, val := range funcVals {
-		if cps.IsSmallProc(val) {
-			smallVars = append(smallVars, funcVars[i])
-			smallVals = append(smallVals, val)
+) []cps.PackageProcT {
+	small := []cps.PackageProcT{}
+	for _, proc := range procs {
+		if cps.IsSmallProc(proc.Val) {
+			small = append(small, proc)
 		}
 	}
-	order, recursive := cps.InlineOrder(smallVars, smallVals)
 	erased := util.NewSet[*cps.VariableT]()
-	for _, i := range order {
-		vart := smallVars[i]
-		val := smallVals[i]
-		if recursive.Contains(vart) {
-			continue
-		}
+	for _, proc := range cps.InlineOrder(small) {
+		vart := proc.Var
+		val := proc.Val
 		if changed.Contains(val) {
 			front.SimplifyTopLevel(val)
 			changed.Remove(val)
@@ -446,19 +435,17 @@ func (module *moduleT) inlineSmallProcs(
 		if len(vart.Refs) == 0 && !slices.Contains(keep, vart) && !token.IsExported(vart.Name) {
 			cps.Erase(val)
 			erased.Add(vart)
-		} else if canTemplate(vart, val) {
+		} else if canTemplate(proc) {
 			module.templates[vart] = cps.MakeTemplate(val, module.fileSet)
 		}
 	}
-	vars := []*cps.VariableT{}
-	vals := []*cps.CallNodeT{}
-	for i, vart := range funcVars {
-		if !erased.Contains(vart) {
-			vars = append(vars, vart)
-			vals = append(vals, funcVals[i])
+	kept := []cps.PackageProcT{}
+	for _, proc := range procs {
+		if !erased.Contains(proc.Var) {
+			kept = append(kept, proc)
 		}
 	}
-	return vars, vals
+	return kept
 }
 
 // Saves the variables in 'bindings' that belong to other packages in
@@ -503,16 +490,16 @@ func (module *moduleT) packageVariable(packagePath string, name string) *cps.Var
 	return module.importedVars[packageNameT{packagePath, name}]
 }
 
-// Whether the procedure 'vart', whose value is 'val', can have a
-// template.  Other packages find it, and the package variables that it
-// refers to, by their names, which only those declared in the source
-// have.  The front end makes the others, such as forwarders.
-func canTemplate(vart *cps.VariableT, val *cps.CallNodeT) bool {
-	if packageObject(vart) == nil {
+// Whether 'proc' can have a template.  Other packages find it, and the
+// package variables that it refers to, by their names, which only those
+// declared in the source have.  The front end makes the others, such as
+// forwarders.
+func canTemplate(proc cps.PackageProcT) bool {
+	if packageObject(proc.Var) == nil {
 		return false
 	}
 	okay := true
-	cps.WalkCalls(val, func(call *cps.CallNodeT) {
+	cps.WalkCalls(proc.Val, func(call *cps.CallNodeT) {
 		for _, input := range call.Inputs {
 			if cps.IsReferenceNode(input) {
 				binding := front.PackageBinding(input.(*cps.ReferenceNodeT).Variable)
