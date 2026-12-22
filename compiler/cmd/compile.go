@@ -144,7 +144,7 @@ var tests = []*testT{
 	{"knownLiteral", []uint64{3}, []uint64{2, 3, 6}, 18},
 	{"knownLiteralUnsigned", []uint64{1 << 63}, []uint64{2}, 13},
 	{"repeatedNil", []uint64{0, 0, 0}, []uint64{2}, 12},
-	{"repeatedErrorNil", []uint64{5}, []uint64{2}, 33},
+	{"repeatedErrorNil", []uint64{5}, []uint64{2}, 32},
 
 	// regression.go: bugs that have been fixed.
 	{"negVar", []uint64{3}, []uint64{7}, 0},
@@ -194,6 +194,7 @@ var tests = []*testT{
 	{"procValues", []uint64{5}, []uint64{625, 11, 25, 95, 15}, 0},
 	{"closureValues", []uint64{5}, []uint64{9, 10, 10, 10, 25}, 0},
 	{"closureValueFree", []uint64{5}, []uint64{55, 30}, 0},
+	{"closureValueCalled", []uint64{5}, []uint64{36, 24}, 0},
 	{"methodValues", []uint64{5}, []uint64{16, 7, 33, 31, 14}, 0},
 	{"methodValuesStored", []uint64{5}, []uint64{18, 200, 12, 107, 116}, 0},
 	{"methodExprCalls", []uint64{5}, []uint64{7, 15, 14, 20}, 0},
@@ -241,6 +242,7 @@ var tests = []*testT{
 
 	// frame_objects.go
 	{"frameObjects", []uint64{3}, []uint64{33, 33, 6, 6, 48, 342, 343}, 0},
+	{"frameStores", []uint64{3}, []uint64{4, 3, 4, 2, 6}, 0},
 }
 
 // Tests in vartests/vars.go of package variables, which are in their own

@@ -14,22 +14,25 @@ import (
 	"github.com/s48/transform/front"
 )
 
-// Closure conversion, done after simplification and before register
-// allocation, as the register allocator requires that procedures have
-// no free variables.
+// Closure conversion, done after simplification and before escape
+// analysis and register allocation.  Escape analysis comes after it so
+// that the closures can be in the frame (see backend.FindEscapes), and
+// the register allocator requires that procedures have no free
+// variables.
 //
 // A procedure value is a pointer to a closure, a struct whose first
 // field is the procedure's code pointer and whose other fields hold
 // the procedure's free variables, if any.  A call to a procedure value
 // is a procCall whose procedure is the value.  The back end loads the
 // code pointer from the closure and calls it, passing the closure as
-// the first argument after the continuation.  Every
+// the first argument after the continuation.  A procedure only reads
+// the fields of its closure, so calling a procedure value doesn't let
+// the closure escape (see backend.FindEscapes).  Every
 // procedure used as a value gets its closure as a parameter, whether or
 // not it has free variables, so that these calls line up.  A procedure
 // with no free variables that is used as a value gets a closure holding
-// only its code pointer, made on the heap where the value is used.
-// These could be static, once there is static data that holds code
-// addresses.
+// only its code pointer, made where the value is used.  These could be
+// static, once there is static data that holds code addresses.
 //
 // A method value's closure, which holds its receiver, is made by the
 // back end (see methodValuePrimopT).  The method itself has no closure

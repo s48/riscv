@@ -79,13 +79,19 @@ would make this repeatable on the TLS code.
 
 ## Simplification
 
-- **Inlining small procedures.** Today a package procedure is inlined
-  only if it is unexported and called once. The collector's
-  `bitmapWord`, `dataSize` and `objectData` are each a few
-  instructions but are called. `jal` and `jalr` were 8% of
-  `collectStress`'s instructions.
-- **Constant folding:**
-  - `1*x` is not folded (seen in `args40`).
+- **Inlining small procedures** (done, 2026-12-16). A package
+  procedure that is small and not recursive is inlined where it is
+  called, both in its own package and in packages that import it,
+  from a template stored with its package's object (transform's
+  `cps/template.go`). Its size is the number of its calls, at most
+  12, of which at most 2 may be procedure calls (transform's
+  `cps/inline.go`). Still to do:
+  - The limit of 12 is a placeholder. Ultimately each primop should
+    have a cost, as a procedure call costs much more than, say, a type
+    conversion.
+- **Constant folding.** Integer arithmetic is folded, and identities
+  such as `1*x` are removed, by the rewrite rules in `arith_rules.go`
+  (2026-12-12). Still to do:
   - The `minInt` and `maxInt` primops (in `slice_primop.go`), which
     `min`, `max` and `copy` use, have no folding of their own. Calls
     whose arguments are all constants in the source are folded by the

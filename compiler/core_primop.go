@@ -12,6 +12,7 @@ import (
 	"math/bits"
 	"slices"
 
+	"github.com/s48/transform/backend"
 	"github.com/s48/transform/cps"
 	"github.com/s48/transform/front"
 	"github.com/s48/transform/regs"
@@ -94,6 +95,10 @@ func (primop *procCallPrimopT) InlineProcedureCall(call *cps.CallNodeT, proc *cp
 	cps.TurnCallIntoLet(call, proc)
 }
 
+func (primop *procCallPrimopT) AddEscapeEdges(graph *backend.EscapeGraphT, call *cps.CallNodeT) {
+	graph.AddCallEdges(call)
+}
+
 // A call to a procedure of a package compiled earlier that has a
 // template is inlined.  The template was made after that package's own
 // inlining, so the copy has no calls to inline.
@@ -138,6 +143,13 @@ func procCallFirstArg(call *cps.CallNodeT) int {
 type returnPrimopT struct{}
 
 func (primop *returnPrimopT) Name() string { return "return" }
+
+// The values are the procedure's results.
+func (primop *returnPrimopT) AddEscapeEdges(graph *backend.EscapeGraphT, call *cps.CallNodeT) {
+	for i := 1; i < len(call.Inputs); i++ {
+		graph.AddEdge(graph.Result(i-1), graph.Input(call, i), 0, "")
+	}
+}
 
 func (primop *returnPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
 	inputs := make(regUsesT, len(call.Inputs))
@@ -238,6 +250,14 @@ type jumpPrimopT struct{}
 func (primop *jumpPrimopT) Name() string                 { return "jump" }
 func (primop *jumpPrimopT) Simplify(call *cps.CallNodeT) { cps.SimplifyJump(call) }
 
+// The values go to the parameters of the jump lambda.
+func (primop *jumpPrimopT) AddEscapeEdges(graph *backend.EscapeGraphT, call *cps.CallNodeT) {
+	lambda := cps.CalledLambda(call)
+	for i := 1; i < len(call.Inputs); i++ {
+		graph.AddEdge(graph.Variable(lambda.Outputs[i-1]), graph.Input(call, i), 0, "")
+	}
+}
+
 // if(x), for a bool 'x' that is not the result of a comparison, such as
 // one returned by a procedure.  A comparison whose result is only tested
 // by an 'if' is combined with it, becoming if< or if=.  This branches on
@@ -276,10 +296,26 @@ type letPrimopT struct{}
 func (primop *letPrimopT) Name() string                 { return "let" }
 func (primop *letPrimopT) Simplify(call *cps.CallNodeT) { cps.SimplifyLet(call) }
 
+func (primop *letPrimopT) AddEscapeEdges(graph *backend.EscapeGraphT, call *cps.CallNodeT) {
+	letEscapeEdges(graph, call)
+}
+
 type letrecPrimopT struct{}
 
 func (primop *letrecPrimopT) Name() string                 { return "letrec" }
 func (primop *letrecPrimopT) Simplify(call *cps.CallNodeT) { cps.SimplifyLetrec(call) }
+
+func (primop *letrecPrimopT) AddEscapeEdges(graph *backend.EscapeGraphT, call *cps.CallNodeT) {
+	letEscapeEdges(graph, call)
+}
+
+// Each of the values of 'call', a let or letrec, goes to its variable.
+// Lambdas have no locations.
+func letEscapeEdges(graph *backend.EscapeGraphT, call *cps.CallNodeT) {
+	for i := range call.Outputs {
+		graph.AddEdge(graph.Output(call, i), graph.Input(call, i), 0, "")
+	}
+}
 
 type makeCellPrimopT struct{}
 
@@ -415,6 +451,13 @@ func (primop *pointerRefPrimopT) InputKept(call *cps.CallNodeT, i int) bool {
 	return false
 }
 
+// The value is loaded from what the pointer points to.
+func (primop *pointerRefPrimopT) AddEscapeEdges(graph *backend.EscapeGraphT, call *cps.CallNodeT) {
+	for i := range call.Outputs {
+		graph.AddEdge(graph.Output(call, i), graph.Input(call, 0), 1, "")
+	}
+}
+
 // Load the value the first input points to.
 func generateDeref(insts *riscvInstsT, call *cps.CallNodeT) {
 	insts.load(call.Inputs[0], 0, call.Outputs[0])
@@ -427,6 +470,12 @@ func (primop *pointerSetPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, r
 // The value's parts are kept, as they are stored.
 func (primop *pointerSetPrimopT) InputKept(call *cps.CallNodeT, i int) bool {
 	return 0 < i
+}
+
+func (primop *pointerSetPrimopT) AddEscapeEdges(graph *backend.EscapeGraphT, call *cps.CallNodeT) {
+	for i := 1; i < len(call.Inputs); i++ {
+		graph.Stored(call, i)
+	}
 }
 
 // pointerSet(pointer, value...), with an input for each part of the
@@ -474,6 +523,10 @@ func (primop *compPrimopT) Simplify(call *cps.CallNodeT) {
 
 // The inputs, which may be pointers or strings, are only read.
 func (primop *compPrimopT) InputKept(call *cps.CallNodeT, i int) bool { return false }
+
+func (primop *compPrimopT) AddEscapeEdges(graph *backend.EscapeGraphT, call *cps.CallNodeT) {
+	graph.ContentsEscape(call)
+}
 
 func (primop *compPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
 	if isStringCompare(call) {
@@ -546,6 +599,10 @@ func (primop *memoryComparePrimopT) Simplify(call *cps.CallNodeT) { cps.DefaultS
 func (primop *memoryComparePrimopT) InputKept(call *cps.CallNodeT, i int) bool {
 	return false
 }
+
+func (primop *memoryComparePrimopT) AddEscapeEdges(graph *backend.EscapeGraphT, call *cps.CallNodeT) {
+	graph.ContentsEscape(call)
+}
 func (primop *memoryComparePrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
 	return uses(argSpec(0, cps.EarlyRegUse), argSpec(1, cps.EarlyRegUse)), uses(argSpec(0, cps.LateRegUse))
 }
@@ -614,6 +671,10 @@ func (primop *ifLtPrimopT) SimplifyInContext(call *cps.CallNodeT, context *cps.C
 // The inputs, which may be strings, are only read.
 func (primop *ifLtPrimopT) InputKept(call *cps.CallNodeT, i int) bool { return false }
 
+func (primop *ifLtPrimopT) AddEscapeEdges(graph *backend.EscapeGraphT, call *cps.CallNodeT) {
+	graph.ContentsEscape(call)
+}
+
 func (primop *ifLtPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
 	if isStringCompare(call) {
 		return stringCompareUsage(call)
@@ -665,6 +726,10 @@ func (primop *ifEqPrimopT) SimplifyInContext(call *cps.CallNodeT, context *cps.C
 
 // The inputs, which may be pointers or strings, are only read.
 func (primop *ifEqPrimopT) InputKept(call *cps.CallNodeT, i int) bool { return false }
+
+func (primop *ifEqPrimopT) AddEscapeEdges(graph *backend.EscapeGraphT, call *cps.CallNodeT) {
+	graph.ContentsEscape(call)
+}
 
 func (primop *ifEqPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
 	if isStringCompare(call) {

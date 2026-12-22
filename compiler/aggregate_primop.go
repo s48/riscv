@@ -39,6 +39,10 @@ func (primop *arrayIndexPrimopT) Name() string { return "arrayIndex" }
 func (primop *arrayIndexPrimopT) PointerIntoInput(call *cps.CallNodeT, i int) bool {
 	return i == 0
 }
+
+func (primop *arrayIndexPrimopT) AddEscapeEdges(graph *backend.EscapeGraphT, call *cps.CallNodeT) {
+	graph.PointsInto(call, 0)
+}
 func (primop *arrayIndexPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
 	return uses(intIn, intIn), uses(intOut)
 }
@@ -83,6 +87,10 @@ func (primop *fieldPointerPrimopT) Name() string { return "fieldPointer" }
 func (primop *fieldPointerPrimopT) PointerIntoInput(call *cps.CallNodeT, i int) bool {
 	return i == 0
 }
+
+func (primop *fieldPointerPrimopT) AddEscapeEdges(graph *backend.EscapeGraphT, call *cps.CallNodeT) {
+	graph.PointsInto(call, 0)
+}
 func (primop *fieldPointerPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
 	return uses(intIn, nil), uses(intOut)
 }
@@ -104,6 +112,10 @@ type aggregatePartPrimopT struct{}
 func (primop *aggregatePartPrimopT) Name() string { return "aggregatePart" }
 func (primop *aggregatePartPrimopT) PointerIntoInput(call *cps.CallNodeT, i int) bool {
 	return i == 0
+}
+
+func (primop *aggregatePartPrimopT) AddEscapeEdges(graph *backend.EscapeGraphT, call *cps.CallNodeT) {
+	graph.PointsInto(call, 0)
 }
 func (primop *aggregatePartPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
 	return uses(intIn, nil), uses(intOut)
@@ -134,6 +146,10 @@ func (insts *riscvInstsT) addOffset(base any, offset int, out any) {
 type newPrimopT struct{}
 
 func (primop *newPrimopT) Name() string { return "new" }
+
+func (primop *newPrimopT) AddEscapeEdges(graph *backend.EscapeGraphT, call *cps.CallNodeT) {
+	graph.AddEdge(graph.Output(call, 0), graph.Object(call), -1, "")
+}
 
 // An object on the heap is allocated by the allocateObject routine, and
 // is in a0.  One in the frame is zeroed by straight-line stores, when it
@@ -253,6 +269,10 @@ func (primop *pointerConversionPrimopT) Name() string { return primop.name }
 func (primop *pointerConversionPrimopT) PointerIntoInput(call *cps.CallNodeT, i int) bool {
 	return true // the output is the input, with a different type
 }
+
+func (primop *pointerConversionPrimopT) AddEscapeEdges(graph *backend.EscapeGraphT, call *cps.CallNodeT) {
+	graph.PointsInto(call, 0)
+}
 func (primop *pointerConversionPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
 	return uses(intIn), uses(intOut)
 }
@@ -275,6 +295,10 @@ func (primop *copyAggregatePrimopT) Name() string      { return "copyAggregate" 
 func (primop *copyAggregatePrimopT) SideEffects() bool { return true }
 func (primop *copyAggregatePrimopT) InputKept(call *cps.CallNodeT, i int) bool {
 	return false
+}
+
+func (primop *copyAggregatePrimopT) AddEscapeEdges(graph *backend.EscapeGraphT, call *cps.CallNodeT) {
+	graph.ContentsEscape(call)
 }
 
 func copyAggregateSizes(call *cps.CallNodeT) (int, int) {
@@ -588,6 +612,8 @@ func (primop *copyTemplatePrimopT) SideEffects() bool { return true }
 func (primop *copyTemplatePrimopT) InputKept(call *cps.CallNodeT, i int) bool {
 	return false
 }
+func (primop *copyTemplatePrimopT) AddEscapeEdges(graph *backend.EscapeGraphT, call *cps.CallNodeT) {
+}
 
 // The offsets of the template's doublewords that are not zero.
 func templateCopies(call *cps.CallNodeT) []int {
@@ -675,6 +701,10 @@ func (primop *initializePrimopT) Simplify(call *cps.CallNodeT) {
 // The value is stored, and so kept if it is a pointer.
 func (primop *initializePrimopT) InputKept(call *cps.CallNodeT, i int) bool {
 	return i == 2
+}
+
+func (primop *initializePrimopT) AddEscapeEdges(graph *backend.EscapeGraphT, call *cps.CallNodeT) {
+	graph.Stored(call, 2)
 }
 
 func (primop *initializePrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {

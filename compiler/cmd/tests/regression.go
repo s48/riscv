@@ -759,6 +759,21 @@ func closureValueFree(n int) int {
 	return 0
 }
 
+// Calls 'f' three times, so that it is too big to be inlined.
+func applyThrice(f func(int) int, x int) int {
+	return f(x) + f(x+1) + f(x+2)
+}
+
+// Closures passed as values to a procedure that only calls them, which
+// can be in the frame.  The procedure is called twice so that it isn't
+// inlined.
+func closureValueCalled(n int) int {
+	m := n + 1
+	print(applyThrice(func(x int) int { return x * m }, 1))
+	print(applyThrice(func(x int) int { return x + n }, 2))
+	return 0
+}
+
 // Method values, which bind the receiver when they are made, and
 // method expressions, including promoted methods and value methods of
 // pointer types.

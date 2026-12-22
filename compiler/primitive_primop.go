@@ -4,6 +4,7 @@
 package compiler
 
 import (
+	"github.com/s48/transform/backend"
 	"github.com/s48/transform/cps"
 )
 
@@ -114,6 +115,10 @@ func (primop *sysReadWritePrimopT) Simplify(call *cps.CallNodeT) {
 }
 func (primop *sysReadWritePrimopT) InputKept(call *cps.CallNodeT, i int) bool {
 	return false
+}
+
+func (primop *sysReadWritePrimopT) AddEscapeEdges(graph *backend.EscapeGraphT, call *cps.CallNodeT) {
+	graph.ContentsEscape(call)
 }
 func (primop *sysReadWritePrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
 	inputs := uses(argSpec(0, cps.EarlyRegUse), argSpec(1, cps.EarlyRegUse), argSpec(2, cps.EarlyRegUse))

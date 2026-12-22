@@ -8,6 +8,7 @@ import (
 	"go/types"
 	"slices"
 
+	"github.com/s48/transform/backend"
 	"github.com/s48/transform/cps"
 )
 
@@ -79,6 +80,10 @@ type lenPrimopT struct{}
 func (primop *lenPrimopT) Name() string                              { return "len" }
 func (primop *lenPrimopT) Simplify(call *cps.CallNodeT)              { letInput(call, 1) }
 func (primop *lenPrimopT) InputKept(call *cps.CallNodeT, i int) bool { return false }
+
+func (primop *lenPrimopT) AddEscapeEdges(graph *backend.EscapeGraphT, call *cps.CallNodeT) {
+	graph.ContentsEscape(call)
+}
 func (primop *lenPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
 	return nil, nil
 }
@@ -91,6 +96,10 @@ type capPrimopT struct{}
 func (primop *capPrimopT) Name() string                              { return "cap" }
 func (primop *capPrimopT) Simplify(call *cps.CallNodeT)              { letInput(call, 2) }
 func (primop *capPrimopT) InputKept(call *cps.CallNodeT, i int) bool { return false }
+
+func (primop *capPrimopT) AddEscapeEdges(graph *backend.EscapeGraphT, call *cps.CallNodeT) {
+	graph.ContentsEscape(call)
+}
 func (primop *capPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
 	return nil, nil
 }
@@ -135,6 +144,10 @@ func (primop *sliceIndexPrimopT) Simplify(call *cps.CallNodeT) {
 	cps.MarkChanged(call)
 }
 func (primop *sliceIndexPrimopT) InputKept(call *cps.CallNodeT, i int) bool { return false }
+
+func (primop *sliceIndexPrimopT) AddEscapeEdges(graph *backend.EscapeGraphT, call *cps.CallNodeT) {
+	graph.ContentsEscape(call)
+}
 func (primop *sliceIndexPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
 	return nil, nil
 }
@@ -153,6 +166,10 @@ func (primop *dataIndexPrimopT) InputKept(call *cps.CallNodeT, i int) bool { ret
 // The output points into the object that the data pointer points into.
 func (primop *dataIndexPrimopT) PointerIntoInput(call *cps.CallNodeT, i int) bool {
 	return i == 0
+}
+
+func (primop *dataIndexPrimopT) AddEscapeEdges(graph *backend.EscapeGraphT, call *cps.CallNodeT) {
+	graph.PointsInto(call, 0)
 }
 func (primop *dataIndexPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
 	return uses(intIn, intIn, intIn), uses(intOut)
@@ -287,6 +304,10 @@ func (primop *slicePointerPrimopT) PointerIntoInput(call *cps.CallNodeT, i int) 
 	return i == 0
 }
 func (primop *slicePointerPrimopT) InputKept(call *cps.CallNodeT, i int) bool { return false }
+
+func (primop *slicePointerPrimopT) AddEscapeEdges(graph *backend.EscapeGraphT, call *cps.CallNodeT) {
+	graph.PointsInto(call, 0)
+}
 func (primop *slicePointerPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
 	return uses(intIn, intIn), uses(intOut)
 }
@@ -423,6 +444,10 @@ func (primop *copyByteCountPrimopT) Name() string      { return "copyByteCount" 
 func (primop *copyByteCountPrimopT) SideEffects() bool { return true }
 func (primop *copyByteCountPrimopT) InputKept(call *cps.CallNodeT, i int) bool {
 	return false
+}
+
+func (primop *copyByteCountPrimopT) AddEscapeEdges(graph *backend.EscapeGraphT, call *cps.CallNodeT) {
+	graph.ContentsEscape(call)
 }
 func (primop *copyByteCountPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
 	return uses(argSpec(0, cps.EarlyRegUse), argSpec(1, cps.EarlyRegUse), argSpec(2, cps.EarlyRegUse)), nil
@@ -562,6 +587,10 @@ func (primop *moveByteCountPrimopT) SideEffects() bool { return true }
 func (primop *moveByteCountPrimopT) InputKept(call *cps.CallNodeT, i int) bool {
 	return false
 }
+
+func (primop *moveByteCountPrimopT) AddEscapeEdges(graph *backend.EscapeGraphT, call *cps.CallNodeT) {
+	graph.ContentsEscape(call)
+}
 func (primop *moveByteCountPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
 	return uses(argSpec(0, cps.EarlyRegUse), argSpec(1, cps.EarlyRegUse), argSpec(2, cps.EarlyRegUse)), nil
 }
@@ -673,10 +702,13 @@ func (primop *appendRoutinePrimopT) InputKept(call *cps.CallNodeT, i int) bool {
 }
 
 // The new slice's data pointer, and appendElements' pointer to its first
-// new element, may point into the slice's data, if there is room in it
-// (see backend.RefersToInputDataT).
-func (primop *appendRoutinePrimopT) RefersToInputData(call *cps.CallNodeT, i int) bool {
-	return i == 0
+// new element, may point into the slice's data, if there is room in it.
+// Otherwise the elements are copied to a new array on the heap.
+func (primop *appendRoutinePrimopT) AddEscapeEdges(graph *backend.EscapeGraphT, call *cps.CallNodeT) {
+	graph.ContentsEscape(call)
+	for i := range call.Outputs {
+		graph.AddEdge(graph.Output(call, i), graph.Input(call, 0), 0, "")
+	}
 }
 func (primop *appendRoutinePrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
 	inputs := regUsesT{}
@@ -725,6 +757,10 @@ func (primop *sliceToArrayPrimopT) Simplify(call *cps.CallNodeT) {
 func (primop *sliceToArrayPrimopT) InputKept(call *cps.CallNodeT, i int) bool {
 	return false
 }
+
+func (primop *sliceToArrayPrimopT) AddEscapeEdges(graph *backend.EscapeGraphT, call *cps.CallNodeT) {
+	graph.ContentsEscape(call)
+}
 func (primop *sliceToArrayPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
 	return uses(argSpec(0, cps.EarlyRegUse), argSpec(1, cps.EarlyRegUse)), uses(argSpec(0, cps.LateRegUse))
 }
@@ -769,6 +805,10 @@ type concatStringsPrimopT struct{}
 func (primop *concatStringsPrimopT) Name() string { return "concatStrings" }
 func (primop *concatStringsPrimopT) InputKept(call *cps.CallNodeT, i int) bool {
 	return false
+}
+
+func (primop *concatStringsPrimopT) AddEscapeEdges(graph *backend.EscapeGraphT, call *cps.CallNodeT) {
+	graph.ContentsEscape(call)
 }
 func (primop *concatStringsPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
 	inputs := uses(argSpec(0, cps.EarlyRegUse), argSpec(1, cps.EarlyRegUse),

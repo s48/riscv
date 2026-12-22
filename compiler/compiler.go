@@ -47,6 +47,10 @@ type moduleT struct {
 	// first.
 	procs      []cps.PackageProcT
 	entryPoint *cps.CallNodeT // nil for a package that is not the main one
+	// Each package procedure's code and the procedures nested in it, once
+	// they are closure converted (see convertClosures), by the package
+	// procedure's code.
+	closureProcs map[*cps.CallNodeT][]*cps.CallNodeT
 	// The templates of the procedures that later packages may inline
 	// (see inlineSmallProcs).
 	templates map[*cps.VariableT][]cps.NodeTemplateT
@@ -76,6 +80,7 @@ func makeModule(compiled compiledModulesT) *moduleT {
 		debug:        parseDebugPhases(),
 		importedVars: map[packageNameT]*cps.VariableT{},
 		generator:    makeCodeGenerator(),
+		closureProcs: map[*cps.CallNodeT][]*cps.CallNodeT{},
 		procOffsets:  map[*cps.CallNodeT]int{},
 		entryBlocks:  util.NewSet[int](),
 		templates:    map[*cps.VariableT][]cps.NodeTemplateT{},
@@ -183,8 +188,10 @@ func makeFrontEnd() *front.FrontEndT {
 	return frontEnd
 }
 
-// Loads, type checks, and converts the module's procedures, and
-// simplifies them.
+// Loads, type checks, and converts the module's procedures, simplifies
+// them, closure converts them, and finds which of the objects that they
+// make can be in their frames.  Closure conversion comes first so that
+// the closures it makes can be in the frame.
 func (module *moduleT) convert(sourceDir string, entryPointName string) {
 	frontEnd := makeFrontEnd()
 	frontEnd.LoadPackage(sourceDir)
@@ -229,6 +236,10 @@ func (module *moduleT) convert(sourceDir string, entryPointName string) {
 	}
 	module.procs = module.inlinePackageProcs(procs, keep)
 	module.takeForwarders(forwarders)
+	for _, proc := range module.procs {
+		convertPackageProc(proc.Val, proc.Var)
+		module.closureProcs[proc.Val] = convertClosures(proc.Val)
+	}
 	backend.FindEscapes(module.procs, module.debug.Contains("escape"))
 	if entryVar != nil {
 		module.entryPoint = module.procs[0].Val
@@ -243,18 +254,17 @@ func (module *moduleT) convert(sourceDir string, entryPointName string) {
 	}
 }
 
-// Each package procedure is compiled separately: converted to the
-// calling convention, closure converted, allocated registers, and
-// assembled.  The entry point comes first.  Methods have the
-// method-value entry point just before their code.
+// Each package procedure, which convert has closure converted, is
+// compiled separately: allocated registers and assembled.  The entry
+// point comes first.  Methods have the method-value entry point just
+// before their code.
 func (module *moduleT) generateProcs() {
 	debug := module.debug
 	generator := module.generator
 	for _, packageProc := range module.procs {
 		vart := packageProc.Var
 		val := packageProc.Val
-		convertPackageProc(val, vart)
-		procs := convertClosures(val)
+		procs := module.closureProcs[val]
 		outgoing := map[*cps.CallNodeT]int{} // the sizes of their outgoing areas
 		for _, proc := range procs {
 			outgoing[proc] = passOnStack(proc)
@@ -451,8 +461,8 @@ func (module *moduleT) inlineSmallProcs(
 // Saves the variables in 'bindings' that belong to other packages in
 // importedVars, and puts what is known of the procedures among them that
 // were compiled earlier on their variables: how to copy the ones that
-// have templates, for inlining (see procCallPrimopT.Simplify), and which
-// of their parameters escape, for the escape analysis (see
+// have templates, for inlining (see procCallPrimopT.Simplify), and where
+// their parameters' values go, for the escape analysis (see
 // backend.FindEscapes).  The 'init' functions are left out, as the source
 // can't refer to them.
 func (module *moduleT) bindImports(bindings front.BindingsT) {
@@ -466,7 +476,7 @@ func (module *moduleT) bindImports(bindings front.BindingsT) {
 		if proc == nil {
 			continue
 		}
-		vart.Flags[backend.EscapingParamsFlag] = proc.escapingParams
+		vart.Flags[backend.ParamLeaksFlag] = proc.paramLeaks
 		if proc.template != nil {
 			binding.CopyProc = func() *cps.CallNodeT {
 				return cps.PrintTemplate(proc.template, module.packageVariable, module.fileSet)
