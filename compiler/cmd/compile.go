@@ -206,6 +206,8 @@ var tests = []*testT{
 	{"nilValues", []uint64{5}, []uint64{30, 0, 1, 5, 2, 3, 2, 0, 4, 5, 6, 6, 7}, 0},
 	{"exportedProcs", []uint64{5}, []uint64{10, 18, 15, 15}, 0},
 	{"gotoLabels", []uint64{5}, []uint64{10, 5}, 0},
+	{"deadLabel", []uint64{4}, []uint64{4}, 0},
+	{"deadLabels", []uint64{4}, []uint64{4}, 0},
 	{"namedResults", []uint64{5}, []uint64{3, 2, 11, 0, 1, 15, 22, 5, uint64(-1 & 0xFFFFFFFFFFFFFFFF), 15, 25}, 0},
 	{"boolDefault", []uint64{5}, []uint64{1, 2}, 0},
 	{"copyNarrow", []uint64{5}, []uint64{28, 396, 24, 3, 6, 235}, 0},

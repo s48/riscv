@@ -1190,6 +1190,49 @@ skip:
 	return 0
 }
 
+const deadLabelsOn = false
+
+// A label that only goes to itself, as the one goto into it is removed
+// when its test is folded.
+func deadLabel(n int) int {
+	if deadLabelsOn {
+		goto a
+	}
+	print(n)
+	return 0
+a:
+	n += 2
+	if n < 100 {
+		goto a
+	}
+	print(n)
+	return 0
+}
+
+// Two labels that only go to each other, as the one goto into them is
+// removed when its test is folded.
+func deadLabels(n int) int {
+	if deadLabelsOn {
+		goto a
+	}
+	print(n)
+	return 0
+a:
+	n += 2
+	if n < 50 {
+		goto b
+	}
+	n += 1
+	goto b
+b:
+	n += 3
+	if n < 100 {
+		goto a
+	}
+	n += 5
+	goto a
+}
+
 // Named results are local variables that start at zero.  A bare
 // return returns their values; an explicit one returns its own.
 type namedPairT struct {
