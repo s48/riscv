@@ -72,6 +72,8 @@ type CpuT struct {
 	// instructions there are executed, as for profiling.  Run looks only
 	// if there are any.
 	Hooks map[uint64]func(cpu *CpuT)
+	// The number of instructions executed.
+	Retired uint64
 }
 
 // A range of memory that a program was loaded into.
@@ -177,6 +179,7 @@ func (cpu *CpuT) Run() {
 
 func (cpu *CpuT) execute() {
 	inst := cpu.readWord(cpu.Pc)
+	cpu.Retired += 1
 	//fmt.Printf("pc %08X ra %08X sp %08X \n", cpu.Pc, cpu.Registers[1], cpu.Registers[2])
 	//fmt.Printf("pc %08X %032b\n", cpu.Pc, inst)
 	if cpu.Registers[0] != 0 {

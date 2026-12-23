@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/s48/riscv/compiler"
@@ -266,6 +267,12 @@ var multiTests = []*testT{
 	{"crossForwarders", []uint64{5}, []uint64{5, 5, 6, 7, 290}, 0},
 }
 
+// The benchmarks in ../../nn of kernels for neural networks.  Each one
+// takes the number of times to run its kernel (see ../../nn/benchmarks.go).
+var nnTests = []*testT{
+	{"fullyConnected", []uint64{1}, []uint64{uint64(-41216 & 0xFFFFFFFFFFFFFFFF), 9, 127}, 0},
+}
+
 // Tests for the known bugs in bug.go.  These are run only when asked
 // for by name with -test.  When a bug is fixed, its test moves to
 // regression.go and its entry to the table above.
@@ -310,6 +317,8 @@ var errorTests = []*errorTestT{
 
 var gdbServer = flag.Bool("gdb", false, "Run GDB server.")
 var testCase = flag.String("test", "", "Test to run.")
+var inputsFlag = flag.String("inputs", "",
+	"With -test, the test's inputs, separated by commas, in place of its own.")
 var writeObjectFile = flag.Bool("objectfile", false,
 	"Write the linked executable, as <test>.elf (-objdir keeps the objects).")
 var writeHeapDump = flag.Bool("dumpheap", false,
@@ -331,7 +340,7 @@ func main() {
 	}
 	if *testCase != "" {
 		var theTest *testT
-		for _, test := range slices.Concat(tests, trapTests, varTests, multiTests, bugTests) {
+		for _, test := range slices.Concat(tests, trapTests, varTests, multiTests, nnTests, bugTests) {
 			if test.name == *testCase {
 				theTest = test
 				break
@@ -361,7 +370,7 @@ func main() {
 				failures = append(failures, fmt.Sprintf("%s: %s", name, result))
 			}
 		}
-		for _, test := range slices.Concat(tests, trapTests, varTests, multiTests) {
+		for _, test := range slices.Concat(tests, trapTests, varTests, multiTests, nnTests) {
 			record(test.name, runTest(test, false))
 		}
 		for _, test := range errorTests {
@@ -375,6 +384,20 @@ func main() {
 			fmt.Printf("%s\n", failure)
 		}
 	}
+}
+
+// Returns the values in 'inputs', which are separated by commas.
+func parseInputs(inputs string) []uint64 {
+	fields := strings.Split(inputs, ",")
+	values := make([]uint64, len(fields))
+	for i, field := range fields {
+		value, err := strconv.ParseInt(strings.TrimSpace(field), 0, 64)
+		if err != nil {
+			panic(fmt.Sprintf("-inputs: %s", err))
+		}
+		values[i] = uint64(value)
+	}
+	return values
 }
 
 // Compiling must panic with the test's message.
@@ -414,9 +437,15 @@ func runTest(test *testT, panic bool) (result string) {
 		dir = "vartests"
 	} else if slices.Contains(multiTests, test) {
 		dir = "multitests"
+	} else if slices.Contains(nnTests, test) {
+		dir = "../../nn"
 	}
 	cpu, inputs, instCount := compiler.CompileModule(dir, test.name, objectFile)
-	for i, input := range test.inputs {
+	testInputs := test.inputs
+	if panic && *inputsFlag != "" {
+		testInputs = parseInputs(*inputsFlag)
+	}
+	for i, input := range testInputs {
 		if inputs[i] != 0 {
 			cpu.Registers[inputs[i]] = input
 		}
@@ -432,6 +461,9 @@ func runTest(test *testT, panic bool) (result string) {
 	//	if cpu.ExitStatus != test.exitStatus {
 	//		return fmt.Sprintf("exit status %d instead of %d.", cpu.ExitStatus, test.exitStatus)
 	//	}
+	if panic {
+		fmt.Printf("%d instructions executed\n", cpu.Retired)
+	}
 	if !slices.Equal(cpu.Output, test.outputs) {
 		return fmt.Sprintf("Output is %v instead of %v.", cpu.Output, test.outputs)
 	}

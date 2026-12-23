@@ -281,9 +281,13 @@ func LoadElf(filename string) (*CpuT, error) {
 				filename, prog.Vaddr, prog.Vaddr+prog.Memsz, uint64(MemoryStart), uint64(ProgramLimit))
 		}
 		data := make([]byte, prog.Memsz)
-		_, err := prog.ReadAt(data[:prog.Filesz], 0)
-		if err != nil {
-			return nil, fmt.Errorf("reading a segment of %s: %w", filename, err)
+		// A segment with nothing in the file, such as .bss, is all
+		// zeros.  Reading nothing from it would give io.EOF.
+		if 0 < prog.Filesz {
+			_, err := prog.ReadAt(data[:prog.Filesz], 0)
+			if err != nil {
+				return nil, fmt.Errorf("reading a segment of %s: %w", filename, err)
+			}
 		}
 		cpu.CopyToMemory(prog.Vaddr, data)
 		cpu.Segments = append(cpu.Segments, SegmentT{Address: prog.Vaddr, Size: prog.Memsz})

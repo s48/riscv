@@ -39,6 +39,8 @@ would make this repeatable on the TLS code.
     `li rd,0` was 4.8%.
   - Also seen in `args40`'s listing on 2026-11-29: no `addi` for adding
     a constant.
+  - Also in `fullyConnected`'s inner loop (`../nn`, 2026-12-22): `d++`
+    is `li s9,1; add`.
 - **Multiplying and dividing by powers of two.** These compile to `mul`
   and `divu`, which were 5.6% of `collectStress`'s instructions, where
   shifts would do (and `andi` for `%` with an unsigned operand).
@@ -76,6 +78,31 @@ would make this repeatable on the TLS code.
   more clobbered registers at every copy.
   - In `collectStress` most copies were of objects smaller than eight
     words, so they ran the one-word loop.
+
+The rest of this section was seen in the inner loop of the
+`fullyConnected` benchmark (`../nn`, 2026-12-22). A call of the kernel
+is 363,481 instructions, 22.2 per multiply-accumulate, against 149,990
+(9.2) for gcc -O2 and 166,479 (10.2) for clang 14 -O2 on the C version
+(`../nn/c`). gcc's loop is two loads, two adds of
+the offsets, the multiply, the accumulate, two pointer increments and
+the branch.
+- **Induction variables.** Each index, such as `b*accumDepth+d`, is
+  recomputed in every iteration, with a `mul` and an `add`, and then
+  added to the slice's base. Two indexes make six instructions where
+  gcc has two pointer increments.
+- **Bounds checks in loops.** Each `x[i]` is checked (`bltu`), two per
+  iteration here. Removing them needs facts about the loop's range and
+  the slice's length.
+- **Sign extension of 32-bit arithmetic.** An `int32` add or multiply
+  is `add`/`mul` followed by `sext.w`, where `addw`/`mulw` would do
+  both. Four `sext.w` per iteration here.
+- **Loop shape.** The test is at the top and each iteration ends with
+  `j` back to it, two branches per iteration. Testing at the bottom,
+  with one test before the loop, needs one.
+- **Load offsets.** A load at a constant offset from a pointer is
+  `mv`, `addi`, then the load at offset 0, where one load with the
+  offset would do (the parameter loads at the start of
+  `FullyConnected`).
 
 ## Simplification
 
