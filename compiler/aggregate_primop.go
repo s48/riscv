@@ -484,16 +484,7 @@ func buildAggregate(
 	calls.BuildVarCall("new", result)
 	calls.BuildNoOutputCall("copyTemplate", result)
 	for j, value := range values {
-		offset := 0
-		fieldType := typ
-		for _, index := range paths[j] {
-			if numFields(fieldType) <= index {
-				panicf("makeLiteral index %d is out of range for %s", index, fieldType)
-			}
-			fieldStart, nextType := fieldOffset(fieldType, index)
-			offset += fieldStart
-			fieldType = nextType
-		}
+		offset, fieldType := pathOffset(typ, paths[j])
 		if isAggregate(fieldType) {
 			partType := goNodeType(value) // a string may be a literal
 			part := cps.MakeVariable("v", partType)
@@ -506,6 +497,22 @@ func buildAggregate(
 	}
 	result.Flags[templateFlag] = template
 	result.Flags[fieldTypesFlag] = fieldTypes
+}
+
+// The offset and type of the field at 'path' in 'typ', a path of
+// field indexes into nested aggregates.
+func pathOffset(typ nativeTypeT, path []int) (int, nativeTypeT) {
+	offset := 0
+	fieldType := typ
+	for _, index := range path {
+		if numFields(fieldType) <= index {
+			panicf("makeLiteral index %d is out of range for %s", index, fieldType)
+		}
+		fieldStart, nextType := fieldOffset(fieldType, index)
+		offset += fieldStart
+		fieldType = nextType
+	}
+	return offset, fieldType
 }
 
 // The offset and type of an aggregate's i'th field.  An array's fields
@@ -578,17 +585,31 @@ func literalTemplate(node cps.NodeT) []byte {
 // that can go there, and returns whether it did.
 func putInTemplate(template []byte, offset int, typ nativeTypeT, value cps.NodeT) bool {
 	literal, isLiteral := value.(*cps.LiteralNodeT)
-	if !isLiteral || isAggregate(typ) {
+	if !isLiteral {
+		return false
+	}
+	return putConstantInTemplate(template, offset, typ, literal.Constant())
+}
+
+// Puts the bytes of 'value', a constant of type 'typ', at 'offset' in
+// 'template'.  Returns false if 'value' is not a boolean or integer.
+func putConstantInTemplate(
+	template []byte,
+	offset int,
+	typ nativeTypeT,
+	value constant.Value,
+) bool {
+	if isAggregate(typ) {
 		return false
 	}
 	var bits uint64
-	switch constant.Val(literal.Constant()).(type) {
+	switch constant.Val(value).(type) {
 	case bool:
-		if constant.BoolVal(literal.Constant()) {
+		if constant.BoolVal(value) {
 			bits = 1
 		}
 	case int64, *big.Int:
-		bits = uint64(valueAsInt(literal))
+		bits = uint64(constantAsInt(value))
 	default:
 		return false
 	}

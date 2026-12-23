@@ -22,8 +22,9 @@ limitations under the License.
 
 package kernels
 
-// The quantization parameters of a fully-connected layer.  The offsets
-// are the negations of the tensors' zero points.
+// The quantization parameters of a fully-connected layer.  InputOffset
+// and WeightsOffset are the negations of their tensors' zero points, and
+// OutputOffset is the output's zero point.
 type FullyConnectedParamsT struct {
 	InputOffset      int32
 	WeightsOffset    int32

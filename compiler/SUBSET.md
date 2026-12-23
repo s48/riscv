@@ -126,9 +126,11 @@ new struct's field.
 
 - Package `var`, `const`, `type`, `func` and `import` declarations.
   Package variables whose initializers are constants, or nil, or that
-  have no initializer, are static data. All other initializers,
-  including composite literals such as `var k = [64]uint32{...}`, run
-  at initialization. *(probe: arrays and slices of constants work)*
+  have no initializer, are static data. So are array and struct
+  composite literals whose elements are all integer constants or such
+  literals, such as `var k = [64]uint32{...}` (test `staticLiterals`).
+  All other initializers, including composite literals with strings,
+  slices or non-constant elements, run at initialization.
 - Local `var`, `const` and `type` declarations. `x := ...` with one or
   more variables. `_` discards a value.
 - Methods on struct types, including promotion through embedded

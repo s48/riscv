@@ -1212,14 +1212,20 @@ func valueAsInt(node cps.NodeT) int {
 			return 0
 		}
 	} else {
-		signed, exact := constant.Int64Val(value)
-		if exact {
-			return int(signed)
-		}
-		unsigned, exact := constant.Uint64Val(value)
-		if exact {
-			return int(unsigned)
-		}
-		panic("literal node's value is not an int: " + value.ExactString())
+		return constantAsInt(value)
 	}
+}
+
+// The integer 'value' as an int, with values that only fit in a uint64
+// wrapped around.
+func constantAsInt(value constant.Value) int {
+	signed, exact := constant.Int64Val(value)
+	if exact {
+		return int(signed)
+	}
+	unsigned, exact := constant.Uint64Val(value)
+	if exact {
+		return int(unsigned)
+	}
+	panic("constant is not an int: " + value.ExactString())
 }

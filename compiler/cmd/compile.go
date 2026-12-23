@@ -257,6 +257,7 @@ var varTests = []*testT{
 	{"stringVars", nil, []uint64{3, 103, 2, 1, 2}, 0},
 	{"packageVars", []uint64{5}, []uint64{0, 7, uint64(-3 & 0xFFFFFFFFFFFFFFFF), 1, 22, 32, 80, 8, 11, 14, 25, 1, 2, 40, 10, 0, 100}, 0},
 	{"rootVars", []uint64{5}, []uint64{11, 7, 4, 11, 3, 10, 5, 20, 10, 500}, 0},
+	{"staticLiterals", []uint64{5}, []uint64{3, 4294967295, 707, 65530, uint64(-1099511627776 & 0xFFFFFFFFFFFFFFFF), 9, 265, uint64(-70000 & 0xFFFFFFFFFFFFFFFF), 62, 0, 247, 7, 6, 5, 9}, 0},
 }
 
 // Tests in multitests of programs of more than one package, which are
@@ -271,6 +272,7 @@ var multiTests = []*testT{
 // takes the number of times to run its kernel (see ../../nn/benchmarks.go).
 var nnTests = []*testT{
 	{"fullyConnected", []uint64{1}, []uint64{uint64(-41216 & 0xFFFFFFFFFFFFFFFF), 9, 127}, 0},
+	{"anomalyDetection", []uint64{1}, []uint64{1270735, uint64(-25 & 0xFFFFFFFFFFFFFFFF), uint64(-76 & 0xFFFFFFFFFFFFFFFF)}, 0},
 }
 
 // Tests for the known bugs in bug.go.  These are run only when asked

@@ -187,3 +187,56 @@ func rootVars(n int) int {
 	print(rvCount)
 	return 0
 }
+
+// Composite literals of integer constants are static data.  The others
+// are made by the initialization procedure.
+type slPairT struct {
+	a int8
+	b uint16
+	c int64
+}
+
+type slNestedT struct {
+	flags [3]uint8
+	pair  slPairT
+	n     int32
+}
+
+type slNamedT struct {
+	s string
+	n int
+}
+
+var slBytes = [6]int8{-1, 2, -128, 127, 0, 5}
+var slWords = [4]uint32{0xFFFFFFFF, 1, 2, 3}
+var slKeyed = [8]int16{2: -300, 5: 1000, 7}
+var slPairs = [2]slPairT{{-5, 65535, -1 << 40}, {c: 9}}
+var slNested = slNestedT{flags: [3]uint8{255, 0, 7}, pair: slPairT{b: 3}, n: -70000}
+var slGrid = [2][3]int64{{1, 2, 3}, {4, 5, 6}}
+var slEmpty = [5]int{}
+var slBig = [2]uint64{1 << 63, 0x0123456789ABCDEF}
+
+// Not static: an element that is not a constant, a string, and slices.
+var slMixed = [3]int{1, pvConst, 3}
+var slNamed = slNamedT{"ab", 4}
+var slSlices = [2][]int{{1}, {2, 3}}
+
+func staticLiterals(n int) int {
+	print(int(slBytes[0]) + int(slBytes[2]) + int(slBytes[3]) + int(slBytes[5]))
+	print(int(slWords[0]))
+	print(int(slKeyed[2]) + int(slKeyed[5]) + int(slKeyed[6]) + int(slKeyed[7]))
+	print(int(slPairs[0].a) + int(slPairs[0].b))
+	print(int(slPairs[0].c))
+	print(int(slPairs[1].c) + int(slPairs[1].a))
+	print(int(slNested.flags[0]) + int(slNested.flags[2]) + int(slNested.pair.b))
+	print(int(slNested.n))
+	print(int(slGrid[1][2])*10 + int(slGrid[0][1]))
+	print(slEmpty[n-1])
+	print(int(slBig[0]>>60) + int(slBig[1]&0xFF))
+	print(slMixed[1])
+	print(len(slNamed.s) + slNamed.n)
+	print(len(slSlices[1]) + slSlices[1][1])
+	slBytes[n] = 9
+	print(int(slBytes[5]))
+	return 0
+}

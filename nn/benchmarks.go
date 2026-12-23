@@ -11,6 +11,7 @@ package nn
 
 import (
 	"example.com/nn/kernels"
+	"example.com/nn/models/ad01"
 	"example.com/nn/random"
 )
 
@@ -51,5 +52,27 @@ func fullyConnected(reps int) int {
 	print(checksum)
 	print(int(output[0]))
 	print(int(output[outputDepth-1]))
+	return 0
+}
+
+// MLPerf Tiny's anomaly-detection autoencoder, ad01, on one pseudo-random
+// input.
+func anomalyDetection(reps int) int {
+	data := random.RandomT{State: 1}
+	input := make([]int8, ad01.InputSize)
+	for i := range input {
+		input[i] = data.Int8()
+	}
+	output := make([]int8, ad01.OutputSize)
+	for rep := 0; rep < reps; rep++ {
+		ad01.Invoke(input, output)
+	}
+	checksum := 0
+	for i, x := range output {
+		checksum += (i + 1) * int(x)
+	}
+	print(checksum)
+	print(int(output[0]))
+	print(int(output[ad01.OutputSize-1]))
 	return 0
 }

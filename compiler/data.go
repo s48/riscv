@@ -74,7 +74,8 @@ func makeDataSection(
 
 // The package variable 'packageVar' as link needs it.  A variable that
 // starts with a string has the address of the string literal's bytes,
-// which are added to the data with the others, and its length.
+// which are added to the data with the others, and its length.  One
+// that starts with a composite literal of constants has their bytes.
 func makeObjectVar(packageVar front.PackageVarT) objectVarT {
 	vart := packageVar.Var
 	nativeType := convertType(vart.Type)
@@ -84,13 +85,25 @@ func makeObjectVar(packageVar front.PackageVarT) objectVarT {
 		global: true,
 		size:   nativeType.sizeBytes(),
 	}
-	if packageVar.Value != nil && packageVar.Value.Constant().Kind() == constant.String {
+	if packageVar.Value != nil && packageVar.Value.Kind() == constant.String {
 		result.isString = true
-		result.value = []byte(constant.StringVal(packageVar.Value.Constant()))
+		result.value = []byte(constant.StringVal(packageVar.Value))
 	} else if packageVar.Value != nil {
 		value := make([]byte, result.size)
-		if !putInTemplate(value, 0, nativeType, packageVar.Value) {
+		if !putConstantInTemplate(value, 0, nativeType, packageVar.Value) {
 			panicf("can't put the value of package variable %s in the data", vart.Name)
+		}
+		if slices.ContainsFunc(value, func(b byte) bool { return b != 0 }) {
+			result.value = value
+		}
+	} else if packageVar.Elements != nil {
+		// A composite literal of integer constants.
+		value := make([]byte, result.size)
+		for _, element := range packageVar.Elements {
+			offset, fieldType := pathOffset(nativeType, element.Path)
+			if !putConstantInTemplate(value, offset, fieldType, element.Value) {
+				panicf("can't put the value of package variable %s in the data", vart.Name)
+			}
 		}
 		if slices.ContainsFunc(value, func(b byte) bool { return b != 0 }) {
 			result.value = value
