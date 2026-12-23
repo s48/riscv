@@ -73,7 +73,7 @@ type closureConverterT struct {
 
 // Returns 'top' and the procedures in it, sorted by Id.
 func convertClosures(top *cps.CallNodeT) []*cps.CallNodeT {
-	procs := findFreeVars(top, makeProcFreeVars)
+	procs := findFreeVars(top)
 	bindProcValues(procs)
 	isValue := map[*cps.CallNodeT]bool{}
 	for _, proc := range procs {
@@ -123,7 +123,7 @@ func bindProcValues(procs []*cps.CallNodeT) {
 // Whether 'ref' is a reference to the procedure called by a procedure
 // call.
 func isCallRef(ref *cps.ReferenceNodeT) bool {
-	return ref.Parent().IsCall() && ref.Index() == ref.Parent().CalledArg()
+	return ref.Parent().IsProcCall() && ref.Index() == ref.Parent().CalledArg()
 }
 
 // Whether 'ref' is a reference to a procedure that uses the procedure as
@@ -149,40 +149,24 @@ func procVariable(proc *cps.CallNodeT) *cps.VariableT {
 // these is replaced by, or passes, a reference to the closure's value,
 // and that is the free reference.
 //
-// findFreeVars puts each procedure's procFreeVarsT in its Block field.
+// findFreeVars puts each procedure's procFreeVarsT in its Block field,
+// with 'parent' nil for 'top'.
 type procFreeVarsT struct {
 	cps.DummyBlockT
 	parent *cps.CallNodeT // the enclosing procedure
 	free   map[*cps.VariableT][]*cps.ReferenceNodeT
 }
 
-func makeProcFreeVars() *procFreeVarsT {
-	return &procFreeVarsT{free: map[*cps.VariableT][]*cps.ReferenceNodeT{}}
-}
-
-func (proc *procFreeVarsT) setParent(parent *cps.CallNodeT)                    { proc.parent = parent }
-func (proc *procFreeVarsT) freeVars() map[*cps.VariableT][]*cps.ReferenceNodeT { return proc.free }
-
 // The free variables of 'proc', from findFreeVars.
 func freeVarsOf(proc *cps.CallNodeT) *procFreeVarsT {
 	return proc.Block.(*procFreeVarsT)
 }
 
-// What findFreeVars puts in a procedure's Block field: the procedure's
-// enclosing procedure, which is nil for 'top', and its free variables,
-// with the references to each of them that are directly in the
-// procedure.
-type freeVarsT interface {
-	cps.BasicBlockT
-	setParent(parent *cps.CallNodeT)
-	freeVars() map[*cps.VariableT][]*cps.ReferenceNodeT
-}
-
 // Returns all of the procedures in 'top', other than 'top' itself,
 // innermost first and otherwise in order.  This is the order closures
 // are converted in.  The Block field of each procedure, and of 'top',
-// is set to a new freeVarsT from 'makeFreeVars', which has the
-// procedure's free variables, if any.  The caller has to set them back
+// is set to a new procFreeVarsT, which has the procedure's free
+// variables, if any.  The caller has to set them back
 // to nil.  Package variables are not free variables, but local
 // procedures are.
 //
@@ -190,12 +174,12 @@ type freeVarsT interface {
 // being walked, which for a variable's binder is the depth the variable
 // is bound at.  A variable referenced at a greater depth is a free
 // variable of the procedures between the two.
-func findFreeVars[FV freeVarsT](top *cps.CallNodeT, makeFreeVars func() FV) []*cps.CallNodeT {
+func findFreeVars(top *cps.CallNodeT) []*cps.CallNodeT {
 	procs := []*cps.CallNodeT{}
 	// Adds 'vart' as a free variable of 'proc', along with any of its
 	// references.
 	addFree := func(proc *cps.CallNodeT, vart *cps.VariableT, refs ...*cps.ReferenceNodeT) {
-		free := proc.Block.(FV).freeVars()
+		free := freeVarsOf(proc).free
 		free[vart] = append(free[vart], refs...)
 	}
 	// 'enclosing' has the enclosing procedures, outermost first, so the
@@ -203,9 +187,9 @@ func findFreeVars[FV freeVarsT](top *cps.CallNodeT, makeFreeVars func() FV) []*c
 	var find func(call *cps.CallNodeT, depth int, enclosing []*cps.CallNodeT)
 	find = func(call *cps.CallNodeT, depth int, enclosing []*cps.CallNodeT) {
 		if call.CallType == cps.ProcLambda {
-			mine := makeFreeVars()
+			mine := &procFreeVarsT{free: map[*cps.VariableT][]*cps.ReferenceNodeT{}}
 			if 0 < depth {
-				mine.setParent(enclosing[depth-1])
+				mine.parent = enclosing[depth-1]
 			}
 			call.Block = mine
 			enclosing = append(slices.Clip(enclosing), call)

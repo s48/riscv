@@ -372,7 +372,7 @@ func (module *moduleT) inlinePackageProcs(
 			if len(vart.Refs) == 1 {
 				ref := vart.Refs[0]
 				call := ref.Parent()
-				if call.IsCall() && ref.Index() == call.CalledArg() && topProc(call) != val {
+				if call.IsProcCall() && ref.Index() == call.CalledArg() && topProc(call) != val {
 					inlineCall(call, val, changed)
 					continue
 				}
@@ -407,7 +407,7 @@ func inlineCalls(
 ) {
 	for _, ref := range slices.Clone(vart.Refs) {
 		call := ref.Parent()
-		if call.IsCall() && ref.Index() == call.CalledArg() {
+		if call.IsProcCall() && ref.Index() == call.CalledArg() {
 			inlineCall(call, copyProc(), changed)
 		}
 	}

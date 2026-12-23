@@ -56,7 +56,7 @@ func passOnStack(proc *cps.CallNodeT) int {
 		proc.Outputs = proc.Outputs[:numArgRegs+1]
 	}
 	for _, call := range procCalls(proc) {
-		if call.IsCall() {
+		if call.IsProcCall() {
 			outgoing = max(outgoing, storeStackValues(call, procCallFirstArg(call), "storeOutgoing"))
 			if numArgRegs < len(call.Outputs) {
 				outgoing = max(outgoing, len(call.Outputs)-numArgRegs)
@@ -105,7 +105,7 @@ func procCalls(proc *cps.CallNodeT) []*cps.CallNodeT {
 	calls := []*cps.CallNodeT{}
 	var scan func(call *cps.CallNodeT)
 	scan = func(call *cps.CallNodeT) {
-		if call.IsCall() || call.Primop.Name() == "return" {
+		if call.IsProcCall() || call.Primop.Name() == "return" {
 			cps.Push(&calls, call)
 		}
 		for _, input := range call.Inputs {

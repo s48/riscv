@@ -132,7 +132,7 @@ func (primop *procCallPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, reg
 
 // The index of the first input of 'call', a procedure call, that is
 // passed: the procedure itself if it is not known, which is its closure,
-// and otherwise its first argument (see cps.CallPrimopT).
+// and otherwise its first argument (see cps.ProcCallPrimopT).
 func procCallFirstArg(call *cps.CallNodeT) int {
 	if knownProc(call) == nil {
 		return 0
