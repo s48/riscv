@@ -198,7 +198,6 @@ func (module *moduleT) convert(sourceDir string, entryPointName string) {
 	frontEnd.ParseAndTypeCheck()
 	module.packagePath = frontEnd.Packages[0].PackagePath
 
-	cps.Lambdas = util.NewSet[*cps.CallNodeT]()
 	cps.NextVariableId = 0
 	resetTypeCache()
 
@@ -214,8 +213,10 @@ func (module *moduleT) convert(sourceDir string, entryPointName string) {
 	// The runtime calls the initialization procedure, through .init_array.
 	initVar := frontEnd.InitProc()
 
-	for lambda := range cps.Lambdas {
-		convertTypes(lambda)
+	for _, proc := range procs {
+		for _, lambda := range cps.AllLambdas(proc.Val) {
+			convertTypes(lambda)
+		}
 	}
 
 	for _, proc := range procs {
