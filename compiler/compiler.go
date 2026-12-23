@@ -22,6 +22,11 @@ import (
 
 var printListing = flag.Bool("listing", false, "Print listing.")
 
+// Whether to check indexes, slice bounds, and shift counts at run time.
+// Without the checks, the program is assumed to be correct.
+var AddRuntimeChecks = flag.Bool("runtimechecks", true,
+	"Check indexes, slice bounds, and for negative shift counts.")
+
 // The state of compiling a module, which CompileModule's phases share.
 // What link needs of it is then put in a moduleObjectT, and the rest is
 // discarded.  The modules of a program are put in one relocatable

@@ -5,7 +5,6 @@ package compiler
 
 import (
 	"fmt"
-	"go/constant"
 	"go/token"
 
 	"github.com/s48/transform/cps"
@@ -14,15 +13,17 @@ import (
 //----------------------------------------------------------------
 
 func init() {
-	// These are all 64-bit values, so every one of these uses opcode
-	// 0x33 (the plain RV64I/RV64M ops), not 0x3B (the word-sized "W"
-	// ops, which truncate to 32 bits and sign-extend back out --
-	// wrong for a 64-bit int).
+	// These use opcode 0x33, the plain RV64I/RV64M ops, except that
+	// an operation that wraps and has an int32 result uses 0x3B, the
+	// word-sized "W" form, which truncates its result to 32 bits and
+	// sign-extends it, as an int32 must be (see isInt32Result).
 	//
 	// 'wraps' is true for the operations whose results can be out of
 	// range for a narrow type, and so must be re-extended.  The
 	// bitwise operations keep extended inputs extended, and unsigned
 	// quotients and remainders are no larger than their inputs.
+	// Each operation that wraps has a W form: ADDW, SUBW, MULW and
+	// DIVW.
 	//
 	// '/' and '%' have signed forms, DIV and REM, used when the
 	// type is signed.  A signed quotient can be out of range: for an
@@ -71,24 +72,65 @@ func (primop *binopPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUse
 	if len(call.Inputs) != 2 {
 		panicf("%s of values with several parts is not supported", primop.name)
 	}
-	return uses(intIn, intIn), uses(intOut)
+	_, isImmediate := primop.immediate(call)
+	if isImmediate {
+		return uses(intIn, nil), uses(intOut)
+	} else {
+		return uses(intIn, intIn), uses(intOut)
+	}
+}
+
+// The immediate operand for 'call', and whether there is one: whether
+// its second input is a literal that fits in the immediate field of the
+// operation's I-type form, ADDI, XORI, ORI or ANDI.  There is no SUBI,
+// so x - a is done as x + -a.  The simplifier puts a literal second.
+func (primop *binopPrimopT) immediate(call *cps.CallNodeT) (int, bool) {
+	switch primop.name {
+	case "+", "^", "|", "&":
+		return immediateValue(call.Inputs[1])
+	case "-":
+		value, isImmediate := immediateValue(call.Inputs[1])
+		return -value, isImmediate && signedLen(-value) <= 12
+	}
+	return 0, false
 }
 
 // Go panics on division by zero; we trap with an ebreak.  Only a
 // program testing this check should ever divide by zero, so it also
 // catches compiler bugs.  A divisor that is a nonzero constant needs no
 // check.  As it happens, the operations that need to check for zero
-// are also those with a separate configuration for signed values.
+// are also those with a separate configuration for signed values.  An
+// operation with an immediate operand uses the I-type form (opcode
+// 0x13), which has the same funct3 as the register form, with ADDI for
+// both + and -.  An int32 result that wraps uses the W forms, opcodes
+// 0x3B and 0x1B (ADDIW), which need no re-extension.
 func (primop *binopPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {
 	if primop.signed != nil && !isNonzeroConstant(call.Inputs[1]) {
 		insts.branch(1, call.Inputs[1], r0, 8) // bne: skip the ebreak if not zero
 		insts.iFormat(1, r0, 0, r0, 0x73)      // ebreak
 	}
 	funct37 := signedOrNot(call, &primop.unsigned, primop.signed)
-	insts.rFormat(funct37.funct7, call.Inputs[1], call.Inputs[0], funct37.funct3, call.Outputs[0], 0x33) // primop.op)
-	if funct37.wraps {
+	isWord := funct37.wraps && isInt32Result(call)
+	opcode, immediateOpcode := uint32(0x33), uint32(0x13)
+	if isWord {
+		opcode, immediateOpcode = 0x3B, 0x1B
+	}
+	immediate, isImmediate := primop.immediate(call)
+	if isImmediate {
+		insts.iFormat(immediate, call.Inputs[0], funct37.funct3, call.Outputs[0], immediateOpcode)
+	} else {
+		insts.rFormat(funct37.funct7, call.Inputs[1], call.Inputs[0], funct37.funct3, call.Outputs[0], opcode)
+	}
+	if funct37.wraps && !isWord {
 		insts.extendResult(call)
 	}
+}
+
+// Whether the output of 'call' is an int32, which a W-form instruction
+// leaves sign-extended.
+func isInt32Result(call *cps.CallNodeT) bool {
+	typ := call.Outputs[0].Type.(nativeTypeT)
+	return typ.sizeBytes() == 4 && isSignedType(typ)
 }
 
 // True if 'node' is a variable loaded with a nonzero literal.
@@ -123,9 +165,14 @@ func (primop *monopPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUse
 func (primop *monopPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {
 	switch primop.token {
 	case token.SUB:
-		// sub out, zero, x
-		insts.rFormat(0x20, call.Inputs[0], r0, 0, call.Outputs[0], 0x33)
-		insts.extendResult(call)
+		if isInt32Result(call) {
+			// subw out, zero, x (negw)
+			insts.rFormat(0x20, call.Inputs[0], r0, 0, call.Outputs[0], 0x3B)
+		} else {
+			// sub out, zero, x
+			insts.rFormat(0x20, call.Inputs[0], r0, 0, call.Outputs[0], 0x33)
+			insts.extendResult(call)
+		}
 	case token.XOR:
 		// xori out, x, -1
 		// The complement of a sign-extended value is sign-extended.
@@ -159,25 +206,38 @@ type shiftPrimopT struct {
 
 func (primop *shiftPrimopT) Name() string { return primop.name }
 func (primop *shiftPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
+	_, isImmediate := immediateShiftCount(call.Inputs[1])
+	if isImmediate {
+		return uses(intIn, nil), uses(intOut)
+	}
 	return uses(intIn, intIn), uses(intOut)
 }
 
 // A shift by 64 or more gives 0, except that a signed right shift gives
 // -1 for a negative value, the same as shifting it by 63.  Go panics on
-// a negative count; we trap with an ebreak, as for division by zero.
+// a negative count; we trap with an ebreak, as for division by zero,
+// if AddRuntimeChecks is set.
 func (primop *shiftPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {
 	funct37 := signedOrNot(call, &primop.unsigned, primop.signed)
 	value := call.Inputs[0]
 	count := call.Inputs[1]
 	out := call.Outputs[0]
-	small := isSmallShiftCount(count)
-	if !small && isSignedType(nodeType(count)) {
+	immediate, isImmediate := immediateShiftCount(count)
+	if !isImmediate && isSignedType(nodeType(count)) && *AddRuntimeChecks {
 		insts.branch(5, count, r0, 8)     // bge: skip the ebreak if count >= 0
 		insts.iFormat(1, r0, 0, r0, 0x73) // ebreak
 	}
+	isWord := false
 	switch {
-	case small:
-		insts.rFormat(funct37.funct7, count, value, funct37.funct3, out, 0x33)
+	case isImmediate && funct37.wraps && immediate < 32 && isInt32Result(call):
+		// SLLIW, which leaves an int32 extended.  Its count is only
+		// five bits.
+		insts.iFormat(immediate, value, funct37.funct3, out, 0x1B)
+		isWord = true
+	case isImmediate:
+		// SLLI, SRLI, SRAI: the count is the immediate's low six bits
+		// and funct7 is above it.
+		insts.iFormat(int(funct37.funct7<<5)|immediate, value, funct37.funct3, out, 0x13)
 	case funct37 == primop.signed:
 		insts.iFormat(64, count, 3, rTemp, 0x13)       // sltiu t0, count, 64
 		insts.iFormat(-1, rTemp, 0, rTemp, 0x13)       // addi t0, t0, -1
@@ -189,27 +249,16 @@ func (primop *shiftPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {
 		insts.rFormat(0x20, rTemp, r0, 0, rTemp, 0x33) // sub t0, zero, t0
 		insts.rFormat(0, rTemp, out, 7, out, 0x33)     // and out, out, t0
 	}
-	if funct37.wraps {
+	if funct37.wraps && !isWord {
 		insts.extendResult(call)
 	}
 }
 
-// True if 'count' is a literal from 0 to 63, or a variable loaded with
-// one.
-func isSmallShiftCount(count cps.NodeT) bool {
-	reference, isReference := count.(*cps.ReferenceNodeT)
-	if isReference {
-		binder := reference.Variable.Binder
-		if binder == nil || binder.Primop.Name() != "loadReg" {
-			return false
-		}
-		count = binder.Inputs[0]
-	}
-	if !cps.IsLiteralNode(count) {
-		return false
-	}
-	value, exact := constant.Int64Val(count.(*cps.LiteralNodeT).Constant())
-	return exact && 0 <= value && value < 64
+// The value of 'count', and whether it is a literal from 0 to 63, which
+// can be the count of SLLI, SRLI or SRAI.
+func immediateShiftCount(count cps.NodeT) (int, bool) {
+	value, isImmediate := immediateValue(count)
+	return value, isImmediate && 0 <= value && value < 64
 }
 
 //----------------------------------------------------------------

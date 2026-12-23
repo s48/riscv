@@ -123,19 +123,19 @@ var tests = []*testT{
 	{"bitNotConst", nil, []uint64{uint64(-13 & 0xFFFFFFFFFFFFFFFF)}, 7},
 
 	// rules.go: the arithmetic rewrite rules.
-	{"reassociateAdd", []uint64{5}, []uint64{12}, 8},
-	{"reassociateShared", []uint64{5}, []uint64{25}, 9},
-	{"reassociateUses", []uint64{5}, []uint64{12, 13}, 12},
-	{"reassociateKept", []uint64{5}, []uint64{8, 12}, 13},
-	{"reassociateSub", []uint64{5}, []uint64{4, 12, 2, 18, 30, 0, 7, 3, uint64(-5 & 0xFFFFFFFFFFFFFFFF)}, 39},
-	{"reassociateBitwise", []uint64{5}, []uint64{4, 15, 0}, 16},
-	{"literalsSecond", []uint64{5}, []uint64{8, 15, 4, 13, 3}, 23},
-	{"reassociateMinusOne", []uint64{5}, []uint64{uint64(-15 & 0xFFFFFFFFFFFFFFFF), uint64(-7 & 0xFFFFFFFFFFFFFFFF)}, 12},
-	{"reassociateNarrow", []uint64{5}, []uint64{49}, 11},
-	{"bigLiteralShifts", []uint64{5}, []uint64{0, uint64(-1 & 0xFFFFFFFFFFFFFFFF), 0, 0}, 18},
-	{"mergeShifts", []uint64{1}, []uint64{128, 0, uint64(-8 & 0xFFFFFFFFFFFFFFFF), uint64(-1 & 0xFFFFFFFFFFFFFFFF), 0, 0}, 27},
+	{"reassociateAdd", []uint64{5}, []uint64{12}, 7},
+	{"reassociateShared", []uint64{5}, []uint64{25}, 8},
+	{"reassociateUses", []uint64{5}, []uint64{12, 13}, 10},
+	{"reassociateKept", []uint64{5}, []uint64{8, 12}, 11},
+	{"reassociateSub", []uint64{5}, []uint64{4, 12, 2, 18, 30, 0, 7, 3, uint64(-5 & 0xFFFFFFFFFFFFFFFF)}, 36},
+	{"reassociateBitwise", []uint64{5}, []uint64{4, 15, 0}, 13},
+	{"literalsSecond", []uint64{5}, []uint64{8, 15, 4, 13, 3}, 20},
+	{"reassociateMinusOne", []uint64{5}, []uint64{uint64(-15 & 0xFFFFFFFFFFFFFFFF), uint64(-7 & 0xFFFFFFFFFFFFFFFF)}, 11},
+	{"reassociateNarrow", []uint64{5}, []uint64{49}, 10},
+	{"bigLiteralShifts", []uint64{5}, []uint64{0, uint64(-1 & 0xFFFFFFFFFFFFFFFF), 0, 0}, 17},
+	{"mergeShifts", []uint64{1}, []uint64{128, 0, uint64(-8 & 0xFFFFFFFFFFFFFFFF), uint64(-1 & 0xFFFFFFFFFFFFFFFF), 0, 0}, 24},
 	{"identities", []uint64{5}, []uint64{5, 0, 5, 0, 0, 5, 0, 5, 5, 5, 5, 5, 5}, 43},
-	{"moreIdentities", []uint64{5, 7}, []uint64{uint64(-5 & 0xFFFFFFFFFFFFFFFF), uint64(-6 & 0xFFFFFFFFFFFFFFFF), 5, uint64(-1 & 0xFFFFFFFFFFFFFFFF), 5, 5, 2, uint64(-2 & 0xFFFFFFFFFFFFFFFF), uint64(-2 & 0xFFFFFFFFFFFFFFFF), 0, 0, uint64(-1 & 0xFFFFFFFFFFFFFFFF), uint64(-1 & 0xFFFFFFFFFFFFFFFF), uint64(-1 & 0xFFFFFFFFFFFFFFFF), uint64(-1 & 0xFFFFFFFFFFFFFFFF), uint64(-1 & 0xFFFFFFFFFFFFFFFF), uint64(-1 & 0xFFFFFFFFFFFFFFFF), uint64(-5 & 0xFFFFFFFFFFFFFFFF), 6, uint64(-5 & 0xFFFFFFFFFFFFFFFF), uint64(-5 & 0xFFFFFFFFFFFFFFFF), uint64(-6 & 0xFFFFFFFFFFFFFFFF), 5, uint64(-1 & 0xFFFFFFFFFFFFFFFF), 0, 0}, 86},
+	{"moreIdentities", []uint64{5, 7}, []uint64{uint64(-5 & 0xFFFFFFFFFFFFFFFF), uint64(-6 & 0xFFFFFFFFFFFFFFFF), 5, uint64(-1 & 0xFFFFFFFFFFFFFFFF), 5, 5, 2, uint64(-2 & 0xFFFFFFFFFFFFFFFF), uint64(-2 & 0xFFFFFFFFFFFFFFFF), 0, 0, uint64(-1 & 0xFFFFFFFFFFFFFFFF), uint64(-1 & 0xFFFFFFFFFFFFFFFF), uint64(-1 & 0xFFFFFFFFFFFFFFFF), uint64(-1 & 0xFFFFFFFFFFFFFFFF), uint64(-1 & 0xFFFFFFFFFFFFFFFF), uint64(-1 & 0xFFFFFFFFFFFFFFFF), uint64(-5 & 0xFFFFFFFFFFFFFFFF), 6, uint64(-5 & 0xFFFFFFFFFFFFFFFF), uint64(-5 & 0xFFFFFFFFFFFFFFFF), uint64(-6 & 0xFFFFFFFFFFFFFFFF), 5, uint64(-1 & 0xFFFFFFFFFFFFFFFF), 0, 0}, 85},
 	{"conversions", []uint64{300}, []uint64{44, 300, 300, 44}, 21},
 
 	// context.go: conditionals decided by the conditionals they are inside of.
@@ -144,8 +144,8 @@ var tests = []*testT{
 	{"repeatedOr", []uint64{3, 5}, []uint64{0}, 12},
 	{"knownLiteral", []uint64{3}, []uint64{2, 3, 6}, 18},
 	{"knownLiteralUnsigned", []uint64{1 << 63}, []uint64{2}, 13},
-	{"repeatedNil", []uint64{0, 0, 0}, []uint64{2}, 12},
-	{"repeatedErrorNil", []uint64{5}, []uint64{2}, 32},
+	{"repeatedNil", []uint64{0, 0, 0}, []uint64{2}, 11},
+	{"repeatedErrorNil", []uint64{5}, []uint64{2}, 31},
 
 	// regression.go: bugs that have been fixed.
 	{"negVar", []uint64{3}, []uint64{7}, 0},
@@ -163,7 +163,7 @@ var tests = []*testT{
 	{"arrayLiteral", []uint64{1}, []uint64{20}, 0},
 	{"arrayLiteralNarrow", []uint64{1}, []uint64{uint64(-126 & 0xFFFFFFFFFFFFFFFF), 65535}, 0},
 	{"arrayLiteralBig", []uint64{1}, []uint64{3 + 258*3}, 0},
-	{"arrayLiteralNested", []uint64{1}, []uint64{uint64(-2 & 0xFFFFFFFFFFFFFFFF)}, 50}, // allocation calls the allocateObject routine
+	{"arrayLiteralNested", []uint64{1}, []uint64{uint64(-2 & 0xFFFFFFFFFFFFFFFF)}, 49}, // allocation calls the allocateObject routine
 	{"arrayLiteralFolded", []uint64{5}, []uint64{15}, 0},
 	{"arrayLiteralCopies", []uint64{5}, []uint64{10, 8, 6, 4}, 0},
 	{"emptyLastJump", []uint64{12}, []uint64{12}, 0},
@@ -300,6 +300,18 @@ var trapTests = []*testT{
 	{"panicTrap", []uint64{3}, []uint64{uint64(-3 & 0xFFFFFFFFFFFFFFFF), 3}, 0},
 }
 
+// The trap tests of the checks that are left out when
+// compiler.AddRuntimeChecks is not set, which the full run then skips.
+var checkedTraps = []string{
+	"shiftNegative",
+	"indexTooBig",
+	"indexNegative",
+	"sliceIndexTooBig",
+	"sliceHighTooBig",
+	"sliceLowAfterHigh",
+	"stdBinaryShort",
+}
+
 // Tests of programs that must fail to compile, most of them in error.go.  Each test
 // passes if compiling it panics with a message containing 'message'.
 type errorTestT struct {
@@ -373,6 +385,9 @@ func main() {
 			}
 		}
 		for _, test := range slices.Concat(tests, trapTests, varTests, multiTests, nnTests) {
+			if !*compiler.AddRuntimeChecks && slices.Contains(checkedTraps, test.name) {
+				continue
+			}
 			record(test.name, runTest(test, false))
 		}
 		for _, test := range errorTests {
@@ -452,7 +467,8 @@ func runTest(test *testT, panic bool) (result string) {
 			cpu.Registers[inputs[i]] = input
 		}
 	}
-	if 0 < test.instructions && instCount != test.instructions {
+	// The counts are for checked code.
+	if 0 < test.instructions && *compiler.AddRuntimeChecks && instCount != test.instructions {
 		return fmt.Sprintf("compiled to %d instructions instead of %d.", instCount, test.instructions)
 	}
 	if *gdbServer {

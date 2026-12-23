@@ -33,6 +33,12 @@ would make this repeatable on the TLS code.
   with `li` even where an immediate form exists (`addi`, `andi`,
   `ori`, `xori`, `slli`, `srli`, `slti`, `sltiu`). A zero is loaded
   even where the zero register would do.
+  - Done 2026-12-23 for the immediate forms: `+`, `-` (as `addi` of
+    the negation), `^`, `|`, `&`, the shifts, and the value-producing
+    comparisons use them when the second input is a literal that fits.
+    Branches compare with the zero register instead of a loaded zero.
+    The rules in `arith_rules.go` for subtracted literals were written
+    for loaded literals and need to be reexamined.
   - In the collector, `bit--` became `li t1,-1; add`, and `x != 0`
     became `li t1,0; bne`.
   - `li` was 12% of `collectStress`'s executed instructions, and
@@ -92,10 +98,15 @@ the branch.
   gcc has two pointer increments.
 - **Bounds checks in loops.** Each `x[i]` is checked (`bltu`), two per
   iteration here. Removing them needs facts about the loop's range and
-  the slice's length.
+  the slice's length. The `-runtimechecks=false` flag (2026-12-23)
+  leaves out all index checks, and the nn benchmarks are measured with
+  it, so this only matters for checked code.
 - **Sign extension of 32-bit arithmetic.** An `int32` add or multiply
   is `add`/`mul` followed by `sext.w`, where `addw`/`mulw` would do
   both. Four `sext.w` per iteration here.
+  - Done 2026-12-23: an `int32` result of `+`, `-`, `*`, signed `/`,
+    negation, or `<<` by a literal under 32 uses `addw`, `addiw`,
+    `subw`, `mulw`, `divw`, `negw` or `slliw`.
 - **Loop shape.** The test is at the top and each iteration ends with
   `j` back to it, two branches per iteration. Testing at the bottom,
   with one test before the loop, needs one.

@@ -177,7 +177,8 @@ func (primop *csrPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {
 
 // Whether 'node' is the literal zero.
 func isZeroLiteral(node cps.NodeT) bool {
-	return cps.IsLiteralNode(node) && valueAsInt(node) == 0
+	value, isImmediate := immediateValue(node)
+	return isImmediate && value == 0
 }
 
 // Trap() stops the program with an ebreak.

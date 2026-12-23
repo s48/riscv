@@ -49,16 +49,18 @@ func (primop *arrayIndexPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, r
 
 // arrayIndex(array, index) returns the address of array[index].  An
 // index out of range (including a negative one, which is a large
-// unsigned value) traps with an ebreak.  The output may be in the same
-// register as either input, so it is written only by the last
-// instruction.
+// unsigned value) traps with an ebreak, if AddRuntimeChecks is set.  The
+// output may be in the same register as either input, so it is written
+// only by the last instruction.
 func (primop *arrayIndexPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {
 	array := nodeArrayType(call.Inputs[0])
 	index := call.Inputs[1]
 	out := call.Outputs[0]
-	insts.loadImmediate(array.length, rTemp)
-	insts.branch(6, index, rTemp, 8)  // bltu: skip the ebreak if index < length
-	insts.iFormat(1, r0, 0, r0, 0x73) // ebreak
+	if *AddRuntimeChecks {
+		insts.loadImmediate(array.length, rTemp)
+		insts.branch(6, index, rTemp, 8)  // bltu: skip the ebreak if index < length
+		insts.iFormat(1, r0, 0, r0, 0x73) // ebreak
+	}
 	insts.addScaledIndex(call.Inputs[0], index, array.contents.sizeBytes(), out)
 }
 

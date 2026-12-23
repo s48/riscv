@@ -532,7 +532,12 @@ func (primop *compPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUses
 	if isStringCompare(call) {
 		panicf("a string comparison whose value is used, other than by an 'if', is not supported")
 	}
-	return uses(intIn, intIn), uses(intOut)
+	_, isImmediate := immediateValue(call.Inputs[1])
+	if isImmediate {
+		return uses(intIn, nil), uses(intOut)
+	} else {
+		return uses(intIn, intIn), uses(intOut)
+	}
 }
 
 // Structs and arrays are compared by their contents, not by the
@@ -636,24 +641,37 @@ func stringCompareUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
 
 // Each first instruction reads both inputs before writing the output,
 // so the output can be in the same register as either of them.
+// A literal second input that fits in the immediate field is compared
+// with SLTI or SLTIU, or for == and != is xored with x instead of
+// subtracted from it.
 func (primop *compPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {
 	x, y, out := call.Inputs[0], call.Inputs[1], call.Outputs[0]
+	immediate, isImmediate := immediateValue(y)
 	switch primop.Name() {
 	case "<", ">=":
 		funct3 := uint32(0x3) // sltu
 		if isSignedType(nodeType(x)) {
 			funct3 = 0x2 // slt
 		}
-		insts.rFormat(0, y, x, funct3, out, 0x33)
+		if isImmediate {
+			insts.iFormat(immediate, x, funct3, out, 0x13) // slti, sltiu
+		} else {
+			insts.rFormat(0, y, x, funct3, out, 0x33)
+		}
 		if primop.Name() == ">=" {
 			insts.iFormat(1, out, 0x4, out, 0x13) // xori out, out, 1
 		}
-	case "==":
-		insts.rFormat(0x20, y, x, 0, out, 0x33) // sub
-		insts.iFormat(1, out, 0x3, out, 0x13)   // sltiu out, out, 1: out == 0
-	case "!=":
-		insts.rFormat(0x20, y, x, 0, out, 0x33)   // sub
-		insts.rFormat(0, out, r0, 0x3, out, 0x33) // sltu out, zero, out: out != 0
+	case "==", "!=":
+		if isImmediate {
+			insts.iFormat(immediate, x, 0x4, out, 0x13) // xori
+		} else {
+			insts.rFormat(0x20, y, x, 0, out, 0x33) // sub
+		}
+		if primop.Name() == "==" {
+			insts.iFormat(1, out, 0x3, out, 0x13) // sltiu out, out, 1: out == 0
+		} else {
+			insts.rFormat(0, out, r0, 0x3, out, 0x33) // sltu out, zero, out: out != 0
+		}
 	default:
 		panicf("unknown comparison %s", primop.Name())
 	}
@@ -679,7 +697,7 @@ func (primop *ifLtPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUses
 	if isStringCompare(call) {
 		return stringCompareUsage(call)
 	}
-	return uses(intIn, intIn), nil
+	return branchUsage(call), nil
 }
 
 func (primop *ifLtPrimopT) ClobberedRegisters(call *cps.CallNodeT) []cps.RegisterT {
@@ -735,7 +753,7 @@ func (primop *ifEqPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUses
 	if isStringCompare(call) {
 		return stringCompareUsage(call)
 	}
-	return uses(intIn, intIn), nil
+	return branchUsage(call), nil
 }
 
 func (primop *ifEqPrimopT) ClobberedRegisters(call *cps.CallNodeT) []cps.RegisterT {
@@ -764,9 +782,9 @@ func (ifEqPrimopT) generateJump(
 ) {
 	if isStringCompare(call) {
 		branch(insts, reg(10), r0, offset, offsets, jumpSize, 0x0, 0x1) // beq, bne: a0 == 0
-		return
+	} else {
+		branchGenerateJump(insts, call, offset, offsets, jumpSize, 0x0, 0x1)
 	}
-	branchGenerateJump(insts, call, offset, offsets, jumpSize, 0x0, 0x1)
 }
 
 // A conditional branch's offset is 13 bits, signed, so it reaches
@@ -782,9 +800,10 @@ const branchReach = 4096
 func branchReaches(offset int, target int) bool {
 	if target == math.MaxInt {
 		return false
+	} else {
+		distance := (target - offset) * 4
+		return -branchReach <= distance && distance < branchReach
 	}
-	distance := (target - offset) * 4
-	return -branchReach <= distance && distance < branchReach
 }
 
 // One instruction if one arm falls through and the branch reaches the
@@ -803,8 +822,23 @@ func branchJumpSize(call *cps.CallNodeT, offset int, offsets []int) int {
 	}
 	if branchReaches(offset, offsets[0]) {
 		return 2 // a branch and a jump
+	} else {
+		return 3 // a branch over a jump, and a jump
 	}
-	return 3 // a branch over a jump, and a jump
+}
+
+// The inputs of if= and if< that compare integers or pointers.  A
+// literal zero is not put in a register, as the branch uses the zero
+// register instead.
+func branchUsage(call *cps.CallNodeT) regUsesT {
+	inputs := uses(intIn, intIn)
+	if isZeroLiteral(call.Inputs[0]) {
+		inputs[0] = nil
+	}
+	if isZeroLiteral(call.Inputs[1]) {
+		inputs[1] = nil
+	}
+	return inputs
 }
 
 func branchGenerateJump(
@@ -816,7 +850,18 @@ func branchGenerateJump(
 	imm3Forward uint32,
 	imm3Reverse uint32,
 ) {
-	branch(insts, call.Inputs[0], call.Inputs[1], offset, offsets, jumpSize, imm3Forward, imm3Reverse)
+	x, y := branchInput(call.Inputs[0]), branchInput(call.Inputs[1])
+	branch(insts, x, y, offset, offsets, jumpSize, imm3Forward, imm3Reverse)
+}
+
+// The register to compare for a branch's input 'node': the zero
+// register for a literal zero (see branchUsage).
+func branchInput(node cps.NodeT) any {
+	if isZeroLiteral(node) {
+		return r0
+	} else {
+		return node
+	}
 }
 
 // Branches to the first of 'offsets' if the comparison of x and y that
@@ -991,12 +1036,42 @@ func (insts *riscvInstsT) loadConstant(literal cps.NodeT, to cps.RegisterT) {
 		insts.loadStringAddress(constant.StringVal(constantValue), to)
 		return
 	}
+	insts.loadImmediate(integerValueBits(literal.(*cps.LiteralNodeT)), to)
+}
+
+// The value of the integer or boolean 'literal' as it is held in a
+// register, with a narrow value sign- or zero-extended as its type
+// requires.
+func integerValueBits(literal *cps.LiteralNodeT) int {
 	value := valueAsInt(literal)
-	typ, isNative := literal.(*cps.LiteralNodeT).Type.(nativeTypeT)
+	typ, isNative := literal.Type.(nativeTypeT)
 	if isNative && typ.sizeBytes() < 8 {
-		value = wrapInt(value, typ.sizeBytes(), isSignedType(typ))
+		shift := 64 - 8*typ.sizeBytes()
+		if isSignedType(typ) {
+			return (value << shift) >> shift
+		} else {
+			return int(uint(value<<shift) >> shift)
+		}
 	}
-	insts.loadImmediate(value, to)
+	return value
+}
+
+// The value of 'node', and whether it is an integer or boolean literal
+// that fits in an I-type instruction's 12-bit immediate field.  The
+// immediate is sign-extended, so it gives the same 64 bits as loading
+// the literal into a register would.
+func immediateValue(node cps.NodeT) (int, bool) {
+	literal, isLiteral := node.(*cps.LiteralNodeT)
+	if !isLiteral {
+		return 0, false
+	}
+	value, isConstant := literal.Value.(constant.Value)
+	if isConstant && (value.Kind() == constant.Int || value.Kind() == constant.Bool) {
+		bits := integerValueBits(literal)
+		return bits, signedLen(bits) <= 12
+	} else {
+		return 0, false
+	}
 }
 
 // Load any 64-bit value into 'dest', using only 'dest'.
@@ -1030,15 +1105,6 @@ func (insts *riscvInstsT) loadImmediate(value int, dest any) {
 	if lo12 != 0 {
 		insts.addImm(dest, dest, lo12)
 	}
-}
-
-// Sign- or zero-extend the low 'numBytes' of 'value'.
-func wrapInt(value int, numBytes int, signed bool) int {
-	shift := 64 - 8*numBytes
-	if signed {
-		return (value << shift) >> shift
-	}
-	return int(uint(value<<shift) >> shift)
 }
 
 func (insts *riscvInstsT) moveLocation(from regs.RegLocationT, to regs.RegLocationT) {

@@ -20,8 +20,8 @@ import (
 // makes one has an output for each.  The primops' simplifiers keep only
 // the parts that they use: len and cap become a 'let' of the length or
 // the capacity, and sliceIndex becomes dataIndex of the data pointer and
-// the length.  A string constant is split into its parts by
-// constantParts.
+// the length, or of only the data pointer if AddRuntimeChecks is not
+// set.  A string constant is split into its parts by constantParts.
 
 func init() {
 	addPrimop(&lenPrimopT{})
@@ -130,7 +130,8 @@ func dropInput(call *cps.CallNodeT, i int) {
 // sliceIndex(x, index) returns the address of x[index], trapping if the
 // index is not less than the length.  'x' is a slice's three parts or a
 // string's two, and the simplifier changes the call to dataIndex of the
-// data pointer and the length, so there is never any code to generate.
+// data pointer and the length, or of only the data pointer if the
+// AddRuntimeChecks is not set, so there is never any code to generate.
 
 type sliceIndexPrimopT struct{}
 
@@ -139,6 +140,9 @@ func (primop *sliceIndexPrimopT) Name() string { return "sliceIndex" }
 func (primop *sliceIndexPrimopT) Simplify(call *cps.CallNodeT) {
 	if len(call.Inputs) == 4 {
 		dropInput(call, 2)
+	}
+	if !*AddRuntimeChecks {
+		dropInput(call, 1)
 	}
 	call.Primop = cps.LookupPrimop("dataIndex")
 	cps.MarkChanged(call)
@@ -157,7 +161,9 @@ func (primop *sliceIndexPrimopT) generate(insts *riscvInstsT, call *cps.CallNode
 
 // dataIndex(data, length, index) is sliceIndex of a slice or a string,
 // given its data pointer and length: the address of element 'index' of
-// 'data', trapping if the index is not less than the length.
+// 'data', trapping if the index is not less than the length.  If
+// AddRuntimeChecks is not set it is dataIndex(data, index), without the
+// length.
 type dataIndexPrimopT struct{}
 
 func (primop *dataIndexPrimopT) Name() string                              { return "dataIndex" }
@@ -172,13 +178,19 @@ func (primop *dataIndexPrimopT) AddEscapeEdges(graph *backend.EscapeGraphT, call
 	graph.PointsInto(call, 0)
 }
 func (primop *dataIndexPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
+	if len(call.Inputs) == 2 {
+		return uses(intIn, intIn), uses(intOut)
+	}
 	return uses(intIn, intIn, intIn), uses(intOut)
 }
 func (primop *dataIndexPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {
-	data, length, index := call.Inputs[0], call.Inputs[1], call.Inputs[2]
+	data := call.Inputs[0]
+	index := call.Inputs[len(call.Inputs)-1]
 	out := call.Outputs[0]
-	insts.branch(6, index, length, 8) // bltu: skip the ebreak if index < length
-	insts.trap()
+	if len(call.Inputs) == 3 {
+		insts.branch(6, index, call.Inputs[1], 8) // bltu: skip the ebreak if index < length
+		insts.trap()
+	}
 	insts.addScaledIndex(data, index, elementSizeAt(out), out)
 }
 
@@ -199,9 +211,9 @@ func elementSizeAt(pointer *cps.VariableT) int {
 // slice, given as its three parts, or a string, given as its two.  The
 // front end fills in any bounds that are missing, and a string's 'max'
 // is its length.  It is a macro primop: ToCps checks the bounds with
-// checkSliceBounds and finds the new data pointer with slicePointer.
-// The result's parts are that pointer, high - low, and, for a slice,
-// max - low.
+// checkSliceBounds, if AddRuntimeChecks is set, and finds the new data
+// pointer with slicePointer.  The result's parts are that pointer,
+// high - low, and, for a slice, max - low.
 
 type slicePrimopT struct{}
 
@@ -239,8 +251,12 @@ func (primop *slicePrimopT) ToCps(
 	default:
 		panicf("slice of a value with %d parts", n)
 	}
-	calls.BuildNoOutputCall("checkSliceBounds",
-		cps.CopyNodeTree(low), cps.CopyNodeTree(high), cps.CopyNodeTree(max), capacity)
+	if *AddRuntimeChecks {
+		calls.BuildNoOutputCall("checkSliceBounds",
+			cps.CopyNodeTree(low), cps.CopyNodeTree(high), cps.CopyNodeTree(max), capacity)
+	} else {
+		cps.Erase(capacity)
+	}
 	calls.BuildVarCall("slicePointer", resultVars[0], x, cps.CopyNodeTree(low))
 	if len(resultVars) == 2 {
 		// A string has no capacity, so 'max' is not used.

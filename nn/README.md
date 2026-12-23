@@ -20,6 +20,18 @@ C versions of them for comparison.
 - `c/`: the same benchmarks in C, with `build.sh` to build them with
   clang and gcc for the emulator, and natively.
 
+## Unchecked Go
+
+The Go benchmarks are compiled with the compiler's
+`-runtimechecks=false` flag, which changes the language: the program
+is assumed to be correct, so indexes, the bounds in slice expressions,
+and shift counts are not checked.  An index out of range reads or
+writes whatever memory is there, instead of panicking, and a negative
+shift count acts as a count of 64 or more.  The C versions don't check
+either.  Everything else is still checked: division by zero, the sizes
+given to `make`, converting a slice to an array, and running out of
+heap.
+
 ## Instruction counts
 
 The cost of one call of a kernel is the difference between the
@@ -27,8 +39,8 @@ instructions executed with two runs of it and with one.
 
 The Go version, from `compiler/cmd`:
 
-    go run . -test fullyConnected -inputs 1
-    go run . -test fullyConnected -inputs 2
+    go run . -runtimechecks=false -test fullyConnected -inputs 1
+    go run . -runtimechecks=false -test fullyConnected -inputs 2
 
 The C versions, from `emulator`, after `../nn/c/build.sh`:
 
@@ -39,11 +51,12 @@ The C versions, from `emulator`, after `../nn/c/build.sh`:
 
 | Instructions per call | `fullyConnected` (256 inputs, 64 outputs) | `anomalyDetection` (one inference) |
 |---|---|---|
-| Go, this compiler | 363,481 | 5,890,843 |
+| Go, this compiler, unchecked | 248,330 | 4,029,524 |
 | C, gcc 16.1 -O2 | 149,990 | 2,441,765 |
 | C, clang 14 -O2 | 166,479 | 2,709,110 |
+| Go, this compiler, checked | 281,365 | 4,564,836 |
 
-(2026-12-22; `compiler/IMPROVEMENTS.md` says where the difference is.)
+(2026-12-23; `compiler/IMPROVEMENTS.md` says where the difference is.)
 
 ## Converting a model
 
