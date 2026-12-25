@@ -204,3 +204,57 @@ func inductionNotAdds(n int, k int) int {
 	print(sum)
 	return 0
 }
+
+// Loop tests that are replaced by tests of a reduced value (see
+// transform's cps/test_replacement.go): i <= n, counting down to zero,
+// i != n, a step of two that passes n, an index that goes down as 'i'
+// goes up, and loops that run zero times, one with a negative bound.
+// The last loop uses 'i' as a value, so its test is left alone.  The
+// bounds are computed before the loops, as a bound such as n-1 in the
+// loop's condition is computed in the loop.
+// n = 10, k = -3 -> 55, 55, 55, 25, 220, 0, 0, 145
+func inductionTests(n int, k int) int {
+	x := inductionBytes(n + 1)
+	m := n - 1
+	sum := 0
+	for i := 0; i <= m; i++ {
+		sum += int(x[i])
+	}
+	print(sum)
+	sum = 0
+	for i := n - 1; 0 <= i; i-- {
+		sum += int(x[i])
+	}
+	print(sum)
+	sum = 0
+	for i := 0; i != n; i++ {
+		sum += int(x[i])
+	}
+	print(sum)
+	sum = 0
+	for i := 0; i < m; i += 2 {
+		sum += int(x[i])
+	}
+	print(sum)
+	sum = 0
+	for i := 0; i < n; i++ {
+		sum += int(x[n-1-i]) * int(x[i])
+	}
+	print(sum)
+	sum = 0
+	for i := 0; i < n-n; i++ {
+		sum += int(x[i])
+	}
+	print(sum)
+	sum = 0
+	for i := 0; i < k; i++ {
+		sum += int(x[i])
+	}
+	print(sum)
+	sum = 0
+	for i := 0; i < n; i++ {
+		sum += int(x[i]) + i + i
+	}
+	print(sum)
+	return 0
+}

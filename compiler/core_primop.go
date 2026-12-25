@@ -689,6 +689,14 @@ func (primop *ifLtPrimopT) SimplifyInContext(call *cps.CallNodeT, context *cps.C
 // The inputs, which may be strings, are only read.
 func (primop *ifLtPrimopT) InputKept(call *cps.CallNodeT, i int) bool { return false }
 
+// generateJump chooses blt or bltu from the type of the inputs.
+func (primop *ifLtPrimopT) Comparison(call *cps.CallNodeT) token.Token {
+	if isStringCompare(call) {
+		return token.ILLEGAL
+	}
+	return token.LSS
+}
+
 func (primop *ifLtPrimopT) AddEscapeEdges(graph *backend.EscapeGraphT, call *cps.CallNodeT) {
 	graph.ContentsEscape(call)
 }
@@ -744,6 +752,13 @@ func (primop *ifEqPrimopT) SimplifyInContext(call *cps.CallNodeT, context *cps.C
 
 // The inputs, which may be pointers or strings, are only read.
 func (primop *ifEqPrimopT) InputKept(call *cps.CallNodeT, i int) bool { return false }
+
+func (primop *ifEqPrimopT) Comparison(call *cps.CallNodeT) token.Token {
+	if isStringCompare(call) {
+		return token.ILLEGAL
+	}
+	return token.EQL
+}
 
 func (primop *ifEqPrimopT) AddEscapeEdges(graph *backend.EscapeGraphT, call *cps.CallNodeT) {
 	graph.ContentsEscape(call)

@@ -98,9 +98,17 @@ the branch.
   gcc has two pointer increments.
   - Done 2026-12-23 for innermost loops with constant coefficients
     (`transform/cps/induction.go`, primops' `Expression` methods). Not
-    yet done: loop-invariant coefficients (`a[j*n+i]` in a `j` loop),
-    outer loops, and replacing the loop test so that the index itself
-    is no longer needed (gcc's 9 instructions to our 10).
+    yet done: loop-invariant coefficients (`a[j*n+i]` in a `j` loop)
+    and outer loops.
+  - Done 2026-12-24: linear-function test replacement
+    (`transform/cps/test_replacement.go`, primops' `Comparison`
+    methods). A loop whose index is used only by its test and its
+    increment tests a reduced pointer instead, and `RemoveUnusedInputs`
+    removes the index. The inner loop is gcc's 9 instructions. Not yet
+    done: a bound computed in the loop's condition, such as `n-1`,
+    isn't seen as unchanging until there is loop-invariant code motion.
+    The end pointer's computation repeats `outC*accumDepth`, which is
+    also computed for the start pointer.
 - **Bounds checks in loops.** Each `x[i]` is checked (`bltu`), two per
   iteration here. Removing them needs facts about the loop's range and
   the slice's length. The `-runtimechecks=false` flag (2026-12-23)

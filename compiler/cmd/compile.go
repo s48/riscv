@@ -286,6 +286,7 @@ var uncheckedTests = []*testT{
 	{"inductionNested", []uint64{4}, []uint64{30, 64, 84}, 0},
 	{"inductionInt32", []uint64{10}, []uint64{55, 2147483647}, 0},
 	{"inductionNotAdds", []uint64{10, 3}, []uint64{360, 16, 112, 1650}, 0},
+	{"inductionTests", []uint64{10, uint64(-3 & 0xFFFFFFFFFFFFFFFF)}, []uint64{55, 55, 55, 25, 220, 0, 0, 145}, 0},
 }
 
 // Tests for the known bugs in bug.go.  These are run only when asked
