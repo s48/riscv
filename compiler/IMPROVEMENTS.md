@@ -39,6 +39,10 @@ would make this repeatable on the TLS code.
     Branches compare with the zero register instead of a loaded zero.
     The rules in `arith_rules.go` for subtracted literals were written
     for loaded literals and need to be reexamined.
+  - Done 2026-12-25: subtracting a literal is rewritten as adding its
+    negation, which made five reassociation rules unnecessary.  The
+    immediate for `+` is the literal sign-extended from its type's
+    width, so a uint32 `x - 1` is still `addi -1`.
   - In the collector, `bit--` became `li t1,-1; add`, and `x != 0`
     became `li t1,0; bne`.
   - `li` was 12% of `collectStress`'s executed instructions, and

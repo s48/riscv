@@ -44,7 +44,7 @@ func reassociateKept(x int) int {
 	return 0
 }
 
-// x = 5 -> 4, 12, 2, 18, 30, 0, 7, 3, -5
+// x = 5 -> 4, 12, 2, 18, 30, 0, 7, 3, -5, -2
 func reassociateSub(x int) int {
 	print((x - 3) + 2)
 	print((x + 10) - 3)
@@ -55,6 +55,7 @@ func reassociateSub(x int) int {
 	print((10 - x) + 2)
 	print((10 - x) - 2)
 	print(10 - (20 - x))
+	print(-(x - 3))
 	return 0
 }
 
@@ -93,6 +94,16 @@ func reassociateNarrow(x int) int {
 	a := uint8(x)
 	b := a + 200
 	print(int(b + 100))
+	return 0
+}
+
+// Subtracting a literal from an unsigned value narrower than 64 bits
+// wraps in the value's type.
+// x = 5 -> 255, 65535, 4294967295
+func subtractNarrow(x int) int {
+	print(int(uint8(x) - 6))
+	print(int(uint16(x) - 6))
+	print(int(uint32(x) - 6))
 	return 0
 }
 

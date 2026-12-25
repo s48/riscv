@@ -127,11 +127,13 @@ const arithmeticRules = `
 ((negate (negate x)) x)
 ((bitwiseNot (bitwiseNot x)) x)
 ((negate (- x y)) (- y x))
+((negate (+ x 'a)) (- '(negate a) x))
 ((+ x (negate y)) (- x y))
 ((+ (negate y) x) (- x y))
 ((+ (bitwiseNot x) 1) (negate x))
 ((negate (bitwiseNot (T x))) (+ x (T 1)))
-((bitwiseNot (- x 1)) (negate x))
+((bitwiseNot (+ (T x) 'a)) (negate x)
+ (== a (T -1)))
 
 ; -1 has every bit set.  (T -1) is -1 wrapped to T, as an unsigned
 ; literal with every bit set is stored as a positive number.
@@ -161,17 +163,14 @@ const arithmeticRules = `
 ((>> 0 (U x)) 0
  (not (signed U)))
 
-; Reassociation.  Subtracting a literal is not made into adding its
-; negation, as the Scheme compiler did, because small literals are
-; shared within a procedure: x - 1 and y + 1 load a single 1.
+; Subtracting a literal is adding its negation, which leaves fewer
+; forms to reassociate.
+((- x 'a) (+ x '(negate a)))
+
+; Reassociation
 ((+ (+ x 'a) 'b) (+ x '(+ a b)))
-((+ (- x 'a) 'b) (+ x '(- b a)))
-((- (+ x 'a) 'b) (+ x '(- a b)))
-((- (- x 'a) 'b) (- x '(+ a b)))
 ((+ (- 'a x) 'b) (- '(+ a b) x))
-((- (- 'a x) 'b) (- '(- a b) x))
 ((- 'a (+ x 'b)) (- '(- a b) x))
-((- 'a (- x 'b)) (- '(+ a b) x))
 ((- 'a (- 'b x)) (+ x '(- a b)))
 ((+ (+ (T x) 'a) (+ y 'b)) (+ (T (+ x y)) '(+ a b)))
 ((+ (T x) (+ y 'a)) (+ (T (+ x y)) 'a))

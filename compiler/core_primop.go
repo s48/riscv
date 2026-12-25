@@ -1089,6 +1089,29 @@ func immediateValue(node cps.NodeT) (int, bool) {
 	}
 }
 
+// The value of 'node' sign-extended from the width of its type, and
+// whether it is an integer literal that fits, so extended, in an I-type
+// instruction's 12-bit immediate field.  Only the literal's low bits
+// matter to an operation whose result is extended from that width
+// afterwards, so for a uint32 the immediate for 0xFFFFFFFF is -1.
+func wrappedImmediateValue(node cps.NodeT) (int, bool) {
+	literal, isLiteral := node.(*cps.LiteralNodeT)
+	if !isLiteral {
+		return 0, false
+	}
+	value, isConstant := literal.Value.(constant.Value)
+	if !isConstant || value.Kind() != constant.Int {
+		return 0, false
+	}
+	bits := valueAsInt(literal)
+	typ, isNative := literal.Type.(nativeTypeT)
+	if isNative && typ.sizeBytes() < 8 {
+		shift := 64 - 8*typ.sizeBytes()
+		bits = (bits << shift) >> shift
+	}
+	return bits, signedLen(bits) <= 12
+}
+
 // Load any 64-bit value into 'dest', using only 'dest'.
 //   - 12 bits: addi dest, zero, value
 //   - 32 bits: lui dest, hi20; addiw dest, dest, lo12.  addiw, not

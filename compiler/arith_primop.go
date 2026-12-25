@@ -98,15 +98,16 @@ func (primop *binopPrimopT) Expression(call *cps.CallNodeT) (cps.ExpressionT, in
 
 // The immediate operand for 'call', and whether there is one: whether
 // its second input is a literal that fits in the immediate field of the
-// operation's I-type form, ADDI, XORI, ORI or ANDI.  There is no SUBI,
-// so x - a is done as x + -a.  The simplifier puts a literal second.
+// operation's I-type form, ADDI, XORI, ORI or ANDI.  There is no SUBI;
+// the simplifier rewrites x - a as x + -a, and puts a literal second.
+// The result of + is extended from its type's width, so only the low
+// bits of its literal matter.
 func (primop *binopPrimopT) immediate(call *cps.CallNodeT) (int, bool) {
 	switch primop.name {
-	case "+", "^", "|", "&":
+	case "+":
+		return wrappedImmediateValue(call.Inputs[1])
+	case "^", "|", "&":
 		return immediateValue(call.Inputs[1])
-	case "-":
-		value, isImmediate := immediateValue(call.Inputs[1])
-		return -value, isImmediate && signedLen(-value) <= 12
 	}
 	return 0, false
 }
@@ -117,9 +118,9 @@ func (primop *binopPrimopT) immediate(call *cps.CallNodeT) (int, bool) {
 // check.  As it happens, the operations that need to check for zero
 // are also those with a separate configuration for signed values.  An
 // operation with an immediate operand uses the I-type form (opcode
-// 0x13), which has the same funct3 as the register form, with ADDI for
-// both + and -.  An int32 result that wraps uses the W forms, opcodes
-// 0x3B and 0x1B (ADDIW), which need no re-extension.
+// 0x13), which has the same funct3 as the register form.  An int32
+// result that wraps uses the W forms, opcodes 0x3B and 0x1B (ADDIW),
+// which need no re-extension.
 func (primop *binopPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {
 	if primop.signed != nil && !isNonzeroConstant(call.Inputs[1]) {
 		insts.branch(1, call.Inputs[1], r0, 8) // bne: skip the ebreak if not zero
