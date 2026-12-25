@@ -87,10 +87,10 @@ func (primop *procLambdaPrimopT) generate(insts *riscvInstsT, call *cps.CallNode
 
 type procCallPrimopT struct{}
 
-func (primop *procCallPrimopT) Name() string                      { return "procCall" }
-func (primop *procCallPrimopT) SideEffects() bool                 { return true }
-func (primop *procCallPrimopT) CalledArg(call *cps.CallNodeT) int { return 0 }
-func (primop *procCallPrimopT) ArgumentStart() int                { return 1 }
+func (primop *procCallPrimopT) Name() string                                 { return "procCall" }
+func (primop *procCallPrimopT) SideEffects(call *cps.CallNodeT) cps.EffectsT { return cps.WritesState }
+func (primop *procCallPrimopT) CalledArg(call *cps.CallNodeT) int            { return 0 }
+func (primop *procCallPrimopT) ArgumentStart() int                           { return 1 }
 func (primop *procCallPrimopT) InlineProcedureCall(call *cps.CallNodeT, proc *cps.CallNodeT) {
 	cps.TurnCallIntoLet(call, proc)
 }
@@ -319,27 +319,31 @@ func letEscapeEdges(graph *backend.EscapeGraphT, call *cps.CallNodeT) {
 
 type makeCellPrimopT struct{}
 
-func (primop *makeCellPrimopT) Name() string                 { return "makeCell" }
-func (primop *makeCellPrimopT) Simplify(call *cps.CallNodeT) { cps.SimplifyMakeCell(call) }
+func (primop *makeCellPrimopT) Name() string                                 { return "makeCell" }
+func (primop *makeCellPrimopT) SideEffects(call *cps.CallNodeT) cps.EffectsT { return cps.Allocates }
+func (primop *makeCellPrimopT) Simplify(call *cps.CallNodeT)                 { cps.SimplifyMakeCell(call) }
 
 type cellRefPrimopT struct{}
 
-func (primop *cellRefPrimopT) Name() string      { return "cellRef" }
-func (primop *cellRefPrimopT) SideEffects() bool { return true }
+func (primop *cellRefPrimopT) Name() string                                 { return "cellRef" }
+func (primop *cellRefPrimopT) SideEffects(call *cps.CallNodeT) cps.EffectsT { return cps.ReadsState }
 
 type cellSetPrimopT struct{}
 
-func (primop *cellSetPrimopT) Name() string      { return "cellSet" }
-func (primop *cellSetPrimopT) SideEffects() bool { return true }
+func (primop *cellSetPrimopT) Name() string                                 { return "cellSet" }
+func (primop *cellSetPrimopT) SideEffects(call *cps.CallNodeT) cps.EffectsT { return cps.WritesState }
 
 type pointerRefPrimopT struct{}
 
-func (primop *pointerRefPrimopT) Name() string { return "pointerRef" }
+func (primop *pointerRefPrimopT) Name() string                                 { return "pointerRef" }
+func (primop *pointerRefPrimopT) SideEffects(call *cps.CallNodeT) cps.EffectsT { return cps.ReadsState }
 
 type pointerSetPrimopT struct{}
 
-func (primop *pointerSetPrimopT) Name() string      { return "pointerSet" }
-func (primop *pointerSetPrimopT) SideEffects() bool { return true }
+func (primop *pointerSetPrimopT) Name() string { return "pointerSet" }
+func (primop *pointerSetPrimopT) SideEffects(call *cps.CallNodeT) cps.EffectsT {
+	return cps.WritesState
+}
 
 // A cell is allocated in the heap, with a header (see library.go), and
 // holds a 64-bit word, or, for a variable whose address is taken and
@@ -599,7 +603,10 @@ func containsString(typ types.Type) bool {
 // does not apply to strings, whose data pointers would be compared.
 type memoryComparePrimopT struct{}
 
-func (primop *memoryComparePrimopT) Name() string                 { return "memoryCompare" }
+func (primop *memoryComparePrimopT) Name() string { return "memoryCompare" }
+func (primop *memoryComparePrimopT) SideEffects(call *cps.CallNodeT) cps.EffectsT {
+	return cps.ReadsState
+}
 func (primop *memoryComparePrimopT) Simplify(call *cps.CallNodeT) { cps.DefaultSimplify(call) }
 func (primop *memoryComparePrimopT) InputKept(call *cps.CallNodeT, i int) bool {
 	return false
@@ -1181,8 +1188,8 @@ func (primop *loadRegPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) 
 
 type syscallPrimopT struct{}
 
-func (primop *syscallPrimopT) Name() string      { return "syscall" }
-func (primop *syscallPrimopT) SideEffects() bool { return true }
+func (primop *syscallPrimopT) Name() string                                 { return "syscall" }
+func (primop *syscallPrimopT) SideEffects(call *cps.CallNodeT) cps.EffectsT { return cps.WritesState }
 
 // The value is passed in a0 and the call number in a7.
 func (primop *syscallPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
@@ -1267,8 +1274,8 @@ func init() {
 
 type printPrimopT struct{}
 
-func (primop *printPrimopT) Name() string      { return "print" }
-func (primop *printPrimopT) SideEffects() bool { return true }
+func (primop *printPrimopT) Name() string                                 { return "print" }
+func (primop *printPrimopT) SideEffects(call *cps.CallNodeT) cps.EffectsT { return cps.WritesState }
 
 // The value is passed in a0.  Only the first part of a value with
 // several is printed, which for a slice or a string is its data
@@ -1294,8 +1301,8 @@ func (primop *printPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {
 // it, so it is not used, and there is no recover.
 type panicPrimopT struct{}
 
-func (primop *panicPrimopT) Name() string      { return "panic" }
-func (primop *panicPrimopT) SideEffects() bool { return true }
+func (primop *panicPrimopT) Name() string                                 { return "panic" }
+func (primop *panicPrimopT) SideEffects(call *cps.CallNodeT) cps.EffectsT { return cps.MayTrap }
 func (primop *panicPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
 	// The argument is not needed in a register.
 	return make(regUsesT, len(call.Inputs)), nil

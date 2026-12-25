@@ -31,7 +31,8 @@ func init() {
 // Load(address) returns the 64-bit word at 'address'.
 type loadPrimopT struct{}
 
-func (primop *loadPrimopT) Name() string { return "Load" }
+func (primop *loadPrimopT) Name() string                                 { return "Load" }
+func (primop *loadPrimopT) SideEffects(call *cps.CallNodeT) cps.EffectsT { return cps.ReadsState }
 func (primop *loadPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
 	return uses(intIn), uses(intOut)
 }
@@ -42,8 +43,8 @@ func (primop *loadPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {
 // Store(address, value) puts 'value' in the 64-bit word at 'address'.
 type storePrimopT struct{}
 
-func (primop *storePrimopT) Name() string      { return "Store" }
-func (primop *storePrimopT) SideEffects() bool { return true }
+func (primop *storePrimopT) Name() string                                 { return "Store" }
+func (primop *storePrimopT) SideEffects(call *cps.CallNodeT) cps.EffectsT { return cps.WritesState }
 func (primop *storePrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
 	return uses(intIn, intIn), nil
 }
@@ -55,8 +56,8 @@ func (primop *storePrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {
 // copyDoublewords library routine, if 'count' is not zero.
 type copyWordsPrimopT struct{}
 
-func (primop *copyWordsPrimopT) Name() string      { return "CopyWords" }
-func (primop *copyWordsPrimopT) SideEffects() bool { return true }
+func (primop *copyWordsPrimopT) Name() string                                 { return "CopyWords" }
+func (primop *copyWordsPrimopT) SideEffects(call *cps.CallNodeT) cps.EffectsT { return cps.WritesState }
 func (primop *copyWordsPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
 	return uses(argSpec(0, cps.EarlyRegUse), argSpec(1, cps.EarlyRegUse), argSpec(2, cps.EarlyRegUse)), nil
 }
@@ -72,8 +73,8 @@ func (primop *copyWordsPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT
 // zeroDoublewords library routine, which allows a count of zero.
 type zeroWordsPrimopT struct{}
 
-func (primop *zeroWordsPrimopT) Name() string      { return "ZeroWords" }
-func (primop *zeroWordsPrimopT) SideEffects() bool { return true }
+func (primop *zeroWordsPrimopT) Name() string                                 { return "ZeroWords" }
+func (primop *zeroWordsPrimopT) SideEffects(call *cps.CallNodeT) cps.EffectsT { return cps.WritesState }
 func (primop *zeroWordsPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
 	return uses(argSpec(0, cps.EarlyRegUse), argSpec(1, cps.EarlyRegUse)), nil
 }
@@ -104,8 +105,10 @@ type sysReadWritePrimopT struct {
 	number int
 }
 
-func (primop *sysReadWritePrimopT) Name() string      { return primop.name }
-func (primop *sysReadWritePrimopT) SideEffects() bool { return true }
+func (primop *sysReadWritePrimopT) Name() string { return primop.name }
+func (primop *sysReadWritePrimopT) SideEffects(call *cps.CallNodeT) cps.EffectsT {
+	return cps.WritesState
+}
 func (primop *sysReadWritePrimopT) Simplify(call *cps.CallNodeT) {
 	if len(call.Inputs) == 4 {
 		dropInput(call, 3)
@@ -139,8 +142,11 @@ func (primop *sysReadWritePrimopT) generate(insts *riscvInstsT, call *cps.CallNo
 // constant zero is the zero register.
 type csrPrimopT struct{ name string }
 
-func (primop *csrPrimopT) Name() string      { return primop.name }
-func (primop *csrPrimopT) SideEffects() bool { return true } // reads can have effects, as seed's do
+func (primop *csrPrimopT) Name() string { return primop.name }
+
+// Reads can have effects, as seed's do.
+func (primop *csrPrimopT) SideEffects(call *cps.CallNodeT) cps.EffectsT { return cps.WritesState }
+
 func (primop *csrPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
 	// The CSR number is not in a register, nor is a zero value.
 	if primop.name == "ReadCSR" {
@@ -184,8 +190,8 @@ func isZeroLiteral(node cps.NodeT) bool {
 // Trap() stops the program with an ebreak.
 type trapPrimopT struct{}
 
-func (primop *trapPrimopT) Name() string      { return "Trap" }
-func (primop *trapPrimopT) SideEffects() bool { return true }
+func (primop *trapPrimopT) Name() string                                 { return "Trap" }
+func (primop *trapPrimopT) SideEffects(call *cps.CallNodeT) cps.EffectsT { return cps.MayTrap }
 func (primop *trapPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
 	return nil, nil
 }

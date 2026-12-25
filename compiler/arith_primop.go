@@ -5,6 +5,7 @@ package compiler
 
 import (
 	"fmt"
+	"go/constant"
 	"go/token"
 
 	"github.com/s48/transform/cps"
@@ -66,7 +67,25 @@ func signedOrNot(call *cps.CallNodeT, unsigned *funct37T, signed *funct37T) *fun
 	return unsigned
 }
 
-func (primop *binopPrimopT) Name() string                 { return primop.name }
+func (primop *binopPrimopT) Name() string { return primop.name }
+
+// Division and remainder trap if the divisor is zero (see generate).
+func (primop *binopPrimopT) SideEffects(call *cps.CallNodeT) cps.EffectsT {
+	if primop.signed != nil && !isNonzeroDivisor(call.Inputs[1]) {
+		return cps.MayTrap
+	}
+	return 0
+}
+
+// Whether 'node' is a nonzero literal, or a variable loaded with one.
+func isNonzeroDivisor(node cps.NodeT) bool {
+	literal, isLiteral := node.(*cps.LiteralNodeT)
+	if isLiteral {
+		return constant.Sign(literal.Constant()) != 0
+	}
+	return isNonzeroConstant(node)
+}
+
 func (primop *binopPrimopT) Simplify(call *cps.CallNodeT) { cps.SimplifyArithBinop(call) }
 func (primop *binopPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
 	if len(call.Inputs) != 2 {
@@ -222,6 +241,16 @@ type shiftPrimopT struct {
 }
 
 func (primop *shiftPrimopT) Name() string { return primop.name }
+
+// A count that may be negative traps (see generate).
+func (primop *shiftPrimopT) SideEffects(call *cps.CallNodeT) cps.EffectsT {
+	count := call.Inputs[1]
+	_, isImmediate := immediateShiftCount(count)
+	if !isImmediate && isSignedType(nodeType(count)) && *AddRuntimeChecks {
+		return cps.MayTrap
+	}
+	return 0
+}
 
 // A 64-bit << by a literal is linear arithmetic.  A count that isn't a
 // literal may be negative, which traps.

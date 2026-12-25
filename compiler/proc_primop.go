@@ -41,8 +41,9 @@ func (primop *codePointerPrimopT) generate(insts *riscvInstsT, call *cps.CallNod
 // in a4, which the routine does not change.
 type methodValuePrimopT struct{}
 
-func (primop *methodValuePrimopT) Name() string                 { return "methodValue" }
-func (primop *methodValuePrimopT) Simplify(call *cps.CallNodeT) { cps.SimplifyMethodValue(call) }
+func (primop *methodValuePrimopT) Name() string                                 { return "methodValue" }
+func (primop *methodValuePrimopT) SideEffects(call *cps.CallNodeT) cps.EffectsT { return cps.Allocates }
+func (primop *methodValuePrimopT) Simplify(call *cps.CallNodeT)                 { cps.SimplifyMethodValue(call) }
 
 const methodValueSize = 16
 

@@ -137,6 +137,14 @@ type sliceIndexPrimopT struct{}
 
 func (primop *sliceIndexPrimopT) Name() string { return "sliceIndex" }
 
+// An index out of range traps if AddRuntimeChecks is set.
+func (primop *sliceIndexPrimopT) SideEffects(call *cps.CallNodeT) cps.EffectsT {
+	if *AddRuntimeChecks {
+		return cps.MayTrap
+	}
+	return 0
+}
+
 func (primop *sliceIndexPrimopT) Simplify(call *cps.CallNodeT) {
 	if len(call.Inputs) == 4 {
 		dropInput(call, 2)
@@ -166,7 +174,16 @@ func (primop *sliceIndexPrimopT) generate(insts *riscvInstsT, call *cps.CallNode
 // length.
 type dataIndexPrimopT struct{}
 
-func (primop *dataIndexPrimopT) Name() string                              { return "dataIndex" }
+func (primop *dataIndexPrimopT) Name() string { return "dataIndex" }
+
+// An index that isn't less than the length, if there is one, traps.
+func (primop *dataIndexPrimopT) SideEffects(call *cps.CallNodeT) cps.EffectsT {
+	if len(call.Inputs) == 3 {
+		return cps.MayTrap
+	}
+	return 0
+}
+
 func (primop *dataIndexPrimopT) InputKept(call *cps.CallNodeT, i int) bool { return false }
 
 // The output points into the object that the data pointer points into.
@@ -306,8 +323,10 @@ func (primop *slicePrimopT) ToCps(
 // negative values trap too.
 type checkSliceBoundsPrimopT struct{}
 
-func (primop *checkSliceBoundsPrimopT) Name() string      { return "checkSliceBounds" }
-func (primop *checkSliceBoundsPrimopT) SideEffects() bool { return true }
+func (primop *checkSliceBoundsPrimopT) Name() string { return "checkSliceBounds" }
+func (primop *checkSliceBoundsPrimopT) SideEffects(call *cps.CallNodeT) cps.EffectsT {
+	return cps.MayTrap
+}
 func (primop *checkSliceBoundsPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
 	return uses(intIn, intIn, intIn, intIn), nil
 }
@@ -421,8 +440,10 @@ func (primop *makePrimopT) ToCps(
 // when only the length of a slice made by make is.
 type newArrayPrimopT struct{}
 
-func (primop *newArrayPrimopT) Name() string      { return "newArray" }
-func (primop *newArrayPrimopT) SideEffects() bool { return true }
+func (primop *newArrayPrimopT) Name() string { return "newArray" }
+func (primop *newArrayPrimopT) SideEffects(call *cps.CallNodeT) cps.EffectsT {
+	return cps.MayTrap | cps.Allocates
+}
 func (primop *newArrayPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
 	return uses(argSpec(2, cps.EarlyRegUse)), uses(argSpec(0, cps.LateRegUse))
 }
@@ -489,8 +510,10 @@ func (primop *stringConversionPrimopT) ToCps(
 // to 'dest' with the copyBytes library routine, if 'count' is not zero.
 type copyByteCountPrimopT struct{}
 
-func (primop *copyByteCountPrimopT) Name() string      { return "copyByteCount" }
-func (primop *copyByteCountPrimopT) SideEffects() bool { return true }
+func (primop *copyByteCountPrimopT) Name() string { return "copyByteCount" }
+func (primop *copyByteCountPrimopT) SideEffects(call *cps.CallNodeT) cps.EffectsT {
+	return cps.WritesState
+}
 func (primop *copyByteCountPrimopT) InputKept(call *cps.CallNodeT, i int) bool {
 	return false
 }
@@ -524,9 +547,9 @@ func (primop *copyByteCountPrimopT) generate(insts *riscvInstsT, call *cps.CallN
 
 type copyPrimopT struct{}
 
-func (primop *copyPrimopT) Name() string                 { return "copy" }
-func (primop *copyPrimopT) SideEffects() bool            { return true }
-func (primop *copyPrimopT) Simplify(call *cps.CallNodeT) {}
+func (primop *copyPrimopT) Name() string                                 { return "copy" }
+func (primop *copyPrimopT) SideEffects(call *cps.CallNodeT) cps.EffectsT { return cps.WritesState }
+func (primop *copyPrimopT) Simplify(call *cps.CallNodeT)                 {}
 func (primop *copyPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
 	return nil, nil
 }
@@ -631,8 +654,10 @@ func (primop *minMaxIntPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT
 // to 'dest', which may overlap, with the moveBytes library routine.
 type moveByteCountPrimopT struct{}
 
-func (primop *moveByteCountPrimopT) Name() string      { return "moveByteCount" }
-func (primop *moveByteCountPrimopT) SideEffects() bool { return true }
+func (primop *moveByteCountPrimopT) Name() string { return "moveByteCount" }
+func (primop *moveByteCountPrimopT) SideEffects(call *cps.CallNodeT) cps.EffectsT {
+	return cps.WritesState
+}
 func (primop *moveByteCountPrimopT) InputKept(call *cps.CallNodeT, i int) bool {
 	return false
 }
@@ -674,8 +699,10 @@ func (primop *moveByteCountPrimopT) generate(insts *riscvInstsT, call *cps.CallN
 
 type appendPrimopT struct{}
 
-func (primop *appendPrimopT) Name() string                 { return "append" }
-func (primop *appendPrimopT) SideEffects() bool            { return true }
+func (primop *appendPrimopT) Name() string { return "append" }
+func (primop *appendPrimopT) SideEffects(call *cps.CallNodeT) cps.EffectsT {
+	return cps.WritesState | cps.Allocates
+}
 func (primop *appendPrimopT) Simplify(call *cps.CallNodeT) {}
 func (primop *appendPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
 	return nil, nil
@@ -744,8 +771,10 @@ func (primop *appendPrimopT) ToCps(
 // data pointer.
 type appendRoutinePrimopT struct{ name string }
 
-func (primop *appendRoutinePrimopT) Name() string      { return primop.name }
-func (primop *appendRoutinePrimopT) SideEffects() bool { return true }
+func (primop *appendRoutinePrimopT) Name() string { return primop.name }
+func (primop *appendRoutinePrimopT) SideEffects(call *cps.CallNodeT) cps.EffectsT {
+	return cps.WritesState | cps.Allocates
+}
 func (primop *appendRoutinePrimopT) InputKept(call *cps.CallNodeT, i int) bool {
 	return false
 }
@@ -794,8 +823,10 @@ func (primop *appendRoutinePrimopT) generate(insts *riscvInstsT, call *cps.CallN
 
 type sliceToArrayPrimopT struct{}
 
-func (primop *sliceToArrayPrimopT) Name() string      { return "sliceToArray" }
-func (primop *sliceToArrayPrimopT) SideEffects() bool { return true }
+func (primop *sliceToArrayPrimopT) Name() string { return "sliceToArray" }
+func (primop *sliceToArrayPrimopT) SideEffects(call *cps.CallNodeT) cps.EffectsT {
+	return cps.ReadsState | cps.MayTrap | cps.Allocates
+}
 func (primop *sliceToArrayPrimopT) Simplify(call *cps.CallNodeT) {
 	if len(call.Inputs) == 3 {
 		dropInput(call, 2)
@@ -836,6 +867,9 @@ func (primop *sliceToArrayPrimopT) generate(insts *riscvInstsT, call *cps.CallNo
 type errorMessagePrimopT struct{}
 
 func (primop *errorMessagePrimopT) Name() string { return "errorMessage" }
+func (primop *errorMessagePrimopT) SideEffects(call *cps.CallNodeT) cps.EffectsT {
+	return cps.ReadsState
+}
 func (primop *errorMessagePrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
 	return uses(intIn), partOutputUses(call)
 }
@@ -852,6 +886,9 @@ func (primop *errorMessagePrimopT) generate(insts *riscvInstsT, call *cps.CallNo
 type concatStringsPrimopT struct{}
 
 func (primop *concatStringsPrimopT) Name() string { return "concatStrings" }
+func (primop *concatStringsPrimopT) SideEffects(call *cps.CallNodeT) cps.EffectsT {
+	return cps.ReadsState | cps.Allocates
+}
 func (primop *concatStringsPrimopT) InputKept(call *cps.CallNodeT, i int) bool {
 	return false
 }

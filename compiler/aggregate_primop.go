@@ -36,6 +36,15 @@ func init() {
 type arrayIndexPrimopT struct{}
 
 func (primop *arrayIndexPrimopT) Name() string { return "arrayIndex" }
+
+// An index out of range traps if AddRuntimeChecks is set.
+func (primop *arrayIndexPrimopT) SideEffects(call *cps.CallNodeT) cps.EffectsT {
+	if *AddRuntimeChecks {
+		return cps.MayTrap
+	}
+	return 0
+}
+
 func (primop *arrayIndexPrimopT) PointerIntoInput(call *cps.CallNodeT, i int) bool {
 	return i == 0
 }
@@ -158,7 +167,8 @@ func (insts *riscvInstsT) addOffset(base any, offset int, out any) {
 
 type newPrimopT struct{}
 
-func (primop *newPrimopT) Name() string { return "new" }
+func (primop *newPrimopT) Name() string                                 { return "new" }
+func (primop *newPrimopT) SideEffects(call *cps.CallNodeT) cps.EffectsT { return cps.Allocates }
 
 func (primop *newPrimopT) AddEscapeEdges(graph *backend.EscapeGraphT, call *cps.CallNodeT) {
 	graph.AddEdge(graph.Output(call, 0), graph.Object(call), -1, "")
@@ -304,8 +314,10 @@ type copyAggregatePrimopT struct{}
 // The largest number of pieces copied by straight-line code.
 const maxInlineCopies = 8
 
-func (primop *copyAggregatePrimopT) Name() string      { return "copyAggregate" }
-func (primop *copyAggregatePrimopT) SideEffects() bool { return true }
+func (primop *copyAggregatePrimopT) Name() string { return "copyAggregate" }
+func (primop *copyAggregatePrimopT) SideEffects(call *cps.CallNodeT) cps.EffectsT {
+	return cps.WritesState
+}
 func (primop *copyAggregatePrimopT) InputKept(call *cps.CallNodeT, i int) bool {
 	return false
 }
@@ -641,8 +653,10 @@ func putConstantInTemplate(
 // a0 and the template's address is put in a1.
 type copyTemplatePrimopT struct{}
 
-func (primop *copyTemplatePrimopT) Name() string      { return "copyTemplate" }
-func (primop *copyTemplatePrimopT) SideEffects() bool { return true }
+func (primop *copyTemplatePrimopT) Name() string { return "copyTemplate" }
+func (primop *copyTemplatePrimopT) SideEffects(call *cps.CallNodeT) cps.EffectsT {
+	return cps.WritesState
+}
 func (primop *copyTemplatePrimopT) InputKept(call *cps.CallNodeT, i int) bool {
 	return false
 }
@@ -713,8 +727,10 @@ func (primop *copyTemplatePrimopT) generate(insts *riscvInstsT, call *cps.CallNo
 // goes in the literal's template instead, and the call is removed.
 type initializePrimopT struct{}
 
-func (primop *initializePrimopT) Name() string      { return "initialize" }
-func (primop *initializePrimopT) SideEffects() bool { return true }
+func (primop *initializePrimopT) Name() string { return "initialize" }
+func (primop *initializePrimopT) SideEffects(call *cps.CallNodeT) cps.EffectsT {
+	return cps.WritesState
+}
 
 func (primop *initializePrimopT) Simplify(call *cps.CallNodeT) {
 	ref := call.Inputs[0].(*cps.ReferenceNodeT)
