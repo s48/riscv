@@ -51,10 +51,10 @@ The C versions, from `emulator`, after `../nn/c/build.sh`:
 
 | Instructions per call | `fullyConnected` (256 inputs, 64 outputs) | `anomalyDetection` (one inference) |
 |---|---|---|
-| Go, this compiler, unchecked | 248,330 | 4,029,524 |
+| Go, this compiler, unchecked | 166,671 | 2,715,291 |
 | C, gcc 16.1 -O2 | 149,990 | 2,441,765 |
 | C, clang 14 -O2 | 166,479 | 2,709,110 |
-| Go, this compiler, checked | 281,365 | 4,564,836 |
+| Go, this compiler, checked | 232,349 | 3,775,693 |
 
 (2026-12-23; `compiler/IMPROVEMENTS.md` says where the difference is.)
 

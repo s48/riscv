@@ -178,11 +178,27 @@ func (primop *dataIndexPrimopT) AddEscapeEdges(graph *backend.EscapeGraphT, call
 	graph.PointsInto(call, 0)
 }
 func (primop *dataIndexPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
-	if len(call.Inputs) == 2 {
-		return uses(intIn, intIn), uses(intOut)
+	if len(call.Inputs) == 3 {
+		return uses(intIn, intIn, intIn), uses(intOut)
 	}
-	return uses(intIn, intIn, intIn), uses(intOut)
+	_, isImmediate := dataIndexOffset(call)
+	if isImmediate {
+		return uses(intIn, nil), uses(intOut)
+	}
+	return uses(intIn, intIn), uses(intOut)
 }
+
+// Without the length, the address is data + index*size, which is linear
+// arithmetic.  With it, the call may trap.
+func (primop *dataIndexPrimopT) Expression(call *cps.CallNodeT) (cps.ExpressionT, int64) {
+	if len(call.Inputs) == 3 {
+		return cps.NoExpression, 0
+	}
+	return cps.ScaledAddExpression, int64(elementSizeAt(call.Outputs[0]))
+}
+
+// An unchecked dataIndex whose index is a literal adds the element's
+// offset with ADDI, if the offset fits in its immediate field.
 func (primop *dataIndexPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {
 	data := call.Inputs[0]
 	index := call.Inputs[len(call.Inputs)-1]
@@ -191,7 +207,24 @@ func (primop *dataIndexPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT
 		insts.branch(6, index, call.Inputs[1], 8) // bltu: skip the ebreak if index < length
 		insts.trap()
 	}
-	insts.addScaledIndex(data, index, elementSizeAt(out), out)
+	offset, isImmediate := dataIndexOffset(call)
+	if isImmediate {
+		insts.iFormat(offset, data, 0, out, 0x13) // addi
+	} else {
+		insts.addScaledIndex(data, index, elementSizeAt(out), out)
+	}
+}
+
+// The offset of the element from the data pointer, and whether 'call' is
+// an unchecked dataIndex whose index is a literal and whose offset fits
+// in an immediate field.
+func dataIndexOffset(call *cps.CallNodeT) (int, bool) {
+	if len(call.Inputs) != 2 {
+		return 0, false
+	}
+	index, isImmediate := immediateValue(call.Inputs[1])
+	offset := index * elementSizeAt(call.Outputs[0])
+	return offset, isImmediate && signedLen(offset) <= 12
 }
 
 // The size of the element whose address is 'pointer'.  An aggregate

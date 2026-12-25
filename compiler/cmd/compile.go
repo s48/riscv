@@ -275,6 +275,19 @@ var nnTests = []*testT{
 	{"anomalyDetection", []uint64{1}, []uint64{1270735, uint64(-25 & 0xFFFFFFFFFFFFFFFF), uint64(-76 & 0xFFFFFFFFFFFFFFFF)}, 0},
 }
 
+// Tests in tests/induction.go of the strength reduction of induction
+// variables, which are run with compiler.AddRuntimeChecks set to false,
+// as the index primops are linear arithmetic only without the checks.
+var uncheckedTests = []*testT{
+	{"inductionSlice", []uint64{10}, []uint64{55, 385}, 0},
+	{"inductionOffsets", []uint64{10, 3}, []uint64{385, 49, 45}, 0},
+	{"inductionSteps", []uint64{10}, []uint64{25, 30, 55, 15, 880}, 0},
+	{"inductionAfter", []uint64{10}, []uint64{6, 7, 3}, 0},
+	{"inductionNested", []uint64{4}, []uint64{30, 64, 84}, 0},
+	{"inductionInt32", []uint64{10}, []uint64{55, 2147483647}, 0},
+	{"inductionNotAdds", []uint64{10, 3}, []uint64{360, 16, 112, 1650}, 0},
+}
+
 // Tests for the known bugs in bug.go.  These are run only when asked
 // for by name with -test.  When a bug is fixed, its test moves to
 // regression.go and its entry to the table above.
@@ -354,7 +367,7 @@ func main() {
 	}
 	if *testCase != "" {
 		var theTest *testT
-		for _, test := range slices.Concat(tests, trapTests, varTests, multiTests, nnTests, bugTests) {
+		for _, test := range slices.Concat(tests, trapTests, varTests, multiTests, nnTests, uncheckedTests, bugTests) {
 			if test.name == *testCase {
 				theTest = test
 				break
@@ -388,6 +401,9 @@ func main() {
 			if !*compiler.AddRuntimeChecks && slices.Contains(checkedTraps, test.name) {
 				continue
 			}
+			record(test.name, runTest(test, false))
+		}
+		for _, test := range uncheckedTests {
 			record(test.name, runTest(test, false))
 		}
 		for _, test := range errorTests {
@@ -456,6 +472,11 @@ func runTest(test *testT, panic bool) (result string) {
 		dir = "multitests"
 	} else if slices.Contains(nnTests, test) {
 		dir = "../../nn"
+	}
+	if slices.Contains(uncheckedTests, test) {
+		checks := *compiler.AddRuntimeChecks
+		*compiler.AddRuntimeChecks = false
+		defer func() { *compiler.AddRuntimeChecks = checks }()
 	}
 	cpu, inputs, instCount := compiler.CompileModule(dir, test.name, objectFile)
 	testInputs := test.inputs

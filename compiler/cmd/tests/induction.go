@@ -1,0 +1,206 @@
+// Copyright 2026 Richard Kelsey. All rights reserved.
+// See file LICENSE for notices and license.
+
+package tests
+
+// Loops whose indexes are induction variables (see transform's
+// cps/induction.go).  These are run without runtime checks, which is
+// when the index primops are linear arithmetic.
+
+// A slice of 'n' bytes, 1, 2, 3, ...
+func inductionBytes(n int) []byte {
+	s := make([]byte, n)
+	for i := range n {
+		s[i] = byte(i + 1)
+	}
+	return s
+}
+
+// n = 10 -> 55, 385
+func inductionSlice(n int) int {
+	s := inductionBytes(n)
+	sum := 0
+	for i := 0; i < n; i++ {
+		sum += int(s[i])
+	}
+	print(sum)
+	words := make([]int, n)
+	for i := 0; i < n; i++ {
+		words[i] = int(s[i]) * int(s[i])
+	}
+	sum = 0
+	for i := 0; i < n; i++ {
+		sum += words[i]
+	}
+	print(sum)
+	return 0
+}
+
+// Two slices with one index, and the indexes offset by a parameter and
+// by a constant.
+// n = 10, k = 3 -> 385, 49, 45
+func inductionOffsets(n int, k int) int {
+	x := inductionBytes(n)
+	y := inductionBytes(n)
+	dot := 0
+	for i := 0; i < n; i++ {
+		dot += int(x[i]) * int(y[i])
+	}
+	print(dot)
+	sum := 0
+	for i := 0; i < n-k; i++ {
+		sum += int(x[i+k])
+	}
+	print(sum)
+	sum = 0
+	for i := 1; i < n; i++ {
+		sum += int(x[i-1])
+	}
+	print(sum)
+	return 0
+}
+
+// Indexes that are scaled, and loops that step by more than one or count
+// down.
+// n = 10 -> 25, 30, 55, 15, 880
+func inductionSteps(n int) int {
+	s := inductionBytes(n)
+	sum := 0
+	for i := 0; i < n/2; i++ {
+		sum += int(s[2*i])
+	}
+	print(sum)
+	sum = 0
+	for i := 0; i < n/2; i++ {
+		sum += int(s[i<<1+1])
+	}
+	print(sum)
+	sum = 0
+	for i := n - 1; 0 <= i; i-- {
+		sum += int(s[i])
+	}
+	print(sum)
+	sum = 0
+	for i := 1; i < n; i += 3 {
+		sum += int(s[i])
+	}
+	print(sum)
+	// A value that is printed, not used as an index.
+	sum = 0
+	for i := 0; i < n; i++ {
+		sum += (i + n) * (i + 1)
+	}
+	print(sum)
+	return 0
+}
+
+// The index used after the loop, which a break leaves.
+// n = 10 -> 6, 7, 3
+func inductionAfter(n int) int {
+	s := inductionBytes(n)
+	i := 0
+	for ; i < n; i++ {
+		if s[i] == 7 {
+			break
+		}
+	}
+	print(i)
+	print(int(s[i]))
+	// A jump back that doesn't change the index: each element is
+	// halved until it is even.
+	t := inductionBytes(4)
+	steps := 0
+	for j := 0; j < len(t); {
+		if t[j]%2 == 1 {
+			t[j] /= 2
+			steps++
+			continue
+		}
+		j++
+	}
+	print(steps)
+	return 0
+}
+
+// An array, and nested loops.
+// n = 4 -> 30, 64, 84
+func inductionNested(n int) int {
+	var a [8]int
+	for i := range 8 {
+		a[i] = i + 1
+	}
+	sum := 0
+	for i := 0; i < n; i++ {
+		sum += a[i] * a[i]
+	}
+	print(sum)
+	grid := make([]int, n*n)
+	for i := 0; i < n; i++ {
+		for j := 0; j < n; j++ {
+			grid[i*n+j] = i + j + 1
+		}
+	}
+	sum = 0
+	for i := 0; i < n; i++ {
+		for j := 0; j < n; j++ {
+			sum += grid[i*n+j]
+		}
+	}
+	print(sum)
+	sum = 0
+	for j := 0; j < n; j++ {
+		for i := 0; i < n; i++ {
+			if i == j {
+				sum += grid[i*n+j] * grid[i*n+j]
+			}
+		}
+	}
+	print(sum)
+	return 0
+}
+
+// An int32 index wraps at 32 bits, so it is left alone.
+// n = 10 -> 55, 2147483647
+func inductionInt32(n int) int {
+	s := inductionBytes(n)
+	sum := 0
+	for i := int32(0); i < int32(n); i++ {
+		sum += int(s[i])
+	}
+	print(sum)
+	last := int32(0)
+	for i := int32(2147483640); 0 < i; i++ {
+		last = i
+	}
+	print(int(last))
+	return 0
+}
+
+// Values that aren't adds of a base and an index: products, shifts,
+// a parameter subtracted from the index, and the index added to a
+// multiple of itself.  These are stepped by adding to them.
+// n = 10, k = 3 -> 360, 16, 112, 1650
+func inductionNotAdds(n int, k int) int {
+	sum := 0
+	for i := 0; i < n; i++ {
+		sum += i * 8
+	}
+	print(sum)
+	sum = 0
+	for i := n; 0 < i; i -= 2 {
+		sum ^= i << 3
+	}
+	print(sum)
+	x := inductionBytes(n)
+	sum = 0
+	for i := k; i < n; i++ {
+		sum += int(x[i-k]) * (i - k)
+	}
+	print(sum)
+	sum = 0
+	for i := 0; i < n; i++ {
+		sum += (i*4 + i) * int(x[i])
+	}
+	print(sum)
+	return 0
+}

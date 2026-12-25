@@ -241,6 +241,11 @@ func (module *moduleT) convert(sourceDir string, entryPointName string) {
 		}
 	}
 	module.procs = module.inlinePackageProcs(procs, keep)
+	for _, proc := range module.procs {
+		if cps.ReduceInductionVariables(proc.Val) {
+			front.SimplifyTopLevel(proc.Val)
+		}
+	}
 	module.takeForwarders(forwarders)
 	for _, proc := range module.procs {
 		convertPackageProc(proc.Val, proc.Var)

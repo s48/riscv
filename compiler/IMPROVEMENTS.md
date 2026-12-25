@@ -96,6 +96,11 @@ the branch.
   recomputed in every iteration, with a `mul` and an `add`, and then
   added to the slice's base. Two indexes make six instructions where
   gcc has two pointer increments.
+  - Done 2026-12-23 for innermost loops with constant coefficients
+    (`transform/cps/induction.go`, primops' `Expression` methods). Not
+    yet done: loop-invariant coefficients (`a[j*n+i]` in a `j` loop),
+    outer loops, and replacing the loop test so that the index itself
+    is no longer needed (gcc's 9 instructions to our 10).
 - **Bounds checks in loops.** Each `x[i]` is checked (`bltu`), two per
   iteration here. Removing them needs facts about the loop's range and
   the slice's length. The `-runtimechecks=false` flag (2026-12-23)
@@ -110,6 +115,11 @@ the branch.
 - **Loop shape.** The test is at the top and each iteration ends with
   `j` back to it, two branches per iteration. Testing at the bottom,
   with one test before the loop, needs one.
+  - Done 2026-12-23 in `transform/backend/assemble.go` (`rotateLoops`):
+    a loop header that ends with a branch is placed after the block
+    that jumps back to it. Entering the loop is a `j`
+    to the header, where testing before the loop would be a branch
+    past it.
 - **Load offsets.** A load at a constant offset from a pointer is
   `mv`, `addi`, then the load at offset 0, where one load with the
   offset would do (the parameter loads at the start of

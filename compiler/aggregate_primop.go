@@ -47,6 +47,17 @@ func (primop *arrayIndexPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, r
 	return uses(intIn, intIn), uses(intOut)
 }
 
+// If AddRuntimeChecks is not set then the array's length is not needed,
+// and arrayIndex(array, index) is dataIndex(array, index).
+func (primop *arrayIndexPrimopT) Simplify(call *cps.CallNodeT) {
+	if *AddRuntimeChecks {
+		cps.DefaultSimplify(call)
+		return
+	}
+	call.Primop = cps.LookupPrimop("dataIndex")
+	cps.MarkChanged(call)
+}
+
 // arrayIndex(array, index) returns the address of array[index].  An
 // index out of range (including a negative one, which is a large
 // unsigned value) traps with an ebreak, if AddRuntimeChecks is set.  The

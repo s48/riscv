@@ -80,6 +80,22 @@ func (primop *binopPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUse
 	}
 }
 
+// 64-bit +, - and * are linear arithmetic; narrower results wrap.
+func (primop *binopPrimopT) Expression(call *cps.CallNodeT) (cps.ExpressionT, int64) {
+	if call.Outputs[0].Type.(nativeTypeT).sizeBytes() != 8 {
+		return cps.NoExpression, 0
+	}
+	switch primop.name {
+	case "+":
+		return cps.AddExpression, 0
+	case "-":
+		return cps.SubtractExpression, 0
+	case "*":
+		return cps.TimesExpression, 0
+	}
+	return cps.NoExpression, 0
+}
+
 // The immediate operand for 'call', and whether there is one: whether
 // its second input is a literal that fits in the immediate field of the
 // operation's I-type form, ADDI, XORI, ORI or ANDI.  There is no SUBI,
@@ -205,6 +221,18 @@ type shiftPrimopT struct {
 }
 
 func (primop *shiftPrimopT) Name() string { return primop.name }
+
+// A 64-bit << by a literal is linear arithmetic.  A count that isn't a
+// literal may be negative, which traps.
+func (primop *shiftPrimopT) Expression(call *cps.CallNodeT) (cps.ExpressionT, int64) {
+	if primop.name != "<<" ||
+		call.Outputs[0].Type.(nativeTypeT).sizeBytes() != 8 ||
+		!cps.IsLiteralNode(call.Inputs[1]) {
+
+		return cps.NoExpression, 0
+	}
+	return cps.ShiftLeftExpression, 0
+}
 func (primop *shiftPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
 	_, isImmediate := immediateShiftCount(call.Inputs[1])
 	if isImmediate {
