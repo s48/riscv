@@ -274,6 +274,9 @@ var multiTests = []*testT{
 var nnTests = []*testT{
 	{"fullyConnected", []uint64{1}, []uint64{uint64(-41216 & 0xFFFFFFFFFFFFFFFF), 9, 127}, 0},
 	{"anomalyDetection", []uint64{1}, []uint64{1270735, uint64(-25 & 0xFFFFFFFFFFFFFFFF), uint64(-76 & 0xFFFFFFFFFFFFFFFF)}, 0},
+	{"convolution", []uint64{1}, []uint64{5101314, 2, 21}, 0},
+	{"pointwiseConvolution", []uint64{1}, []uint64{uint64(-46842415 & 0xFFFFFFFFFFFFFFFF), uint64(-128 & 0xFFFFFFFFFFFFFFFF), 53}, 0},
+	{"depthwiseConvolution", []uint64{1}, []uint64{uint64(-381331783 & 0xFFFFFFFFFFFFFFFF), uint64(-94 & 0xFFFFFFFFFFFFFFFF), uint64(-98 & 0xFFFFFFFFFFFFFFFF)}, 0},
 }
 
 // Tests in tests/induction.go of the strength reduction of induction

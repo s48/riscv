@@ -27,4 +27,10 @@ static inline int32_t random_bias(uint32_t* state) {
   return (int32_t)(random_next(state) >> 20) - 2048;
 }
 
+// A fixed-point multiplier from 0.5 to 1, with the point at bit 31: a
+// value from 2^30 to 2^31-1.
+static inline int32_t random_multiplier(uint32_t* state) {
+  return (int32_t)(1 << 30 | random_next(state) >> 2);
+}
+
 #endif  // RANDOM_H_

@@ -69,6 +69,21 @@ The C++ versions, from `emulator`, after `../nn/c/build.sh`:
 
 (2026-12-26; `compiler/IMPROVEMENTS.md` says where the difference is.)
 
+The convolutions are `convolution`, a 3x3 convolution of a 10x10 image
+with 8 channels into 16; `pointwiseConvolution`, a 1x1 convolution of
+an 8x8 image with 32 channels into 32; and `depthwiseConvolution`, a
+3x3 depthwise convolution of a 16x16 image with 16 channels.  Their C++
+versions are `conv`, `pw` and `dw` in `c/bin`.
+
+| Instructions per call | `convolution` | `pointwiseConvolution` | `depthwiseConvolution` |
+|---|---|---|---|
+| Go, this compiler, unchecked | 3,212,405 | 2,078,733 | 1,560,397 |
+| C++, g++ 16.1 -O2 | 1,370,052 | 769,128 | 1,619,577 |
+| C++, clang++ 14 -O2 | 1,442,960 | 864,453 | 1,379,026 |
+| Go, this compiler, checked | 6,431,384 | 4,206,640 | 2,934,649 |
+
+(2026-12-26.)
+
 ## Converting a model
 
 From `tools/`:

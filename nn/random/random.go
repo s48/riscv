@@ -26,3 +26,9 @@ func (r *RandomT) Int8() int8 {
 func (r *RandomT) Bias() int32 {
 	return int32(r.Next()>>20) - 2048
 }
+
+// Returns a fixed-point multiplier from 0.5 to 1, with the point at bit
+// 31: a value from 2^30 to 2^31-1.
+func (r *RandomT) Multiplier() int32 {
+	return int32(1<<30 | r.Next()>>2)
+}

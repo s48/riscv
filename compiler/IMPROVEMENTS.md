@@ -162,6 +162,44 @@ the branch.
   offset would do (the parameter loads at the start of
   `FullyConnected`).
 
+The rest of this section was seen in the convolution benchmarks
+(`../nn`, 2026-12-26): `convolution` (3x3), `pointwiseConvolution`
+(1x1) and `depthwiseConvolution` (3x3), translated from TensorFlow
+Lite Micro's `ConvPerChannel` and `DepthwiseConvPerChannel`. A call is
+6,783,230, 4,384,818 and 2,919,808 instructions, unchecked, against
+1,370,052, 769,128 and 1,619,577 for g++ -O2 on the C++ (clang++ -O2:
+1,442,960, 864,453 and 1,379,026). That is 67.6, 66.9 and 86.2
+instructions per multiply-accumulate, against g++'s 13.7, 11.7 and
+47.8.
+- **`Offset` wasn't inlined.** Each element's index is a call of the
+  kernels' `Offset`, which computes it from the tensor's shape, two
+  calls per multiply-accumulate. `Offset` is 13 calls (three loads of
+  the shape's dimensions, with their addresses, three multiplies,
+  three adds and the return), and the limit was 12 (see "Inlining
+  small procedures" below).
+  - Done 2026-12-26: the limit is 16. The three benchmarks are
+    3,212,405, 2,078,733 and 1,560,397 instructions, unchecked (32.0,
+    31.7 and 46.1 per multiply-accumulate), and 6,431,384, 4,206,640
+    and 2,934,649 checked. `fullyConnected` and `anomalyDetection` are
+    unchanged.
+- **Loop-invariant loads.** With `Offset` inlined, the inner loop of
+  `pointwiseConvolution` is 27 instructions: each of its two indexes
+  loads the shape's three dimensions again, and then multiplies and
+  adds them. The loop writes nothing, so the loads give the same
+  values in every iteration, but loop-invariant code motion moves
+  only calls without side effects, and a load reads state. g++ loads
+  the dimensions outside its innermost loop, which is then the same 8
+  instructions as `fullyConnected`'s.
+- **Induction variables with loop-invariant coefficients.** Once the
+  dimensions are loaded outside the loop, the indexes are linear in
+  the loop's index with coefficients that are variables, not
+  literals, which `ReduceInductionVariables` doesn't yet handle (see
+  "Induction variables" above).
+- **Division checks.** `ConvPerChannel` divides by `filtersPerGroup`
+  once per output, and each division is checked for zero, even with
+  `-runtimechecks=false`. This is outside the inner loops, so it
+  costs little here.
+
 ## Simplification
 
 - **Inlining small procedures** (done, 2026-12-16). A package
@@ -169,10 +207,12 @@ the branch.
   called, both in its own package and in packages that import it,
   from a template stored with its package's object (transform's
   `cps/template.go`). Its size is the number of its calls, at most
-  12, of which at most 2 may be procedure calls (transform's
-  `cps/inline.go`). Still to do:
-  - The limit of 12 is a placeholder. Ultimately each primop should
-    have a cost, as a procedure call costs much more than, say, a type
+  16, of which at most 2 may be procedure calls (transform's
+  `cps/inline.go`). The limit was 12 until 2026-12-26, when it was
+  raised so that the convolution kernels' `Offset`, 13 calls, is
+  inlined. Still to do:
+  - The limit is a placeholder. Ultimately each primop should have a
+    cost, as a procedure call costs much more than, say, a type
     conversion.
 - **Constant folding.** Integer arithmetic is folded, and identities
   such as `1*x` are removed, by the rewrite rules in `arith_rules.go`

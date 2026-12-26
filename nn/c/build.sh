@@ -4,7 +4,9 @@
 
 # Builds the C++ benchmarks in bin/: <name>-clang.elf and <name>-gcc.elf
 # for the emulator (rv64im, -O2), and <name>-native to check the results.
-# fc is the fully-connected kernel and ad the anomaly-detection model.
+# fc is the fully-connected kernel, conv, pw and dw are the 3x3,
+# pointwise and depthwise convolutions, and ad is the anomaly-detection
+# model.
 # The kernels are TensorFlow Lite Micro's own, from a checkout of it at
 # commit 0afb624 in $TFLM, which is ../../../tflite-micro unless set.
 
@@ -34,4 +36,7 @@ build() {
 }
 
 build fc fc_main.cc $KERNELS
+build conv conv_main.cc $KERNELS -DBENCHMARK=convolution
+build pw conv_main.cc $KERNELS -DBENCHMARK=pointwise_convolution
+build dw conv_main.cc $KERNELS -DBENCHMARK=depthwise_convolution
 build ad ad_main.cc ad01_model.cc $KERNELS

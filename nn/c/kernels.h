@@ -6,7 +6,11 @@
 // Micro's own headers.  The benchmarks' parameters are constants, and
 // a kernel whose body was visible here could be specialized to them,
 // which TFLite Micro's kernels never are: they get their parameters
-// from the model when it runs.
+// from the model when it runs.  The kernels that TFLite Micro defines
+// as inline functions, rather than templates, are called through
+// functions of the same name in namespace nn, which kernels.cc
+// defines, as TFLite Micro calls them from its operators' Eval
+// functions.
 
 #ifndef KERNELS_H_
 #define KERNELS_H_
@@ -36,5 +40,39 @@ void FullyConnected(const FullyConnectedParams& params,
 }  // namespace reference_integer_ops
 }  // namespace micro
 }  // namespace tflite
+
+namespace nn {
+
+// TFLite Micro's ConvPerChannel, from
+// kernels/internal/reference/integer_ops/conv.h, for int8_t inputs and
+// outputs.
+void ConvPerChannel(const tflite::micro::ConvParams& params,
+                    const int32_t* output_multiplier,
+                    const int32_t* output_shift,
+                    const tflite::micro::RuntimeShape& input_shape,
+                    const int8_t* input_data,
+                    const tflite::micro::RuntimeShape& filter_shape,
+                    const int8_t* filter_data,
+                    const tflite::micro::RuntimeShape& bias_shape,
+                    const int32_t* bias_data,
+                    const tflite::micro::RuntimeShape& output_shape,
+                    int8_t* output_data);
+
+// TFLite Micro's DepthwiseConvPerChannel, from
+// kernels/internal/reference/integer_ops/depthwise_conv.h, for int8_t
+// inputs and outputs.
+void DepthwiseConvPerChannel(const tflite::micro::DepthwiseParams& params,
+                             const int32_t* output_multiplier,
+                             const int32_t* output_shift,
+                             const tflite::micro::RuntimeShape& input_shape,
+                             const int8_t* input_data,
+                             const tflite::micro::RuntimeShape& filter_shape,
+                             const int8_t* filter_data,
+                             const tflite::micro::RuntimeShape& bias_shape,
+                             const int32_t* bias_data,
+                             const tflite::micro::RuntimeShape& output_shape,
+                             int8_t* output_data);
+
+}  // namespace nn
 
 #endif  // KERNELS_H_
