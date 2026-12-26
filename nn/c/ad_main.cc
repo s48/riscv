@@ -45,5 +45,6 @@ int main(int argc, char** argv) {
   return result;
 }
 #else
-int main(long reps) { return anomaly_detection(reps); }
+// C++ requires main's first parameter to be an int.
+int main(int reps, char**) { return anomaly_detection(reps); }
 #endif

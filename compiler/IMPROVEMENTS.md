@@ -91,15 +91,18 @@ would make this repeatable on the TLS code.
 
 The rest of this section was seen in the inner loop of the
 `fullyConnected` benchmark (`../nn`, 2026-12-22). A call of the kernel
-is 363,481 instructions, 22.2 per multiply-accumulate, against 149,990
-(9.2) for gcc -O2 and 166,479 (10.2) for clang 14 -O2 on the C version
-(`../nn/c`). gcc's loop is two loads, two adds of
+is 363,481 instructions, 22.2 per multiply-accumulate. TensorFlow Lite
+Micro's own C++ kernel (`../nn/c`, 2026-12-26) is 149,821 (9.1) with
+g++ 16.1 -O2 and 166,511 (10.2) with clang++ 14 -O2; g++ -O3 is
+149,935 (9.2), slightly worse than -O2. (Until 2026-12-26 the
+comparison was with a C translation of the kernel: 149,990 with gcc
+-O2 and 166,479 with clang -O2.) g++'s loop is two loads, two adds of
 the offsets, the multiply, the accumulate, two pointer increments and
 the branch.
 - **Induction variables.** Each index, such as `b*accumDepth+d`, is
   recomputed in every iteration, with a `mul` and an `add`, and then
   added to the slice's base. Two indexes make six instructions where
-  gcc has two pointer increments.
+  g++ has two pointer increments.
   - Done 2026-12-23 for innermost loops with constant coefficients
     (`transform/cps/induction.go`, primops' `Expression` methods). Not
     yet done: loop-invariant coefficients (`a[j*n+i]` in a `j` loop)
@@ -108,7 +111,7 @@ the branch.
     (`transform/cps/test_replacement.go`, primops' `Comparison`
     methods). A loop whose index is used only by its test and its
     increment tests a reduced pointer instead, and `RemoveUnusedInputs`
-    removes the index. The inner loop is gcc's 9 instructions. Not yet
+    removes the index. The inner loop is g++'s 9 instructions. Not yet
     done: a bound computed in the loop's condition, such as `n-1`,
     isn't seen as unchanging until there is loop-invariant code motion.
     The end pointer's computation repeats `outC*accumDepth`, which is
@@ -130,7 +133,11 @@ the branch.
     register and back in every `outC` iteration. A call of the kernel
     went from 150,479 to 149,602 instructions, and an
     `anomalyDetection` inference from 2,456,115 to 2,432,897, both now
-    fewer than gcc's.
+    fewer than g++'s on TensorFlow Lite Micro's C++: 149,821 and
+    2,438,114 at -O2, and 149,935 and 2,441,318 at -O3. At -O3 g++'s
+    multiply-accumulate loop is the same, but it duplicates the code
+    that follows the loop for each output and keeps more of the outer
+    loops' values on the stack.
 - **Bounds checks in loops.** Each `x[i]` is checked (`bltu`), two per
   iteration here. Removing them needs facts about the loop's range and
   the slice's length. The `-runtimechecks=false` flag (2026-12-23)

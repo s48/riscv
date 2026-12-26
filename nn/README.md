@@ -1,7 +1,8 @@
 # Neural-network kernels
 
 Kernels for neural networks, written in Go for the riscv compiler, and
-C versions of them for comparison.
+benchmarks that run TensorFlow Lite Micro's own C++ kernels for
+comparison.
 
 - `kernels/`: the kernels, translated from TensorFlow Lite Micro's
   integer reference kernels (Apache 2.0; each file keeps its notice).
@@ -10,15 +11,24 @@ C versions of them for comparison.
   `.tflite` file and the generated `model.go`.  So far there is
   `ad01`, MLPerf Tiny's anomaly-detection autoencoder (ten
   fully-connected layers, 264,192 weights).
-- `tools/`: `tflite_to_go.py`, which converts a model into Go and C
-  (`c/<name>_model.c` and `.h`), and `tflite_reference.py`, which runs
+- `tools/`: `tflite_to_go.py`, which converts a model into Go and C++
+  (`c/<name>_model.cc` and `.h`), and `tflite_reference.py`, which runs
   a model in TensorFlow Lite on the benchmarks' input.  Both need
   TensorFlow.
 - `benchmarks.go`: the benchmarks, which are entry points for the
   compiler's test driver.  Each takes the number of times to run its
   kernel and prints a checksum of the results.
-- `c/`: the same benchmarks in C, with `build.sh` to build them with
-  clang and gcc for the emulator, and natively.
+- `c/`: the same benchmarks in C++, calling TensorFlow Lite Micro's
+  kernels, with `build.sh` to build them with clang++ and g++ for the
+  emulator, and natively.  The kernels come from a checkout of
+  [TensorFlow Lite Micro](https://github.com/tensorflow/tflite-micro)
+  at commit 0afb624 (2026-12-17), which `build.sh` expects in
+  `../../../tflite-micro` (next to this repository) unless `TFLM`
+  names another place.  `kernels.cc` instantiates them in a file of
+  their own, as the benchmarks' parameters are constants, and a kernel
+  compiled with its caller could be specialized to them.  TensorFlow
+  Lite Micro's kernels never are, as they get their parameters from
+  the model when it runs.
 
 ## Unchecked Go
 
@@ -27,8 +37,9 @@ The Go benchmarks are compiled with the compiler's
 is assumed to be correct, so indexes, the bounds in slice expressions,
 and shift counts are not checked.  An index out of range reads or
 writes whatever memory is there, instead of panicking, and a negative
-shift count acts as a count of 64 or more.  The C versions don't check
-either.  Everything else is still checked: division by zero, the sizes
+shift count acts as a count of 64 or more.  The C++ versions don't
+check either: they are built with `NDEBUG`, as TensorFlow Lite Micro's
+release builds are, which leaves out its DCHECKs.  Everything else is still checked: division by zero, the sizes
 given to `make`, converting a slice to an array, and running out of
 heap.
 
@@ -42,7 +53,7 @@ The Go version, from `compiler/cmd`:
     go run . -runtimechecks=false -test fullyConnected -inputs 1
     go run . -runtimechecks=false -test fullyConnected -inputs 2
 
-The C versions, from `emulator`, after `../nn/c/build.sh`:
+The C++ versions, from `emulator`, after `../nn/c/build.sh`:
 
     go run ./cmd/run -elf ../nn/c/bin/fc-gcc.elf -a0 1
     go run ./cmd/run -elf ../nn/c/bin/fc-gcc.elf -a0 2
@@ -51,12 +62,12 @@ The C versions, from `emulator`, after `../nn/c/build.sh`:
 
 | Instructions per call | `fullyConnected` (256 inputs, 64 outputs) | `anomalyDetection` (one inference) |
 |---|---|---|
-| Go, this compiler, unchecked | 150,479 | 2,456,115 |
-| C, gcc 16.1 -O2 | 149,990 | 2,441,765 |
-| C, clang 14 -O2 | 166,479 | 2,709,110 |
-| Go, this compiler, checked | 216,029 | 3,513,173 |
+| Go, this compiler, unchecked | 149,602 | 2,432,897 |
+| C++, g++ 16.1 -O2 | 149,821 | 2,438,114 |
+| C++, clang++ 14 -O2 | 166,511 | 2,709,529 |
+| Go, this compiler, checked | 215,595 | 3,501,609 |
 
-(2026-12-24; `compiler/IMPROVEMENTS.md` says where the difference is.)
+(2026-12-26; `compiler/IMPROVEMENTS.md` says where the difference is.)
 
 ## Converting a model
 
@@ -64,7 +75,7 @@ From `tools/`:
 
     python3 tflite_to_go.py ../models/ad01/ad01_int8.tflite ad01 ../models/ad01 ../c
 
-The C version's outputs can be checked against TensorFlow Lite's:
+The C++ version's outputs can be checked against TensorFlow Lite's:
 
     ../c/bin/ad-native 1 all | tail -n 640 > /tmp/ad.txt
     python3 tflite_reference.py ../models/ad01/ad01_int8.tflite /tmp/ad.txt

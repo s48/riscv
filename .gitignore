@@ -1,4 +1,4 @@
 /nn/c/bin/
 /nn/models/*/model.go
-/nn/c/*_model.c
+/nn/c/*_model.cc
 /nn/c/*_model.h
