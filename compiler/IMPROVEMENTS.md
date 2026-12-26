@@ -113,6 +113,24 @@ the branch.
     isn't seen as unchanging until there is loop-invariant code motion.
     The end pointer's computation repeats `outC*accumDepth`, which is
     also computed for the start pointer.
+  - Done 2026-12-25: loop-invariant code motion
+    (`transform/cps/licm.go`), for all loops, from the most deeply
+    nested outward. A call without side effects whose inputs are bound
+    outside a loop moves to just before it. A bound such as `n-1` in a
+    loop's condition is now unchanging, so test replacement applies
+    (the `inductionHoisted` test); the inner loop's start and end
+    pointers share one multiply, `b*accumDepth`, which is done once per
+    `b`; and the inlined `MultiplyByQuantizedMultiplier`'s `totalShift`
+    and `round` are computed once per call. LICM runs again after the
+    induction pass, so the inner loop's start and end pointers, which
+    that pass makes, are computed once per `b` too. The register
+    allocator no longer merges a jump argument that is live after the
+    jump with the output it is passed to (`transform/regs/reg_alloc.go`,
+    `connectJump`), which had cost the start pointer a copy to another
+    register and back in every `outC` iteration. A call of the kernel
+    went from 150,479 to 149,602 instructions, and an
+    `anomalyDetection` inference from 2,456,115 to 2,432,897, both now
+    fewer than gcc's.
 - **Bounds checks in loops.** Each `x[i]` is checked (`bltu`), two per
   iteration here. Removing them needs facts about the loop's range and
   the slice's length. The `-runtimechecks=false` flag (2026-12-23)

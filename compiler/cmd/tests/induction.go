@@ -258,3 +258,37 @@ func inductionTests(n int, k int) int {
 	print(sum)
 	return 0
 }
+
+// Loops whose bounds and index offsets are computed in the loop and
+// moved out of it by loop-invariant code motion (see transform's
+// cps/licm.go), after which their tests are replaced as in
+// inductionTests: bounds n-1 written in the loops' conditions, an index
+// n-1-i, and an index b*k+d in an inner loop over d, in which b*k
+// doesn't change, as in FullyConnected.
+// n = 10, k = 3 -> 55, 25, 220, 21
+func inductionHoisted(n int, k int) int {
+	x := inductionBytes(n + 1)
+	sum := 0
+	for i := 0; i <= n-1; i++ {
+		sum += int(x[i])
+	}
+	print(sum)
+	sum = 0
+	for i := 0; i < n-1; i += 2 {
+		sum += int(x[i])
+	}
+	print(sum)
+	sum = 0
+	for i := 0; i < n; i++ {
+		sum += int(x[n-1-i]) * int(x[i])
+	}
+	print(sum)
+	sum = 0
+	for b := 0; b < 2; b++ {
+		for d := 0; d < k; d++ {
+			sum += int(x[b*k+d])
+		}
+	}
+	print(sum)
+	return 0
+}

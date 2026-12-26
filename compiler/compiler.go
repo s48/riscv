@@ -242,8 +242,17 @@ func (module *moduleT) convert(sourceDir string, entryPointName string) {
 	}
 	module.procs = module.inlinePackageProcs(procs, keep)
 	for _, proc := range module.procs {
+		if cps.HoistLoopInvariants(proc.Val) {
+			front.SimplifyTopLevel(proc.Val)
+		}
 		if cps.ReduceInductionVariables(proc.Val) {
 			front.SimplifyTopLevel(proc.Val)
+			// The reduced values' starting values and the replaced tests'
+			// limits are computed just outside their loops, which may be
+			// in other loops.
+			if cps.HoistLoopInvariants(proc.Val) {
+				front.SimplifyTopLevel(proc.Val)
+			}
 		}
 	}
 	module.takeForwarders(forwarders)
