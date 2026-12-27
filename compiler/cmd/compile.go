@@ -140,8 +140,8 @@ var tests = []*testT{
 	{"conversions", []uint64{300}, []uint64{44, 300, 300, 44}, 21},
 
 	// context.go: conditionals decided by the conditionals they are inside of.
-	{"repeatedTests", []uint64{3, 5}, []uint64{1, 6, 8, 11}, 36},
-	{"repeatedBool", []uint64{3, 5}, []uint64{1, 4}, 18},
+	{"repeatedTests", []uint64{3, 5}, []uint64{1, 6, 8, 11}, 34},
+	{"repeatedBool", []uint64{3, 5}, []uint64{1, 4}, 17},
 	{"repeatedOr", []uint64{3, 5}, []uint64{0}, 12},
 	{"knownLiteral", []uint64{3}, []uint64{2, 3, 6}, 18},
 	{"knownLiteralUnsigned", []uint64{1 << 63}, []uint64{2}, 13},
