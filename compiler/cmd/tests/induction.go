@@ -292,3 +292,76 @@ func inductionHoisted(n int, k int) int {
 	print(sum)
 	return 0
 }
+
+// Loops with their tests at the bottom, after the increment, so that
+// the tests are of the incremented value: counting up, counting down to
+// zero, i != n, a step of two, and unsigned indexes.  The first
+// unsigned loop has a zero bound, and must stop after one iteration; its
+// value u*3 + 1 is unsigned, so a limit computed from 0 - 1 would wrap.
+// The bounds are computed before the loops, as in inductionTests.
+// n = 10, z = 0 -> 55, 55, 55, 25, 1, 55
+func inductionBottom(n int, z uint) int {
+	x := inductionBytes(n + 1)
+	m := n - 1
+	sum := 0
+	i := 0
+	for {
+		sum += int(x[i])
+		i++
+		if n <= i {
+			break
+		}
+	}
+	print(sum)
+	sum = 0
+	i = m
+	for {
+		sum += int(x[i])
+		i--
+		if i < 0 {
+			break
+		}
+	}
+	print(sum)
+	sum = 0
+	i = 0
+	for {
+		sum += int(x[i])
+		i++
+		if i == n {
+			break
+		}
+	}
+	print(sum)
+	sum = 0
+	i = 0
+	for {
+		sum += int(x[i])
+		i += 2
+		if m <= i {
+			break
+		}
+	}
+	print(sum)
+	sum = 0
+	var u uint
+	for {
+		sum += int(u*3 + 1)
+		u++
+		if z <= u {
+			break
+		}
+	}
+	print(sum)
+	sum = 0
+	u = 0
+	for {
+		sum += int(x[u])
+		u++
+		if u == uint(n) {
+			break
+		}
+	}
+	print(sum)
+	return 0
+}
