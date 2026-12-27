@@ -67,7 +67,8 @@ The C++ versions, from `emulator`, after `../nn/c/build.sh`:
 | C++, clang++ 14 -O2 | 166,511 | 2,709,529 |
 | Go, this compiler, checked | 215,595 | 3,501,609 |
 
-(2026-12-26; `compiler/IMPROVEMENTS.md` says where the difference is.)
+(2026-12-26; `compiler/COMPLETED.md` and `compiler/IMPROVEMENTS.md` say
+where the difference is.)
 
 The convolutions are `convolution`, a 3x3 convolution of a 10x10 image
 with 8 channels into 16; `pointwiseConvolution`, a 1x1 convolution of
