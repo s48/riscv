@@ -247,6 +247,9 @@ var tests = []*testT{
 	// frame_objects.go
 	{"frameObjects", []uint64{3}, []uint64{33, 33, 6, 6, 48, 342, 343}, 0},
 	{"frameStores", []uint64{3}, []uint64{4, 3, 4, 2, 6}, 0},
+
+	// licm.go
+	{"hoistedReads", []uint64{10, 0}, []uint64{120, 75, 10, 0, 90}, 0},
 }
 
 // Tests in vartests/vars.go of package variables, which are in their own

@@ -77,7 +77,7 @@ versions are `conv`, `pw` and `dw` in `c/bin`.
 
 | Instructions per call | `convolution` | `pointwiseConvolution` | `depthwiseConvolution` |
 |---|---|---|---|
-| Go, this compiler, unchecked | 3,212,405 | 2,078,733 | 1,560,397 |
+| Go, this compiler, unchecked | 1,459,448 | 813,072 | 1,560,397 |
 | C++, g++ 16.1 -O2 | 1,370,052 | 769,128 | 1,619,577 |
 | C++, clang++ 14 -O2 | 1,442,960 | 864,453 | 1,379,026 |
 | Go, this compiler, checked | 6,431,384 | 4,206,640 | 2,934,649 |

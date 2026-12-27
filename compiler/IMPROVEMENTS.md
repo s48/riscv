@@ -190,11 +190,145 @@ instructions per multiply-accumulate, against g++'s 13.7, 11.7 and
   only calls without side effects, and a load reads state. g++ loads
   the dimensions outside its innermost loop, which is then the same 8
   instructions as `fullyConnected`'s.
+  - Done 2026-12-26 (transform's `cps/licm.go`): a call whose only side
+    effect is reading moves out of a loop in which nothing writes.
+    Reading may fault, as through a nil pointer, so a read moves only
+    if the loop would have done it: from the header, or from a block
+    that every iteration goes through, and in that case behind a copy
+    of the header's test, so that it isn't done if the loop runs zero
+    times. The loop's exit becomes a join point that both the copied
+    test and the header jump to (`needGuard`); g++ has the same test,
+    a `blez`, before its inner loop. The `hoistedReads` test has the
+    cases. The inner loop of `pointwiseConvolution` is now g++'s 8
+    instructions, and the three benchmarks are 1,459,448, 813,072 and
+    1,560,397 instructions, unchecked, against g++'s 1,370,052, 769,128
+    and 1,619,577. `depthwiseConvolution` didn't change: its reads are
+    in the conditional that leaves out the points outside the image,
+    so they aren't done on every iteration.
+  - Plan: rotate loops in a pass of their own, before LICM and
+    induction, and drop the guard. The guard has become complicated
+    and is still restricted: it needs a letrec, a single entry, which
+    the letrec is moved to if it doesn't follow it (`needGuard`), test
+    inputs that are literals, parameters or values from outside the
+    loop, as it substitutes the entry's arguments, and a leaving arm
+    that uses only parameters. Each entry also does the test twice,
+    the guard's and then the header's. Rotation, or loop inversion,
+    makes the loop lambda the guard, with a new loop inside it that
+    has the test at the bottom, as g++'s loops do:
+
+        (letrec ((L (lambda (i s) (if (< i n) <body> <leave using s>))))
+          ... (jump L 0 0) ...)
+
+    becomes
+
+        (let ((exit (lambda (s2) <leave using s2>)))
+          (letrec ((L (lambda (i3 s3)
+                        (if (< i3 n)
+                            (letrec ((B (lambda (i s) <body>[L2/L]))
+                                     (L2 (lambda (i4 s4)
+                                           (if (< i4 n)
+                                               (jump B i4 s4)
+                                               (jump exit s4)))))
+                              (jump B i3 s3))
+                            (jump exit s3)))))
+            ... (jump L 0 0) ...))
+
+    - What it needs: a header that ends with a test with two arms, one
+      of which leaves the loop. Every entry jumps to `L`, so there may
+      be any number of them, and `L` stays where it is. `L` tests its
+      own parameters, so the test's inputs may be anything. `exit`
+      takes as parameters whatever the leaving arm uses that is bound
+      in the header, and both `L` and `L2` pass them, so the arm may
+      use the header's values, not only its parameters.
+    - Calls in the header before its test: those that change in the
+      loop are copied into `L2`, and those that `<body>` uses become
+      parameters of `B`. Those that don't change stay only in `L`.
+    - `L` is no longer recursive, so it could be bound by a `let`
+      (see the open question of whether a `letrec` binds only
+      recursive procedures).
+    - It costs the copied header and `B`'s extra parameters.
+    - LICM then moves every call to one place, `L`'s first arm,
+      just before the letrec of `B` and `L2`. That is done only if
+      the body is done at least once, from any entry, so reads from
+      the header and from the blocks that every iteration goes
+      through move there with no guard. This also covers a case that
+      the current reads from the header miss: they move to just
+      before the letrec that binds the loop lambda, which is safe
+      only if that letrec is where the loop is entered. If something
+      came between them, the reads could move before a conditional
+      that decides whether the loop runs, or out of an enclosing loop
+      that writes what they read. `makeForLoop` puts the entry right
+      after the letrec, and no test has a loop where they are apart.
+    - Steps:
+      1. `ReduceInductionVariables` and `replaceTests` handle loops
+         with the test at the bottom. After rotation every loop has
+         its test there, and the jumps back to `B` pass `L2`'s
+         parameter `i4` rather than an increment of `i`. If the
+         simplifier substitutes an `L2` used once, the jump back
+         passes `i+1`, but the test then uses the increment too, and
+         `replaceTests` gives up when an increment is used other than
+         by the jumps back. Such loops can come from source code as
+         well, so this is worth doing however they arise.
+         - Done 2026-12-26 (transform's `cps/test_replacement.go`): a
+           test of an increment, `i+s op n`, is replaced as `i op n-s`,
+           with `n-s` computed before the loop. For an unsigned `i`,
+           only `==` is replaced, as `n-s` wraps for `n = 0`. Biasing
+           the limit would avoid the wrap, at the cost of one add per
+           iteration; not worth it for now. The test
+           is `inductionBottom`. Its four signed loops no longer keep
+           `i`, and the inner loops are 4 instructions where they were
+           5; with only those loops, the test went from 367 to 335
+           instructions. The nn benchmarks didn't change, as none of
+           their loops has its test at the bottom.
+         - A jump back passing a parameter of another lambda in the
+           loop, as `L2`'s `i4`, didn't come up: the front end's
+           `continue` lambda has that shape, and loops with a
+           `continue` statement are reduced, as the simplifier
+           changes it first. To check again once rotation exists.
+      2. The rotation pass.
+      3. LICM moves calls to `L`'s first arm, and `needGuard`,
+         `makeJump` and `guardT` are deleted (with approval).
+    - Until then the guard stays: the `hoistedReads` test and the
+      benchmark counts above depend on it.
+  - Later, as an alternative or an addition to rotation: reads that
+    never fault, used for the reads moved out of a loop. A read moves
+    because its address doesn't change in the loop, and it can't fault
+    if the loop would have done it. A read that the loop might not
+    have done, such as one in a conditional, could still fault where
+    the loop wouldn't. A read that does nothing, giving 0, when its
+    address is bad can move from anywhere in the loop, including from
+    the conditional in `depthwiseConvolution`, with no guard and
+    whatever the loop's shape.
+    - Nil: the moved read checks its address against a range of low
+      addresses, as a guard page would, in software, so it works
+      whether or not the hardware has one. Taking the address range,
+      not just zero, covers fields read through a nil pointer, as
+      `q.k` reads address 8 when `q` is nil.
+    - Range checks: a read of `s[i]` checks `i` against the length,
+      even with `-runtimechecks=false`, as a test in the source, such
+      as `if i < len(s)`, may be what kept the original read in
+      range.
+    - Nothing is left in the loop where a moved read was. The
+      programs are assumed to finish correctly, so a program that
+      would have stopped on a nil read in the loop needn't stop.
+    - The same split, into a computation that can't fault and a check,
+      applies to division: RISC-V's `div` doesn't trap, and only Go's
+      check for zero does.
+    - Each moved read costs a test, outside the loop. Reads that every
+      iteration does might still be better moved into a rotated
+      loop's guard, which costs one test per entry into the loop.
+  - The checked counts didn't change. With run-time checks,
+    `arrayIndex` always says it may trap, so the address of
+    `shape[1]`, and the load after it, can't move. Go rejects a
+    constant index that is out of range for an array, so `arrayIndex`
+    with a literal index can't trap.
 - **Induction variables with loop-invariant coefficients.** Once the
   dimensions are loaded outside the loop, the indexes are linear in
   the loop's index with coefficients that are variables, not
   literals, which `ReduceInductionVariables` doesn't yet handle (see
-  "Induction variables" above).
+  "Induction variables" above). It didn't matter for the innermost
+  loops here, as their index is the last dimension, with a
+  coefficient of 1.
 - **Division checks.** `ConvPerChannel` divides by `filtersPerGroup`
   once per output, and each division is checked for zero, even with
   `-runtimechecks=false`. This is outside the inner loops, so it
@@ -222,6 +356,9 @@ instructions per multiply-accumulate, against g++'s 13.7, 11.7 and
     whose arguments are all constants in the source are folded by the
     type checker. Constants that only appear after simplification,
     such as from inlining, are not folded, nor is `min(x, x)`.
+  - Check whether comparisons of a value with itself are simplified,
+    `x == x` to true and `x < x` to false, and add them if they
+    aren't.
 - **Recursive local procedures** (`var f func...` followed by
   `f = func...`) work through cells and indirect calls. A simplifier
   rewrite could turn a group of once-assigned procedure cells into a
