@@ -242,6 +242,9 @@ func (module *moduleT) convert(sourceDir string, entryPointName string) {
 	}
 	module.procs = module.inlinePackageProcs(procs, keep)
 	for _, proc := range module.procs {
+		if cps.RotateLoops(proc.Val) {
+			front.SimplifyTopLevel(proc.Val)
+		}
 		if cps.HoistLoopInvariants(proc.Val) {
 			front.SimplifyTopLevel(proc.Val)
 		}

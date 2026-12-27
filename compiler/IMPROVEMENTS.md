@@ -274,22 +274,106 @@ instructions per multiply-accumulate, against g++'s 13.7, 11.7 and
            with `n-s` computed before the loop. For an unsigned `i`,
            only `==` is replaced, as `n-s` wraps for `n = 0`. Biasing
            the limit would avoid the wrap, at the cost of one add per
-           iteration; not worth it for now. The test
-           is `inductionBottom`. Its four signed loops no longer keep
-           `i`, and the inner loops are 4 instructions where they were
-           5; with only those loops, the test went from 367 to 335
-           instructions. The nn benchmarks didn't change, as none of
-           their loops has its test at the bottom.
+           iteration; not worth it for now. The test is
+           `inductionBottom`. As first committed, the signed loops'
+           tests weren't replaced either: the check for a signed type
+           used `go/types`, and by then the riscv compiler has
+           converted the types to its own. It now uses
+           `cps.IntegerTypeT`, and `inductionBottom` went from 424 to
+           401 instructions, its signed loops no longer keeping `i`.
+           The nn benchmarks didn't change, as none of their loops had
+           its test at the bottom.
          - A jump back passing a parameter of another lambda in the
            loop, as `L2`'s `i4`, didn't come up: the front end's
            `continue` lambda has that shape, and loops with a
            `continue` statement are reduced, as the simplifier
            changes it first. To check again once rotation exists.
-      2. The rotation pass.
+         It didn't come up with rotation either: the simplifier
+         substitutes `L` into its entry and `L2` into the jump back,
+         which leaves the test of the increment at the end of `B`.
+      2. The rotation pass. Started 2026-12-26 (transform's
+         `cps/rotate_loop.go`, run before LICM). `exit` is bound at the
+         start of `L` rather than before its letrec, so that the
+         leaving arm keeps the scope it had. It found a bug in jump
+         elision (transform's `backend/assemble.go`): an empty block
+         that only jumps had its jump left out if the blocks after it
+         were empty jumps that led to the same place, as if falling
+         into an empty jump block went on to the block after it,
+         rather than taking its jump. Empty jump blocks are now left
+         out of the layout entirely, other than a procedure's first
+         block (2026-12-27, see below). The tests pass. Per call,
+         unchecked, before, rotating all loops, and rotating only
+         innermost loops:
+
+             fullyConnected            149,602    149,540    149,539
+             anomalyDetection        2,432,897  2,431,245  2,431,235
+             convolution             1,459,448  1,464,985  1,434,808
+             pointwiseConvolution      813,072    831,679    808,976
+             depthwiseConvolution    1,560,397  1,714,361  1,580,845
+
+         Rotating outer loops costs spills: in
+         `DepthwiseConvPerChannel`, a middle loop's exit reloads 18
+         registers, once per output point. The innermost loops come
+         out as g++'s: `pointwiseConvolution`'s is the same 8
+         instructions, and `inductionSlice`'s loops are 4, with the
+         step falling through into the body. All loops are rotated,
+         by the user's decision: LICM is wanted for middle loops at
+         least. Rotating only innermost loops is to be looked at
+         again if the lost performance can't be recovered.
+         - Recovered 2026-12-27, with three changes in transform:
+           - Bypass links (`regs/reg_loop.go`, committed). The block
+             in the guard that skips a loop that runs zero times gave
+             the values live across the loop, but not used in it, a
+             short path around the outer loop. They were merged first,
+             took the registers there, and were then reloaded at the
+             loop's exit. The links in such blocks now count as longer
+             than any path. See "Branch probabilities from runs".
+           - Biased coloring (`regs/reg_merge.go`, committed). A
+             chain prefers the registers of the chains that its links
+             connect to and that are already colored. This removed
+             the register permutations at the entry and exit of
+             `DepthwiseConvPerChannel`'s `filterY` loop: a cycle of 5
+             values unchecked and of about 20 checked.
+           - Empty jump blocks (`backend/assemble.go`). Jumps and
+             branches to them already went to their targets, but they
+             kept their places in the layout. In the innermost loop of
+             `DepthwiseConvPerChannel` two of them separated a test
+             from its false arm, which cost a jump per iteration.
+             `repeatedTests` and `repeatedBool` each lost unreachable
+             jumps, going from 36 to 34 and from 18 to 17 instructions.
+
+           Per call, unchecked, before rotation, rotated, and with
+           the three changes, then g++:
+
+               fullyConnected            149,602    149,540    149,539    149,821
+               anomalyDetection        2,432,897  2,431,245  2,431,235  2,438,114
+               convolution             1,459,448  1,464,985  1,409,696  1,370,052
+               pointwiseConvolution      813,072    831,679    776,212    769,128
+               depthwiseConvolution    1,560,397  1,714,361  1,505,657  1,619,577
+
+           Checked, before rotation, rotated, and with the changes:
+
+               fullyConnected            215,595    215,542    215,533
+               anomalyDetection        3,501,609  3,500,047  3,499,957
+               convolution             6,431,384  6,452,401  6,410,218
+               pointwiseConvolution    4,206,640  4,208,859  4,169,972
+               depthwiseConvolution    2,934,649  2,905,062  2,810,742
       3. LICM moves calls to `L`'s first arm, and `needGuard`,
          `makeJump` and `guardT` are deleted (with approval).
-    - Until then the guard stays: the `hoistedReads` test and the
-      benchmark counts above depend on it.
+         - Done 2026-12-26 (transform's `cps/licm.go`). The guard is
+           gone. A read moves if its block is one that every
+           iteration goes through, now counting a leave from the
+           header as the end of an iteration, and if the letrec that
+           binds the loop lambda is just before the loop's only entry,
+           or can be moved there (`bindAtEntry`). A loop with its test
+           in the header then moves only the header's reads, and a
+           rotated loop moves the body's too. This also covers the
+           header reads that moved before a letrec that was apart from
+           its entry. `hoistedReads` went from 397 to 390
+           instructions. The nn benchmarks didn't change from rotating
+           all loops: their middle loops either write the output or
+           have their reads in the conditional that leaves out the
+           points outside the image.
   - Later, as an alternative or an addition to rotation: reads that
     never fault, used for the reads moved out of a loop. A read moves
     because its address doesn't change in the loop, and it can't fault
@@ -333,6 +417,21 @@ instructions per multiply-accumulate, against g++'s 13.7, 11.7 and
   once per output, and each division is checked for zero, even with
   `-runtimechecks=false`. This is outside the inner loops, so it
   costs little here.
+- **Branch probabilities from runs.** Run programs in the emulator to
+  get real branch probabilities, and use those instead of heuristics
+  like the bypass links.
+  - The bypass links are in transform's `regs/reg_loop.go`
+    (`markBypasses`, 2026-12-27). The register allocator merges
+    shorter paths first. A rotated loop's guard has a block that skips
+    the loop when it would run zero times. That block gave the values
+    that are live across the loop, but not used in it, a short path
+    around the outer loop, so they took the registers there from the
+    values that the loop uses. The heuristic assumes that a block
+    which skips a loop is rarely run. Its links count as longer than
+    any path, so their paths are merged last.
+  - Counts of how often each branch goes each way could replace this,
+    and could also order the allocator's searches by how often their
+    links run rather than by loop depth and length.
 
 ## Simplification
 
