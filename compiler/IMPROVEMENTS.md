@@ -236,6 +236,39 @@ instructions per multiply-accumulate, against g++'s 13.7, 11.7 and
     the block that jumps back to it ends with a branch changed none of
     them. Without a profile, `rotateLoops` is still all there is.
 
+The rest of this section was seen in the `averagePool` and `softmax`
+benchmarks (`../nn`, 2026-12-28), translated from TensorFlow Lite
+Micro's `AveragePool` and `Softmax`. A call is 91,065 and 104,048
+instructions, unchecked, against 66,449 and 74,702 for g++ -O2 on the
+C++.
+- **Induction variables with loop-invariant coefficients**, again (see
+  above). `averagePool`'s inner loop goes along a row of the image, so
+  its index goes up by the depth, a variable. Each iteration does a
+  `mul` and two `add`s for the address, where g++ adds the depth to a
+  pointer: 9 instructions to g++'s 5. The loop runs 8,000 times a call,
+  so this is most of the difference. Unlike the convolutions, this is an
+  innermost loop.
+- **Counters that needn't be kept in a loop.** The other instruction in
+  that loop is `filterCount++`. g++ adds the number of iterations once,
+  after the loop.
+- **Small procedures with branches.** `softmax` makes 2,760 calls a run
+  to `saturatingRoundingDoublingHighMul`, which is over the inliner's
+  limit. g++ inlines it. At about 20 instructions each, with the call,
+  they are about half of the total. Most of the calls have a constant or
+  two equal arguments, which would settle some of the tests if they were
+  inlined.
+- **Dividing by a power of two**, again (see the start of this section).
+  That procedure divides by 2^31 with a `div`, where g++ uses shifts.
+- **Filters with one input channel.** The first layer of
+  `keywordSpotting` is the only large one that is slower than g++'s
+  (12,950,872 instructions to 12,085,150). Its input has one channel, so
+  the innermost loop of `ConvPerChannel` runs once for each point of the
+  filter, and most of the time goes to the code around it: about 48
+  instructions a point to g++'s 44. Each point has a `mul` for
+  `dilationWidthFactor*filterX`, which is another induction variable
+  whose coefficient is a variable, a jump into the innermost loop,
+  another back from it, and a reload of a spilled value.
+
 ## Simplification
 
 - **Constant package variables.** Reads of integers and booleans at

@@ -1,8 +1,8 @@
 // Copyright 2026 Richard Kelsey. All rights reserved.
 // See file LICENSE for notices and license.
 
-// Runs an ELF executable in the emulator, with a0 set to -a0, and
-// prints what it printed, its exit status and the number of
+// Runs an ELF executable in the emulator, with a0 set to -a0 and a1 to
+// -a1, and prints what it printed, its exit status and the number of
 // instructions it executed.  With -profile, the run's profile is written
 // to that file (see emulator.WriteProfile).
 package main
@@ -18,6 +18,7 @@ import (
 func main() {
 	filename := flag.String("elf", "", "ELF file")
 	a0 := flag.Uint64("a0", 0, "the value of a0 at the start")
+	a1 := flag.Uint64("a1", 0, "the value of a1 at the start")
 	profile := flag.String("profile", "", "write the run's branch profile to this file")
 	flag.Parse()
 
@@ -27,6 +28,7 @@ func main() {
 		os.Exit(1)
 	}
 	cpu.Registers[emulator.Arg0] = *a0
+	cpu.Registers[emulator.Arg0+1] = *a1
 	if *profile != "" {
 		cpu.StartProfiling()
 	}

@@ -280,12 +280,17 @@ var multiTests = []*testT{
 
 // The benchmarks in ../../nn of kernels for neural networks.  Each one
 // takes the number of times to run its kernel (see ../../nn/benchmarks.go).
+// The second input of keywordSpottingLayers is the number of layers.
 var nnTests = []*testT{
 	{"fullyConnected", []uint64{1}, []uint64{uint64(-41216 & 0xFFFFFFFFFFFFFFFF), 9, 127}, 0},
 	{"anomalyDetection", []uint64{1}, []uint64{1270735, uint64(-25 & 0xFFFFFFFFFFFFFFFF), uint64(-76 & 0xFFFFFFFFFFFFFFFF)}, 0},
 	{"convolution", []uint64{1}, []uint64{5101314, 2, 21}, 0},
 	{"pointwiseConvolution", []uint64{1}, []uint64{uint64(-46842415 & 0xFFFFFFFFFFFFFFFF), uint64(-128 & 0xFFFFFFFFFFFFFFFF), 53}, 0},
 	{"depthwiseConvolution", []uint64{1}, []uint64{uint64(-381331783 & 0xFFFFFFFFFFFFFFFF), uint64(-94 & 0xFFFFFFFFFFFFFFFF), uint64(-98 & 0xFFFFFFFFFFFFFFFF)}, 0},
+	{"averagePool", []uint64{1}, []uint64{uint64(-1394 & 0xFFFFFFFFFFFFFFFF), uint64(-10 & 0xFFFFFFFFFFFFFFFF), 1}, 0},
+	{"softmax", []uint64{1}, []uint64{uint64(-1975547 & 0xFFFFFFFFFFFFFFFF), uint64(-120 & 0xFFFFFFFFFFFFFFFF), uint64(-123 & 0xFFFFFFFFFFFFFFFF)}, 0},
+	{"keywordSpotting", []uint64{1}, []uint64{uint64(-7434 & 0xFFFFFFFFFFFFFFFF), uint64(-128 & 0xFFFFFFFFFFFFFFFF), uint64(-128 & 0xFFFFFFFFFFFFFFFF)}, 0},
+	{"keywordSpottingLayers", []uint64{1, 11}, []uint64{uint64(-2398 & 0xFFFFFFFFFFFFFFFF), uint64(-55 & 0xFFFFFFFFFFFFFFFF), 49}, 0},
 }
 
 // Tests in tests/induction.go of the strength reduction of induction

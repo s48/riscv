@@ -8,9 +8,12 @@ comparison.
   integer reference kernels (Apache 2.0; each file keeps its notice).
 - `random/`: the pseudo-random test data.
 - `models/`: models converted from TensorFlow Lite, each with its
-  `.tflite` file and the generated `model.go`.  So far there is
+  `.tflite` file and the generated `model.go`.  So far there are
   `ad01`, MLPerf Tiny's anomaly-detection autoencoder (ten
-  fully-connected layers, 264,192 weights).
+  fully-connected layers, 264,192 weights), and `kws01`, its
+  keyword-spotting model (five convolutions, four depthwise ones,
+  average pooling, a fully-connected layer and softmax, 22,016
+  weights).
 - `tools/`: `tflite_to_go.py`, which converts a model into Go and C++
   (`c/<name>_model.cc` and `.h`), and `tflite_reference.py`, which runs
   a model in TensorFlow Lite on the benchmarks' input.  Both need
@@ -58,7 +61,8 @@ The C++ versions, from `emulator`, after `../nn/c/build.sh`:
     go run ./cmd/run -elf ../nn/c/bin/fc-gcc.elf -a0 1
     go run ./cmd/run -elf ../nn/c/bin/fc-gcc.elf -a0 2
 
-`c/bin/fc-native` and `c/bin/ad-native` check the results natively.
+`c/bin/fc-native`, `c/bin/ad-native` and `c/bin/kws-native` check the
+results natively.
 
 | Instructions per call | `fullyConnected` (256 inputs, 64 outputs) | `anomalyDetection` (one inference) |
 |---|---|---|
@@ -78,18 +82,57 @@ versions are `conv`, `pw` and `dw` in `c/bin`.
 
 | Instructions per call | `convolution` | `pointwiseConvolution` | `depthwiseConvolution` |
 |---|---|---|---|
-| Go, this compiler, unchecked | 1,459,448 | 813,072 | 1,560,397 |
+| Go, this compiler, unchecked | 1,409,695 | 776,211 | 1,505,656 |
 | C++, g++ 16.1 -O2 | 1,370,052 | 769,128 | 1,619,577 |
 | C++, clang++ 14 -O2 | 1,442,960 | 864,453 | 1,379,026 |
-| Go, this compiler, checked | 6,431,384 | 4,206,640 | 2,934,649 |
+| Go, this compiler, checked | 1,830,864 | 1,077,466 | 1,729,499 |
 
-(2026-12-26.)
+(C++ 2026-12-26, Go 2026-12-28.)
+
+`averagePool` averages each of the 64 channels of a 25x5 image, the size
+of the one in MLPerf Tiny's keyword-spotting model, and `softmax` is of
+16 rows of 12 values.  Their C++ versions are `pool` and `softmax` in
+`c/bin`.
+
+| Instructions per call | `averagePool` | `softmax` |
+|---|---|---|
+| Go, this compiler, unchecked | 91,065 | 104,048 |
+| C++, g++ 16.1 -O2 | 66,449 | 74,702 |
+| C++, clang++ 14 -O2 | 106,370 | 90,761 |
+| Go, this compiler, checked | 99,581 | 110,009 |
+
+(2026-12-28.)
+
+`keywordSpotting` is one inference with `kws01`, whose C++ version is
+`kws` in `c/bin`. `keywordSpottingLayers` runs only the first layers,
+and has their number as a second input (`-inputs 1,3` for three layers).
+In C++ that is `-a1`, which is 0 for the whole model. A layer's cost is
+the difference between the costs of two numbers of layers.
+
+| Instructions per call | Go, unchecked | g++ | clang++ | Go, checked |
+|---|---|---|---|---|
+| 1: 10x4 convolution, 1 channel into 64 | 12,950,872 | 12,085,150 | 11,237,665 | 13,923,413 |
+| 2: 3x3 depthwise convolution | 2,795,059 | 3,029,863 | 2,616,285 | 3,216,334 |
+| 3: 1x1 convolution | 5,078,893 | 5,049,156 | 5,678,090 | 7,279,272 |
+| 4-9: 2 and 3, three more times | 23,620,915 | 24,236,776 | 24,883,476 | 31,485,867 |
+| 10: average pooling | 91,100 | 66,553 | 106,426 | 99,622 |
+| 11: fully connected | 7,396 | 7,477 | 8,305 | 10,572 |
+| 12: softmax | 2,078 | 1,631 | 2,059 | 2,228 |
+| `keywordSpotting` | 44,546,313 | 44,476,606 | 44,532,306 | 56,017,308 |
+
+The two buffers for the layers' outputs are 16,000 bytes in all, and the
+convolutions and depthwise convolutions need all of it. (2026-12-28.)
 
 ## Converting a model
 
 From `tools/`:
 
     python3 tflite_to_go.py ../models/ad01/ad01_int8.tflite ad01 ../models/ad01 ../c
+    python3 tflite_to_go.py --layers ../models/kws01/kws_ref_model.tflite kws01 ../models/kws01 ../c
+
+`--layers` adds `InvokeLayers`, which stops after a given number of
+layers. The start of `tflite_to_go.py` lists the operators that can be
+converted.
 
 The C++ version's outputs can be checked against TensorFlow Lite's:
 
@@ -97,3 +140,12 @@ The C++ version's outputs can be checked against TensorFlow Lite's:
     python3 tflite_reference.py ../models/ad01/ad01_int8.tflite /tmp/ad.txt
 
 All 640 of `ad01`'s outputs match.
+
+`kws01`'s don't all match, because of rounding. TensorFlow Lite rounds
+twice when it rescales a value, and TensorFlow Lite Micro rounds once
+unless it is compiled with `-DTFLITE_SINGLE_ROUNDING=0`. For 20 inputs
+the layers before softmax differ by up to 5, and 11 of the 240 outputs
+differ, by up to 9. Compiled with double rounding, TensorFlow Lite
+Micro's kernels give exactly TensorFlow Lite's values for every layer,
+with the converter's parameters. The Go kernels round once, and give
+exactly what the C++ does when it rounds once. (2026-12-28.)

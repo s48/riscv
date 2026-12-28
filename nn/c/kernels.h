@@ -38,6 +38,17 @@ void FullyConnected(const FullyConnectedParams& params,
                     const RuntimeShape& output_shape, OutputType* output_data);
 
 }  // namespace reference_integer_ops
+
+namespace reference_ops {
+
+// From kernels/internal/reference/softmax.h; the benchmarks use it with
+// int8_t inputs and outputs.
+template <typename InputT, typename OutputT>
+void Softmax(const SoftmaxParams& params, const RuntimeShape& input_shape,
+             const InputT* input_data, const RuntimeShape& output_shape,
+             OutputT* output_data);
+
+}  // namespace reference_ops
 }  // namespace micro
 }  // namespace tflite
 
@@ -72,6 +83,15 @@ void DepthwiseConvPerChannel(const tflite::micro::DepthwiseParams& params,
                              const int32_t* bias_data,
                              const tflite::micro::RuntimeShape& output_shape,
                              int8_t* output_data);
+
+// TFLite Micro's AveragePool, from
+// kernels/internal/reference/integer_ops/pooling.h, for int8_t inputs
+// and outputs.
+bool AveragePool(const tflite::micro::PoolParams& params,
+                 const tflite::micro::RuntimeShape& input_shape,
+                 const int8_t* input_data,
+                 const tflite::micro::RuntimeShape& output_shape,
+                 int8_t* output_data);
 
 }  // namespace nn
 

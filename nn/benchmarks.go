@@ -12,6 +12,7 @@ package nn
 import (
 	"example.com/nn/kernels"
 	"example.com/nn/models/ad01"
+	"example.com/nn/models/kws01"
 	"example.com/nn/random"
 )
 
@@ -74,6 +75,52 @@ func anomalyDetection(reps int) int {
 	print(checksum)
 	print(int(output[0]))
 	print(int(output[ad01.OutputSize-1]))
+	return 0
+}
+
+// MLPerf Tiny's keyword-spotting model, kws01, on one pseudo-random
+// input.
+func keywordSpotting(reps int) int {
+	input := keywordInput()
+	output := make([]int8, kws01.OutputSize)
+	for rep := 0; rep < reps; rep++ {
+		kws01.Invoke(input, output)
+	}
+	return printKeywordResult(output)
+}
+
+// The first 'layers' layers of kws01, from 1 to kws01.LayerCount of them,
+// on the same input as keywordSpotting.  The difference between the costs
+// of 'layers' and 'layers'-1 is the cost of one layer.  The result is the
+// last layer's output, which is a better check than the whole model's, as
+// softmax makes most of its outputs the same.
+func keywordSpottingLayers(reps int, layers int) int {
+	input := keywordInput()
+	output := make([]int8, kws01.OutputSize)
+	result := output
+	for rep := 0; rep < reps; rep++ {
+		result = kws01.InvokeLayers(input, output, layers)
+	}
+	return printKeywordResult(result)
+}
+
+func keywordInput() []int8 {
+	data := random.RandomT{State: 1}
+	input := make([]int8, kws01.InputSize)
+	for i := range input {
+		input[i] = data.Int8()
+	}
+	return input
+}
+
+func printKeywordResult(result []int8) int {
+	checksum := 0
+	for i, x := range result {
+		checksum += (i + 1) * int(x)
+	}
+	print(checksum)
+	print(int(result[0]))
+	print(int(result[len(result)-1]))
 	return 0
 }
 
@@ -169,6 +216,50 @@ func depthwiseConvolution(reps int) int {
 	for rep := 0; rep < reps; rep++ {
 		kernels.DepthwiseConvPerChannel(&params, multipliers, shifts, &inputShape, input,
 			&filterShape, filter, bias, &outputShape, output)
+	}
+	return printChecksum(output)
+}
+
+// The average of each of the 64 channels of a 25x5 image.
+func averagePool(reps int) int {
+	const height = 25
+	const width = 5
+	const depth = 64
+	data := random.RandomT{State: 1}
+	inputShape := kernels.ShapeT{1, height, width, depth}
+	outputShape := kernels.ShapeT{1, 1, 1, depth}
+	input := randomInt8s(&data, height*width*depth)
+	output := make([]int8, depth)
+	params := kernels.PoolParamsT{
+		PaddingWidth:  0,
+		PaddingHeight: 0,
+		StrideHeight:  height,
+		StrideWidth:   width,
+		FilterHeight:  height,
+		FilterWidth:   width,
+		ActivationMin: -128,
+		ActivationMax: 127,
+	}
+	for rep := 0; rep < reps; rep++ {
+		kernels.AveragePool(&params, &inputShape, input, &outputShape, output)
+	}
+	return printChecksum(output)
+}
+
+// The softmax of 16 rows of 12 values.
+func softmax(reps int) int {
+	const rows = 16
+	const depth = 12
+	data := random.RandomT{State: 1}
+	input := randomInt8s(&data, rows*depth)
+	output := make([]int8, rows*depth)
+	params := kernels.SoftmaxParamsT{
+		InputMultiplier: 1518500250, // about 0.707 * 2^31
+		InputLeftShift:  21,
+		DiffMin:         -992,
+	}
+	for rep := 0; rep < reps; rep++ {
+		kernels.Softmax(&params, rows, depth, input, output)
 	}
 	return printChecksum(output)
 }
