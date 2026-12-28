@@ -3,7 +3,8 @@
 
 // Runs an ELF executable in the emulator, with a0 set to -a0, and
 // prints what it printed, its exit status and the number of
-// instructions it executed.
+// instructions it executed.  With -profile, the run's profile is written
+// to that file (see emulator.WriteProfile).
 package main
 
 import (
@@ -17,6 +18,7 @@ import (
 func main() {
 	filename := flag.String("elf", "", "ELF file")
 	a0 := flag.Uint64("a0", 0, "the value of a0 at the start")
+	profile := flag.String("profile", "", "write the run's branch profile to this file")
 	flag.Parse()
 
 	cpu, err := emulator.LoadElf(*filename)
@@ -25,7 +27,17 @@ func main() {
 		os.Exit(1)
 	}
 	cpu.Registers[emulator.Arg0] = *a0
+	if *profile != "" {
+		cpu.StartProfiling()
+	}
 	cpu.Run()
+	if *profile != "" {
+		err := cpu.WriteProfile(*profile)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "%s\n", err)
+			os.Exit(1)
+		}
+	}
 	if cpu.Trapped() {
 		fmt.Printf("trapped at %X\n", cpu.Pc)
 	}

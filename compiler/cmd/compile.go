@@ -358,6 +358,8 @@ var inputsFlag = flag.String("inputs", "",
 	"With -test, the test's inputs, separated by commas, in place of its own.")
 var writeObjectFile = flag.Bool("objectfile", false,
 	"Write the linked executable, as <test>.elf (-objdir keeps the objects).")
+var writeProfile = flag.String("writeprofile", "",
+	"With -test, write the run's profile to this file, for -profile.")
 var writeHeapDump = flag.Bool("dumpheap", false,
 	"Write the run's heap dump, as <test>.heap (see heap_dump.go).")
 var checkDumpFile = flag.String("checkdump", "",
@@ -502,10 +504,20 @@ func runTest(test *testT, panic bool) (result string) {
 	if 0 < test.instructions && *compiler.AddRuntimeChecks && instCount != test.instructions {
 		return fmt.Sprintf("compiled to %d instructions instead of %d.", instCount, test.instructions)
 	}
+	profiling := *writeProfile != "" && *testCase != ""
+	if profiling {
+		cpu.StartProfiling()
+	}
 	if *gdbServer {
 		emulator.GdbServer(cpu)
 	} else {
 		cpu.Run()
+	}
+	if profiling {
+		err := cpu.WriteProfile(*writeProfile)
+		if err != nil {
+			return fmt.Sprintf("writing the profile: %s", err)
+		}
 	}
 	//	if cpu.ExitStatus != test.exitStatus {
 	//		return fmt.Sprintf("exit status %d instead of %d.", cpu.ExitStatus, test.exitStatus)

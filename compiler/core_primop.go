@@ -893,6 +893,12 @@ func branchInput(node cps.NodeT) any {
 // branchJumpSize, says whether a target is too far for a branch, in
 // which case a branch with the opposite comparison skips over a jal to
 // it.
+//
+// The first instruction is always the branch, which is marked with the
+// index of the next call that is reached when it is taken, for the
+// profile map (see addProfileMap).  That is the first next call when the
+// branch makes the imm3Forward comparison, either to it or over a jal to
+// the second, and the second when it makes the imm3Reverse one.
 func branch(
 	insts *riscvInstsT,
 	x any,
@@ -907,9 +913,12 @@ func branch(
 	jump := func(at int, target int) {
 		insts.jFormat((target-at)*4, r0, 0x6f)
 	}
+	first := len(insts.instructions)
+	taken := 0
 	if offsets[0] == 0 {
 		if jumpSize == 1 {
 			insts.bFormat((offsets[1]-offset)*4, y, x, imm3Reverse, 0x63)
+			taken = 1
 		} else {
 			insts.bFormat(8, y, x, imm3Forward, 0x63) // skip the jal
 			jump(offset+1, offsets[1])
@@ -920,6 +929,7 @@ func branch(
 		} else {
 			insts.bFormat(8, y, x, imm3Reverse, 0x63) // skip the jal
 			jump(offset+1, offsets[0])
+			taken = 1
 		}
 	} else if jumpSize == 2 {
 		insts.bFormat((offsets[0]-offset)*4, y, x, imm3Forward, 0x63)
@@ -928,7 +938,10 @@ func branch(
 		insts.bFormat(8, y, x, imm3Reverse, 0x63) // skip the first jal
 		jump(offset+1, offsets[0])
 		jump(offset+2, offsets[1])
+		taken = 1
 	}
+	insts.instructions[first].isBranch = true
+	insts.instructions[first].takenNext = taken
 }
 
 // Primops that don't generate code and/or don't assign registers.

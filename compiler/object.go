@@ -228,7 +228,7 @@ func (object *objectBuilderT) addGcRoots(roots []objectVarT) {
 }
 
 // Puts the code of 'modules' in .text, one after another, with DWARF line
-// information for it, listing it if asked.
+// information and the profile map for it, listing it if asked.
 func (object *objectBuilderT) writeText(modules []*moduleObjectT) {
 	instCount := 0
 	for _, module := range modules {
@@ -246,6 +246,7 @@ func (object *objectBuilderT) writeText(modules []*moduleObjectT) {
 		object.writeModuleText(module)
 	}
 	object.addLineInfo()
+	object.addProfileMap(modules)
 }
 
 // Puts the code of 'module' in .text, filling in the offsets of jumps

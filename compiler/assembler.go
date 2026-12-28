@@ -52,6 +52,11 @@ type instT struct {
 	// that it refers to.  Until the code is laid out the fixup's target
 	// is an offset from the start of this procedure's code.
 	proc *cps.CallNodeT
+	// Whether this is the branch of a conditional, and if so the index of
+	// the conditional's next call that is reached when it is taken (see
+	// branch).
+	isBranch  bool
+	takenNext int
 }
 
 type codeGeneratorT struct {

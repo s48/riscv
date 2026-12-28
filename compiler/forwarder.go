@@ -168,6 +168,7 @@ func (object *moduleObjectT) addForwarders(forwarders []forwarderT, global bool)
 			offset: start,
 			global: global,
 		})
+		object.forwarderTargets = append(object.forwarderTargets, forwarderTargetT{start, forwarder.method})
 	}
 }
 

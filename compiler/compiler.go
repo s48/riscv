@@ -77,6 +77,10 @@ type moduleT struct {
 	procOffsets  map[*cps.CallNodeT]int // in instructions
 	entryBlocks  util.SetT[int]         // the first blocks of methods
 	instCount    int
+	// The checksums of the procedures' blocks and the procedures' entry
+	// points, for the profile map (see profile.go).
+	procChecksums []procChecksumT
+	procEntries   []procEntryT
 }
 
 func makeModule(compiled compiledModulesT) *moduleT {
@@ -112,6 +116,10 @@ func CompileModule(
 	// Loading the packages, without parsing them, gives the order.  The
 	// front end puts each package before those that it imports, so the
 	// main package comes first.
+	programProfile = nil
+	if *profileFile != "" {
+		programProfile = readProgramProfile(*profileFile)
+	}
 	frontEnd := makeFrontEnd()
 	frontEnd.LoadPackage(sourceDir)
 	mainPackage := frontEnd.CompiledPackage()
@@ -298,7 +306,8 @@ func (module *moduleT) generateProcs() {
 			cps.PpCps(val)
 		}
 		backend.MakeVarsForLiterals(procs)
-		generator.allocation = regs.AllocateRegisters(procs, intRegisters)
+		counts := module.profileProcs(procs)
+		generator.allocation = regs.AllocateRegisters(procs, counts, intRegisters)
 		if debug.Contains("register") {
 			fmt.Printf("%s after register allocation ================", vart.Name)
 			cps.PpCps(val)
@@ -309,8 +318,13 @@ func (module *moduleT) generateProcs() {
 				module.instCount += methodEntrySize
 			}
 			module.procOffsets[proc] = module.instCount
+			module.procEntries = append(module.procEntries, procEntryT{proc.Id, module.instCount})
+			if proc == val && front.IsMethod(vart) {
+				module.procEntries = append(module.procEntries,
+					procEntryT{proc.Id, module.instCount - methodEntrySize})
+			}
 			generator.setProc(proc, outgoing[proc])
-			for _, block := range backend.Assemble(proc, generator) {
+			for _, block := range backend.Assemble(proc, counts, generator) {
 				cps.Push(&module.codeBlocks, block)
 				cps.Push(&module.blockOffsets, module.instCount+block.Offset())
 			}
@@ -556,7 +570,7 @@ func topProc(node cps.NodeT) cps.NodeT {
 //----------------------------------------------------------------
 
 var showPhases util.ListFlagT
-var phaseNames = []string{"convert", "simplify", "escape", "preregister", "register"}
+var phaseNames = []string{"convert", "simplify", "escape", "preregister", "profile", "register"}
 var phaseFlags = map[string]string{}
 
 func init() {

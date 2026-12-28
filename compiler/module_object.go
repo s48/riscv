@@ -35,6 +35,14 @@ type moduleObjectT struct {
 	lines  []lineRunT
 	fixups []fixupT
 	labels []objectLabelT
+	// Where the conditionals' branches are in the code, the checksums of
+	// the procedures' blocks, the procedures' entry points, and the
+	// forwarders and the methods that they go to, for the profile map (see
+	// profile.go).
+	branchPlaces     []branchPlaceT
+	procChecksums    []procChecksumT
+	procEntries      []procEntryT
+	forwarderTargets []forwarderTargetT
 
 	procs []objectProcT // the procedures, or the library routines
 	vars  []objectVarT  // the package variables, in source order
@@ -188,6 +196,8 @@ func (module *moduleT) makeObject() *moduleObjectT {
 		initProc:     -1,
 
 		sharedForwarders: module.sharedForwarders,
+		procChecksums:    module.procChecksums,
+		procEntries:      module.procEntries,
 	}
 	object.code = make([]uint32, module.instCount)
 	for k, block := range module.codeBlocks {
@@ -198,6 +208,10 @@ func (module *moduleT) makeObject() *moduleObjectT {
 		object.labels = append(object.labels, objectLabelT{at, block.String()})
 		for _, insts := range block.Instructions {
 			for _, inst := range insts {
+				if inst.isBranch {
+					object.branchPlaces = append(object.branchPlaces,
+						branchPlaceT{id: block.Start.Id, branch: at, takenNext: inst.takenNext})
+				}
 				object.addInst(module, at, inst)
 				at++
 			}

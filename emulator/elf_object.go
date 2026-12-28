@@ -263,7 +263,8 @@ func WriteElfObject(object *ObjectT, filename string) error {
 }
 
 // Makes a CPU with the loadable segments of the executable ELF file
-// 'filename' in its memory, and its pc at the file's entry point.
+// 'filename' in its memory, and its pc at the file's entry point.  The
+// file's ProfileMapSection, if it has one, is kept for WriteProfile.
 func LoadElf(filename string) (*CpuT, error) {
 	file, err := elf.Open(filename)
 	if err != nil {
@@ -291,6 +292,13 @@ func LoadElf(filename string) (*CpuT, error) {
 		}
 		cpu.CopyToMemory(prog.Vaddr, data)
 		cpu.Segments = append(cpu.Segments, SegmentT{Address: prog.Vaddr, Size: prog.Memsz})
+	}
+	section := file.Section(ProfileMapSection)
+	if section != nil {
+		cpu.profileMap, err = section.Data()
+		if err != nil {
+			return nil, fmt.Errorf("reading the %s section of %s: %w", ProfileMapSection, filename, err)
+		}
 	}
 	return cpu, nil
 }

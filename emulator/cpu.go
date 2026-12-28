@@ -74,6 +74,11 @@ type CpuT struct {
 	Hooks map[uint64]func(cpu *CpuT)
 	// The number of instructions executed.
 	Retired uint64
+	// The counts of a profiled run, or nil if the run is not profiled
+	// (see StartProfiling), and the executable's ProfileMapSection, which
+	// WriteProfile copies into the profile.
+	profile    *profileT
+	profileMap []byte
 }
 
 // A range of memory that a program was loaded into.
@@ -232,7 +237,11 @@ func (cpu *CpuT) execute() {
 		}
 		cpu.Pc += 4
 	case 0x63:
-		cpu.Pc += uint64(cpu.executeBranch(inst))
+		offset, taken := cpu.executeBranch(inst)
+		if cpu.profile != nil {
+			cpu.countBranch(taken)
+		}
+		cpu.Pc += uint64(offset)
 	case 0x67:
 		// jump and link reg
 		// I format
@@ -240,6 +249,9 @@ func (cpu *CpuT) execute() {
 		imm := signExtend(uint64(inst>>20), 12)
 		cpu.setRd(inst, cpu.Pc+4)
 		cpu.Pc = (rs1 + uint64(imm)) & ^uint64(1)
+		if cpu.profile != nil {
+			cpu.countCall(inst)
+		}
 	case 0x6F:
 		// jump and link
 		// J format
@@ -253,6 +265,9 @@ func (cpu *CpuT) execute() {
 				((inst >> 11) & 0x100000)
 		offset := uint64(signExtend(uint64(imm), 21))
 		cpu.Pc += offset & ^uint64(1)
+		if cpu.profile != nil {
+			cpu.countCall(inst)
+		}
 	case 0x73:
 		funct3 := (inst >> 12) & 0x7
 		if funct3 == 0 {
@@ -578,7 +593,9 @@ func (cpu *CpuT) executeArithmeticImm64(inst uint32) {
 	cpu.setRd(inst, result)
 }
 
-func (cpu *CpuT) executeBranch(inst uint32) int64 {
+// Returns the offset from the branch to the next instruction, and
+// whether the branch is taken.
+func (cpu *CpuT) executeBranch(inst uint32) (int64, bool) {
 	// B format
 	// imm7:7 rs2:5 rs1:5 funct3:3 imm:5 op:7
 	// The immediate bits are a bit scrambled.
@@ -613,9 +630,9 @@ func (cpu *CpuT) executeBranch(inst uint32) int64 {
 			((inst>>7)&0x1E)|
 				((inst>>20)&0x7E0)|
 				((inst<<4)&0x800)|
-				((inst>>19)&0x1000)), 13)
+				((inst>>19)&0x1000)), 13), true
 	} else {
-		return 4
+		return 4, false
 	}
 }
 
