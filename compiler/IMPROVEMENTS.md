@@ -156,33 +156,55 @@ instructions per multiply-accumulate, against g++'s 13.7, 11.7 and
   once per output, and each division is checked for zero, even with
   `-runtimechecks=false`. This is outside the inner loops, so it
   costs little here.
-- **Branch probabilities from runs.** Run programs in the emulator to
-  get real branch probabilities, and use those instead of heuristics
-  like the bypass links.
-  - The bypass links are in transform's `regs/reg_loop.go`
-    (`markBypasses`, 2026-12-27). The register allocator merges
-    shorter paths first. A rotated loop's guard has a block that skips
-    the loop when it would run zero times. That block gave the values
-    that are live across the loop, but not used in it, a short path
-    around the outer loop, so they took the registers there from the
-    values that the loop uses. The heuristic assumes that a block
-    which skips a loop is rarely run. Its links count as longer than
-    any path, so their paths are merged last.
-  - Counts of how often each branch goes each way could replace this,
-    and could also order the allocator's searches by how often their
-    links run rather than by loop depth and length.
-- **Block layout.** Blocks are placed in the order that
-  `cps.FindLoopBlocks` gives them, changed only by the assembler's
-  `rotateLoops` (transform's `backend/assemble.go`). This is to be done
-  once there is profiling data from the emulator (see "Branch
-  probabilities from runs"), as a good layout depends on which way
-  each branch usually goes.
-  - Seen in `pointwiseConvolution` (2026-12-27), whose call is 776,212
-    instructions, unchecked, against g++'s 769,128. That is about 3.5
-    per output, of which there are 2,048. Its innermost loop is 2
-    instructions shorter per output than g++'s, and inlining
-    `MultiplyByQuantizedMultiplier` saves about 11, as g++ calls it.
-    But each output does 8 `j` instructions to g++'s 1:
+- **Branch probabilities from runs.** Done for block layout and
+  register allocation (2026-12-28). A build with `-writeprofile` has
+  the emulator count how often each branch and call runs. A rebuild of
+  the same sources with `-profile` gets from those counts how often
+  each block ran, just before register allocation.
+  - The register allocator orders its searches by the smallest count
+    of a path's links, compared by powers of two, and then by length.
+    It weights register preferences by how often each move would run.
+    This replaced the bypass links (`markBypasses`), which made the
+    paths through a block that skips a loop merge last. A block that
+    skips a loop that is always entered runs 0 times, so its paths now
+    come last because of their counts.
+  - Without a profile, each block's count is estimated as 10 raised to
+    one more than its loop depth. A conditional's arm that skips a
+    loop, when another arm enters it, is divided by 10, as loops are
+    assumed to be entered nine times out of ten. Without that,
+    `depthwiseConvolution` was 42,561 instructions slower than with
+    the bypass links.
+  - Powers of two put close counts that fall on either side of one in
+    different classes. In `DepthwiseConvPerChannel` the edge back to a
+    loop's header ran 3,840 times and the loop's body 4,096, so the
+    values carried around the loop ranked below those used within an
+    iteration. That costs 16,175 instructions more than ordering by
+    loop depth did.
+    Moving the boundaries, or ordering by count divided by length,
+    fixed that but made other benchmarks slower by about as much.
+  - Passes before register allocation, such as inlining, unrolling and
+    loop-invariant code motion, don't use counts yet. They could mark
+    the node tree so that counts can be connected back to them.
+- **Block layout.** With a profile, blocks are ordered by their
+  counts (transform's `backend/block_order.go`, 2026-12-28). Blocks are
+  joined into chains, taking the edges in order of how many jumps and
+  branches each would save by falling through, and the chains are
+  placed with the most often run first. Loops come out rotated without
+  a separate step. Over all the tests, 1.9% fewer instructions run
+  with a profile than without one. Without a profile, blocks are still placed in the
+  order that `cps.FindLoopBlocks` gives them, changed only by the
+  assembler's `rotateLoops` (`backend/assemble.go`).
+  - Layout counts the jumps and branches executed, which is what the
+    emulator measures. It doesn't try to make each conditional's usual
+    case fall through, which real hardware would reward (see "Wait for
+    timing").
+  - Seen without a profile in `pointwiseConvolution` (2026-12-27),
+    whose call is 776,212 instructions, unchecked, against g++'s
+    769,128. That is about 3.5 per output, of which there are 2,048.
+    Its innermost loop is 2 instructions shorter per output than
+    g++'s, and inlining `MultiplyByQuantizedMultiplier` saves about
+    11, as g++ calls it. But each output does 8 `j` instructions to
+    g++'s 1:
     - The block that adds the bias is out of line, so the usual case,
       with a bias, branches to it and jumps back.
     - The arm of each loop's guard that enters the loop jumps to the
@@ -204,15 +226,15 @@ instructions per multiply-accumulate, against g++'s 13.7, 11.7 and
     63, which costs 6 instructions (`sltiu`, `neg`, `and`, and
     `sltiu`, `addi`, `or`) that C++, where such shifts are undefined,
     doesn't need.
+  - With a profile (2026-12-28), `pointwiseConvolution`'s call,
+    unchecked, does 1.04 `j` instructions per output instead of 8.07.
+    It is 768,491 instructions, against 776,181 without a profile and
+    g++'s 769,128.
   - Leaving out the assembler's `rotateLoops` made all the nn
     benchmarks slower except `depthwiseConvolution` (`fullyConnected`
     went from 149,539 to 165,730), and leaving a header in place when
     the block that jumps back to it ends with a branch changed none of
-    them. A layout pass would replace `rotateLoops`: it would put each
-    block next to the successor that it most often goes to, keep a
-    loop's blocks together with the test at the bottom, branching back
-    to the body, and reverse branches so that the usual case falls
-    through.
+    them. Without a profile, `rotateLoops` is still all there is.
 
 ## Simplification
 
