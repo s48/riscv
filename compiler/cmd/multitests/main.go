@@ -59,3 +59,17 @@ func importedInit() int {
 	print(initlib.Order)
 	return 0
 }
+
+var crossRead = [2]int{1, 2}
+var crossWritten = [2]int{1, 2}
+
+// Package variables whose addresses are passed to another package's
+// procedures, one that only reads the data, so that crossRead is
+// constant, and one that writes it.
+func crossConstants(n int) int {
+	print(lib.ReadDeep(&crossRead, n))
+	print(crossRead[1])
+	lib.WriteDeep(&crossWritten, n)
+	print(crossWritten[0])
+	return 0
+}

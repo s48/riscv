@@ -250,6 +250,11 @@ var tests = []*testT{
 
 	// licm.go
 	{"hoistedReads", []uint64{10, 0}, []uint64{120, 75, 10, 0, 90}, 0},
+
+	// constants.go
+	{"constReads", nil, []uint64{11, 0, uint64(-3 & 0xFFFFFFFFFFFFFFFF), 4, uint64(-2 & 0xFFFFFFFFFFFFFFFF), uint64(-70000 & 0xFFFFFFFFFFFFFFFF), 9, 0, 1}, 32},
+	{"constTableUses", []uint64{3}, []uint64{2400, 100, 21, 10, 20, 40}, 0},
+	{"constChanged", []uint64{5}, []uint64{5, 5, 6, 5, 5, 5, 1, 5, 5, 6, 5, 7, 5}, 0},
 }
 
 // Tests in vartests/vars.go of package variables, which are in their own
@@ -270,6 +275,7 @@ var multiTests = []*testT{
 	{"crossCalls", []uint64{5}, []uint64{10, 10, 21, 22, 9, 6, 9, 6, 385}, 0},
 	{"importedInit", nil, []uint64{8, 9, 123}, 0},
 	{"crossForwarders", []uint64{5}, []uint64{5, 5, 6, 7, 290}, 0},
+	{"crossConstants", []uint64{3}, []uint64{7, 2, 6}, 0},
 }
 
 // The benchmarks in ../../nn of kernels for neural networks.  Each one
@@ -312,6 +318,7 @@ var trapTests = []*testT{
 	{"shiftNegative", []uint64{3, uint64(-1 & 0xFFFFFFFFFFFFFFFF)}, []uint64{3}, 0},
 	{"indexTooBig", []uint64{4}, []uint64{1}, 0},
 	{"indexNegative", []uint64{uint64(-1 & 0xFFFFFFFFFFFFFFFF)}, []uint64{1}, 0},
+	{"indexInlined", []uint64{3}, []uint64{3}, 0},
 	{"heapOverflow", []uint64{1}, []uint64{1}, 0},
 	{"sliceIndexTooBig", []uint64{3}, []uint64{1}, 0},
 	{"sliceHighTooBig", []uint64{3}, []uint64{2}, 0},
@@ -329,6 +336,7 @@ var checkedTraps = []string{
 	"shiftNegative",
 	"indexTooBig",
 	"indexNegative",
+	"indexInlined",
 	"sliceIndexTooBig",
 	"sliceHighTooBig",
 	"sliceLowAfterHigh",

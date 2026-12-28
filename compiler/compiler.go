@@ -59,6 +59,9 @@ type moduleT struct {
 	// The templates of the procedures that later packages may inline
 	// (see inlineSmallProcs).
 	templates map[*cps.VariableT][]cps.NodeTemplateT
+	// The package variables whose values never change, and their values,
+	// as they are in the data section (see constant_vars.go).
+	constantVars map[*cps.VariableT][]byte
 	// The package's initialization procedure, if it needs one, and its
 	// height in the import graph, which orders the packages' initialization
 	// (see addInitArray).
@@ -93,6 +96,7 @@ func makeModule(compiled compiledModulesT) *moduleT {
 		procOffsets:  map[*cps.CallNodeT]int{},
 		entryBlocks:  util.NewSet[int](),
 		templates:    map[*cps.VariableT][]cps.NodeTemplateT{},
+		constantVars: map[*cps.VariableT][]byte{},
 	}
 }
 
@@ -240,6 +244,12 @@ func (module *moduleT) convert(sourceDir string, entryPointName string) {
 		}
 	}
 
+	// Before inlining, so that a procedure's size doesn't include reads of
+	// constants, and again after it, for the reads through parameters
+	// that inlining makes known.
+	module.findConstantVars(procs)
+	module.foldConstantReads(procs)
+
 	// The methods that the forwarders call are kept, as the forwarders'
 	// code calls them by their symbols.
 	keep := []*cps.VariableT{entryVar, initVar}
@@ -249,6 +259,7 @@ func (module *moduleT) convert(sourceDir string, entryPointName string) {
 		}
 	}
 	module.procs = module.inlinePackageProcs(procs, keep)
+	module.foldConstantReads(module.procs)
 	for _, proc := range module.procs {
 		if cps.RotateLoops(proc.Val) {
 			front.SimplifyTopLevel(proc.Val)
@@ -500,7 +511,8 @@ func (module *moduleT) inlineSmallProcs(
 // were compiled earlier on their variables: how to copy the ones that
 // have templates, for inlining (see procCallPrimopT.Simplify), and where
 // their parameters' values go, for the escape analysis (see
-// backend.FindEscapes).  The 'init' functions are left out, as the source
+// backend.FindEscapes), and which of them point to data that is only
+// read (see cps.FindReadOnly).  The 'init' functions are left out, as the source
 // can't refer to them.
 func (module *moduleT) bindImports(bindings front.BindingsT) {
 	for _, vart := range bindings {
@@ -514,6 +526,7 @@ func (module *moduleT) bindImports(bindings front.BindingsT) {
 			continue
 		}
 		vart.Flags[backend.ParamLeaksFlag] = proc.paramLeaks
+		vart.Flags[cps.ReadOnlyParamsFlag] = proc.readOnlyParams
 		if proc.template != nil {
 			binding.CopyProc = func() *cps.CallNodeT {
 				return cps.PrintTemplate(proc.template, module.packageVariable, module.fileSet)
@@ -570,7 +583,7 @@ func topProc(node cps.NodeT) cps.NodeT {
 //----------------------------------------------------------------
 
 var showPhases util.ListFlagT
-var phaseNames = []string{"convert", "simplify", "escape", "preregister", "profile", "register"}
+var phaseNames = []string{"convert", "simplify", "constants", "escape", "preregister", "profile", "register"}
 var phaseFlags = map[string]string{}
 
 func init() {

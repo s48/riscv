@@ -82,3 +82,22 @@ func (c *CounterT) Weigh(a int, b int, d int, e int, f int, g int, h int, i int,
 func ApplyWeigh(f func(*CounterT, int, int, int, int, int, int, int, int, int) int, c *CounterT) int {
 	return f(c, 1, 2, 3, 4, 5, 6, 7, 8, 9)
 }
+
+// These call themselves, so that they aren't inlined.
+
+// Reads p's data, and passes p only to itself.
+func ReadDeep(p *[2]int, n int) int {
+	if n == 0 {
+		return p[0]
+	}
+	return ReadDeep(p, n-1) + p[1]
+}
+
+// Writes p's data.
+func WriteDeep(p *[2]int, n int) {
+	if n == 0 {
+		p[0] = 6
+	} else {
+		WriteDeep(p, n-1)
+	}
+}

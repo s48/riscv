@@ -308,6 +308,27 @@ instructions per multiply-accumulate, against g++'s 13.7, 11.7 and
 
 ## Simplification
 
+- **Constant package variables** (done, 2026-12-28). A package
+  variable is constant if it isn't exported and nothing writes it, or
+  passes its address anywhere that it might be written
+  (`constant_vars.go`, and `FindReadOnly` in transform's
+  `cps/read_only.go`). Each package's object says which parameters'
+  data its procedures only read, so an address can be passed to
+  another package's procedure. Reads of integers and booleans at known
+  places in the constant variables become literals, before and after
+  inlining. In `keywordSpotting` all of the kernels' parameters,
+  shapes, multipliers and biases are found to be constant, but this
+  makes no difference yet, as they are read through the kernels'
+  parameters. This is the first part of specializing the kernels.
+- **Checked array indexes that are literals** (done, 2026-12-28).
+  `arrayIndex` with a literal index that is in range is now `dataIndex`,
+  which can't trap, so the loads of `shape[1]` and so on move out of the
+  loops with the checks too. With checks, a call of `convolution` went
+  from 6,410,218 instructions to 1,830,864, `pointwiseConvolution` from
+  4,169,972 to 1,077,466, `depthwiseConvolution` from 2,810,740 to
+  1,729,499, `averagePool` from 264,075 to 99,581, and
+  `keywordSpotting` from 169,668,108 to 56,017,254. An index can become
+  a literal that is out of range, by inlining, and it still traps.
 - **Inlining small procedures** (done, 2026-12-16). A package
   procedure that is small and not recursive is inlined where it is
   called, both in its own package and in packages that import it,

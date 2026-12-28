@@ -75,12 +75,14 @@ type moduleObjectT struct {
 
 // A procedure or library routine, whose code starts at 'offset', and,
 // for a procedure, where its parameters' values go (see
-// backend.FindEscapes).
+// backend.FindEscapes) and which of them point to data that is only read
+// (see cps.FindReadOnly).
 type objectProcT struct {
-	symbol     string
-	offset     int
-	global     bool
-	paramLeaks []backend.ParamLeaksT
+	symbol         string
+	offset         int
+	global         bool
+	paramLeaks     []backend.ParamLeaksT
+	readOnlyParams []bool
 	// The procedure's template, if later packages may inline it (see
 	// inlineSmallProcs), or nil.
 	template []cps.NodeTemplateT
@@ -220,12 +222,14 @@ func (module *moduleT) makeObject() *moduleObjectT {
 	object.procNames = map[string]int{}
 	for i, proc := range module.procs {
 		leaks, _ := proc.Var.Flags[backend.ParamLeaksFlag].([]backend.ParamLeaksT)
+		readOnly, _ := proc.Var.Flags[cps.ReadOnlyParamsFlag].([]bool)
 		object.procs = append(object.procs, objectProcT{
-			symbol:     procSymbol(module.packagePath, proc.Var, proc.Val),
-			offset:     module.procOffsets[proc.Val],
-			global:     true,
-			paramLeaks: leaks,
-			template:   module.templates[proc.Var],
+			symbol:         procSymbol(module.packagePath, proc.Var, proc.Val),
+			offset:         module.procOffsets[proc.Val],
+			global:         true,
+			paramLeaks:     leaks,
+			readOnlyParams: readOnly,
+			template:       module.templates[proc.Var],
 		})
 		if packageObject(proc.Var) != nil {
 			object.procNames[front.PackageBinding(proc.Var).Name] = i

@@ -517,6 +517,9 @@ func (primop *copyByteCountPrimopT) SideEffects(call *cps.CallNodeT) cps.Effects
 func (primop *copyByteCountPrimopT) InputKept(call *cps.CallNodeT, i int) bool {
 	return false
 }
+func (primop *copyByteCountPrimopT) InputWritten(call *cps.CallNodeT, i int) bool {
+	return i == 0
+}
 
 func (primop *copyByteCountPrimopT) AddEscapeEdges(graph *backend.EscapeGraphT, call *cps.CallNodeT) {
 	graph.ContentsEscape(call)
@@ -660,6 +663,9 @@ func (primop *moveByteCountPrimopT) SideEffects(call *cps.CallNodeT) cps.Effects
 }
 func (primop *moveByteCountPrimopT) InputKept(call *cps.CallNodeT, i int) bool {
 	return false
+}
+func (primop *moveByteCountPrimopT) InputWritten(call *cps.CallNodeT, i int) bool {
+	return i == 0
 }
 
 func (primop *moveByteCountPrimopT) AddEscapeEdges(graph *backend.EscapeGraphT, call *cps.CallNodeT) {

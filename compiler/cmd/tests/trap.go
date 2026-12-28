@@ -135,3 +135,18 @@ func panicTrap(n int) int {
 	print(n)
 	panic(errors.New("stop"))
 }
+
+func literalFour() int {
+	return 4
+}
+
+// An index that is only seen to be out of range once literalFour is
+// inlined, which must still trap.
+// n = 3 -> 3, then a trap
+func indexInlined(n int) int {
+	var a [4]int
+	a[3] = n
+	print(a[literalFour()-1])
+	print(a[literalFour()])
+	return 0
+}

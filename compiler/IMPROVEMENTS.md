@@ -141,10 +141,10 @@ instructions per multiply-accumulate, against g++'s 13.7, 11.7 and
     - Each moved read costs a test, outside the loop. Reads that every
       iteration does might still be better moved into a rotated
       loop's guard, which costs one test per entry into the loop.
-  - With run-time checks, `arrayIndex` always says it may trap, so
-    the address of `shape[1]`, and the load after it, can't move. Go rejects a
-    constant index that is out of range for an array, so `arrayIndex`
-    with a literal index can't trap.
+  - With run-time checks, `arrayIndex` always said it may trap, so
+    the address of `shape[1]`, and the load after it, couldn't move.
+    Done 2026-12-28 for literal indexes that are in range (see
+    `COMPLETED.md`).
 - **Induction variables with loop-invariant coefficients.** Once the
   dimensions are loaded outside the loop, the indexes are linear in
   the loop's index with coefficients that are variables, not
@@ -238,6 +238,35 @@ instructions per multiply-accumulate, against g++'s 13.7, 11.7 and
 
 ## Simplification
 
+- **Constant package variables.** Reads of integers and booleans at
+  known places in package variables that never change are replaced by
+  their values (done 2026-12-28; see `COMPLETED.md`). Still to do:
+  - The kernels read their parameters through pointers that their
+    callers pass, so nothing in them is folded until they are
+    specialized to those arguments.
+  - Exported variables are never constant, as another package could set
+    them, and neither are strings.
+  - A composite literal with a boolean in it isn't static data, only
+    ones whose elements are all integers are, so it is written when the
+    program starts and isn't constant (`staticLiteral` in the front
+    end).
+  - Reads at places that aren't known, such as `table[i]`, still count
+    as reading memory that could change, so they can't move out of a
+    loop that writes anything.
+  - A variable whose reads are all folded is still in the data.
+- **Simplifying again after each pass** (compile time; noted
+  2026-12-28, not measured). `foldConstantReads`, the inliner, loop
+  rotation, moving loop-invariant code and reducing induction variables
+  each call `front.SimplifyTopLevel` on the procedures that they
+  change, which is probably more than they need:
+  - It repeats the SSA conversion (`SimplifyCells`), which finds the
+    basic blocks, live variables and dominators whether or not there are
+    any cells, and almost certainly does nothing after the first time.
+    One case to check is inlining, which might make a cell convertible
+    that wasn't before, by removing the closure that it was used in.
+  - `SimplifyWithContext` walks the whole tree even if nothing has
+    changed. `SimplifyNext` visits only what was marked as changed.
+  - `CheckNode` is called after every step.
 - **Inlining small procedures** (done, 2026-12-16; see `COMPLETED.md`).
   A procedure is inlined if its size, the number of its calls, is at
   most 16, of which at most 2 may be procedure calls (transform's

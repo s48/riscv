@@ -56,10 +56,15 @@ func (primop *arrayIndexPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, r
 	return uses(intIn, intIn), uses(intOut)
 }
 
-// If AddRuntimeChecks is not set then the array's length is not needed,
-// and arrayIndex(array, index) is dataIndex(array, index).
+// If AddRuntimeChecks is not set, or the index is a literal that is in
+// range, then the index isn't checked, and arrayIndex(array, index) is
+// dataIndex(array, index), which can't trap and so can be moved out of
+// loops.
 func (primop *arrayIndexPrimopT) Simplify(call *cps.CallNodeT) {
-	if *AddRuntimeChecks {
+	index := call.Inputs[1]
+	isInRange := cps.IsLiteralNode(index) &&
+		0 <= valueAsInt(index) && valueAsInt(index) < nodeArrayType(call.Inputs[0]).length
+	if *AddRuntimeChecks && !isInRange {
 		cps.DefaultSimplify(call)
 		return
 	}
@@ -320,6 +325,9 @@ func (primop *copyAggregatePrimopT) SideEffects(call *cps.CallNodeT) cps.Effects
 }
 func (primop *copyAggregatePrimopT) InputKept(call *cps.CallNodeT, i int) bool {
 	return false
+}
+func (primop *copyAggregatePrimopT) InputWritten(call *cps.CallNodeT, i int) bool {
+	return i == 0
 }
 
 func (primop *copyAggregatePrimopT) AddEscapeEdges(graph *backend.EscapeGraphT, call *cps.CallNodeT) {
