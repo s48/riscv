@@ -59,7 +59,9 @@ import (
 // The proc, entry, and branch lines are for the module named on the
 // module line before them.
 
-var profileFile = flag.String("profile", "",
+// The profile to use, if any, as -profile gives it.  Its layout changes
+// the code's size.
+var ProfileFile = flag.String("profile", "",
 	"Attach the block counts in this profile, from a run of a build of the same sources, before register allocation.")
 
 // The checksum of the basic blocks of the procedure whose lambda has the

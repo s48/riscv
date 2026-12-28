@@ -500,8 +500,9 @@ func runTest(test *testT, panic bool) (result string) {
 			cpu.Registers[inputs[i]] = input
 		}
 	}
-	// The counts are for checked code.
-	if 0 < test.instructions && *compiler.AddRuntimeChecks && instCount != test.instructions {
+	// The counts are for checked code without a profile.
+	if 0 < test.instructions && *compiler.AddRuntimeChecks && *compiler.ProfileFile == "" &&
+		instCount != test.instructions {
 		return fmt.Sprintf("compiled to %d instructions instead of %d.", instCount, test.instructions)
 	}
 	profiling := *writeProfile != "" && *testCase != ""

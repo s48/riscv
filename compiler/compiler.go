@@ -117,8 +117,8 @@ func CompileModule(
 	// front end puts each package before those that it imports, so the
 	// main package comes first.
 	programProfile = nil
-	if *profileFile != "" {
-		programProfile = readProgramProfile(*profileFile)
+	if *ProfileFile != "" {
+		programProfile = readProgramProfile(*ProfileFile)
 	}
 	frontEnd := makeFrontEnd()
 	frontEnd.LoadPackage(sourceDir)
