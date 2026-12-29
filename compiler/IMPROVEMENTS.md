@@ -339,8 +339,30 @@ C++.
   - A literal that a loop uses in a register is loaded each time around,
     where a parameter stays in a register. This is why the lengths that
     indexes are checked against aren't built in.
-  - The loops' limits are now literals, so the short ones could be
-    unrolled. That is worth 16% to g++ in `keywordSpotting`.
+- **Unrolling loops** (loops done a small, known number of times are
+  replaced by copies, 2026-12-29; see `COMPLETED.md`). Still to do:
+  - Unrolling by a factor, for loops that are done too many times to be
+    replaced. The loop where the 1x1 convolutions in `keywordSpotting`
+    spend their time is done 64 times, and 3 of its 8 instructions are
+    for the loop itself.
+    The copies in the unrolled loop shouldn't each test the counter,
+    which matters most on pipelined processors, where every branch can
+    cost more than its one instruction. Instead the unrolled loop tests
+    once that there are enough trips left for all of its copies, and a
+    second copy of the original loop does the leftovers. The second loop
+    isn't needed when the number of trips is known and is a multiple of
+    the factor, as with the 64 here.
+  - Rotating loops that have a `break` or a `return`. What follows such a
+    loop is in a lambda that is bound in the loop's header, and
+    `RotateLoops` leaves loops with lambdas in their headers as they are.
+    The unroller moves these lambdas to before the loop (`moveLambdas`),
+    which could be done for all loops.
+  - Only the size of the copies is limited, and not how much a procedure
+    grows in all or how often it runs.
+  - A frame whose spill slots go past 2047 bytes makes the compiler panic
+    ("sFormat imm12 out of range"), as the saved registers are stored
+    after them with offsets from `sp`. Seen only in a prototype with a
+    limit of 2000 calls.
 - **Simplifying again after each pass** (compile time; noted and
   measured 2026-12-28). `foldConstantReads`, the inliner,
   `specializeCalls`, loop rotation, moving loop-invariant code and

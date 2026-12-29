@@ -347,6 +347,24 @@ instructions per multiply-accumulate, against g++'s 13.7, 11.7 and
   program's code grew from 16,832 bytes to 17,488. The ten layers of
   `anomalyDetection` share one copy, whose main gain is not adding a
   weights' offset of zero.
+- **Unrolling loops** (done, 2026-12-29). A loop whose counter starts at
+  a literal, changes by a literal, and is compared with a literal is
+  replaced by a copy for each time that it is done (transform's
+  `cps/unroll.go`), before loops are rotated. The literals often come
+  from specializing. A loop done at most once is always replaced. Any
+  other is replaced if it has no loops in it and the copies have at most
+  300 calls in all, which allows both loops of a 3x3 filter. What follows
+  a loop is moved out of it first, so that the copies share it. A
+  prototype that didn't do this for loops with a `return` in them made
+  the TLS client 312,376 bytes, almost all of the growth in
+  `processHandshakeMsg`.
+  - `keywordSpotting` went from 35.94 to 29.28 million instructions
+    unchecked, and from 45.88 to 40.43 checked. Loops that are done at
+    most once are about 3.1 million of the unchecked gain. For g++ -O3 in
+    one file with the model it is 29.6 million without unrolling and 24.9
+    with it. `anomalyDetection` didn't change, as its loops are long.
+  - The TLS client's code grew from 142,172 bytes to 151,900, and
+    compiling it takes about 6% longer (3.6 seconds to 3.9).
 - **Checked array indexes that are literals** (done, 2026-12-28).
   `arrayIndex` with a literal index that is in range is now `dataIndex`,
   which can't trap, so the loads of `shape[1]` and so on move out of the

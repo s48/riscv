@@ -271,6 +271,9 @@ func (module *moduleT) convert(sourceDir string, entryPointName string) {
 	module.findSpecializable(entryPointName == "")
 	module.specializeCalls()
 	for _, proc := range module.procs {
+		for cps.UnrollLoop(proc.Val) {
+			front.SimplifyTopLevel(proc.Val)
+		}
 		if cps.RotateLoops(proc.Val) {
 			front.SimplifyTopLevel(proc.Val)
 		}

@@ -66,12 +66,12 @@ results natively.
 
 | Instructions per call | `fullyConnected` (256 inputs, 64 outputs) | `anomalyDetection` (one inference) |
 |---|---|---|
-| Go, this compiler, unchecked | 149,538 | 2,168,362 |
+| Go, this compiler, unchecked | 149,538 | 2,168,222 |
 | C++, g++ 16.1 -O2 | 149,821 | 2,438,114 |
 | C++, clang++ 14 -O2 | 166,511 | 2,709,529 |
-| Go, this compiler, checked | 215,530 | 3,238,740 |
+| Go, this compiler, checked | 215,530 | 3,238,570 |
 
-(C++ 2026-12-26, Go 2026-12-28; `compiler/COMPLETED.md` and `compiler/IMPROVEMENTS.md` say
+(C++ 2026-12-26, Go 2026-12-29; `compiler/COMPLETED.md` and `compiler/IMPROVEMENTS.md` say
 where the difference is.)
 
 The convolutions are `convolution`, a 3x3 convolution of a 10x10 image
@@ -96,12 +96,12 @@ of the one in MLPerf Tiny's keyword-spotting model, and `softmax` is of
 
 | Instructions per call | `averagePool` | `softmax` |
 |---|---|---|
-| Go, this compiler, unchecked | 91,065 | 104,048 |
+| Go, this compiler, unchecked | 91,065 | 103,760 |
 | C++, g++ 16.1 -O2 | 66,449 | 74,702 |
 | C++, clang++ 14 -O2 | 106,370 | 90,761 |
-| Go, this compiler, checked | 99,581 | 110,009 |
+| Go, this compiler, checked | 99,581 | 109,689 |
 
-(2026-12-28.)
+(C++ 2026-12-28, Go 2026-12-29.)
 
 `keywordSpotting` is one inference with `kws01`, whose C++ version is
 `kws` in `c/bin`. `keywordSpottingLayers` runs only the first layers,
@@ -111,24 +111,26 @@ the difference between the costs of two numbers of layers.
 
 | Instructions per call | Go, unchecked | g++ | clang++ | Go, checked |
 |---|---|---|---|---|
-| 1: 10x4 convolution, 1 channel into 64 | 8,902,393 | 12,085,150 | 11,237,665 | 9,524,304 |
-| 2: 3x3 depthwise convolution | 2,021,422 | 3,029,863 | 2,616,285 | 2,252,241 |
-| 3: 1x1 convolution | 4,717,911 | 5,049,156 | 5,678,090 | 6,814,125 |
-| 4-9: 2 and 3, three more times | 20,217,062 | 24,236,776 | 24,883,476 | 27,198,156 |
-| 10: average pooling | 70,666 | 66,553 | 106,426 | 83,543 |
-| 11: fully connected | 6,589 | 7,477 | 8,305 | 9,687 |
-| 12: softmax | 2,029 | 1,631 | 2,059 | 2,140 |
-| `keywordSpotting` | 35,938,072 | 44,476,606 | 44,532,306 | 45,884,196 |
+| 1: 10x4 convolution, 1 channel into 64 | 5,475,875 | 12,085,150 | 11,237,665 | 6,336,529 |
+| 2: 3x3 depthwise convolution | 1,388,910 | 3,029,863 | 2,616,285 | 1,886,410 |
+| 3: 1x1 convolution | 4,542,266 | 5,049,156 | 5,678,090 | 6,614,310 |
+| 4-9: 2 and 3, three more times | 17,792,591 | 24,236,776 | 24,883,476 | 25,501,218 |
+| 10: average pooling | 67,358 | 66,553 | 106,426 | 80,237 |
+| 11: fully connected | 6,564 | 7,477 | 8,305 | 10,450 |
+| 12: softmax | 1,966 | 1,631 | 2,059 | 2,085 |
+| `keywordSpotting` | 29,275,493 | 44,476,606 | 44,532,306 | 40,431,190 |
 
 The Go compiler makes copies of the kernels with the model's parameters
-and shapes built in (see `compiler/specialize.go`). The C++ compilers
+and shapes built in (see `compiler/specialize.go`), and then unrolls the
+loops that are done only a few times. The C++ compilers
 can't, as the kernels are compiled separately from the model, as they are
 in TensorFlow Lite Micro. In one file with the model, g++ -O3 does the
 same and also unrolls loops: 24.9 million instructions, or 29.6 million
 without the unrolling.
 
 The two buffers for the layers' outputs are 16,000 bytes in all, and the
-convolutions and depthwise convolutions need all of it. (2026-12-28.)
+convolutions and depthwise convolutions need all of it. (C++ 2026-12-28,
+Go 2026-12-29.)
 
 ## Converting a model
 
