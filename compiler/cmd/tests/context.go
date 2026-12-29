@@ -8,7 +8,9 @@ import "errors"
 // Tests of the context-dependent simplification in transform's
 // cps/context.go, which removes conditionals whose tests are decided by
 // the conditionals they are inside of.  The instruction counts check
-// that the inner tests were removed.
+// that the inner tests were removed.  The last two are of removing
+// conditionals whose arms are identical (see simplifyArms in
+// transform's cps/simplify.go).
 
 // Each inner test repeats an outer one, possibly with its inputs
 // swapped or its result negated.
@@ -149,4 +151,100 @@ func repeatedErrorNil(x int) int {
 		}
 	}
 	return 0
+}
+
+// The arms of each conditional do the same thing with variables of their
+// own, so the simplifier removes the conditional.  The instruction count
+// checks that it did.
+func identicalArms(n int, m int) int {
+	if n < m {
+		product := n * m
+		print(product - n)
+	} else {
+		other := n * m
+		print(other - n)
+	}
+	if n == 7 {
+		if m < 4 {
+			print(m)
+			return 0
+		}
+		print(n + m)
+		return 0
+	}
+	if m < 4 {
+		print(m)
+		return 0
+	}
+	print(n + m)
+	return 0
+}
+
+// The arms of each conditional differ in one way, so none is removed.
+// The tests are all false, so keeping only the first arm would print the
+// wrong value.
+func differentArms(n int, m int) int {
+	// A literal.
+	if n < 0 {
+		print(n*m + 1)
+	} else {
+		print(n*m + 2)
+	}
+	// The primop.
+	if n < 1 {
+		print(n * m)
+	} else {
+		print(n + m)
+	}
+	// A variable that is bound before the conditional.
+	if n < 2 {
+		print(n * n)
+	} else {
+		print(n * m)
+	}
+	// Which of the arm's own variables is used where.
+	if n < 3 {
+		product := n * m
+		sum := n + m
+		print(product)
+		print(sum)
+		print(product - sum)
+	} else {
+		product := n * m
+		sum := n + m
+		print(product)
+		print(sum)
+		print(sum - product)
+	}
+	// The type of an output.
+	if n < 4 {
+		print(int32(n - m))
+	} else {
+		print(uint32(n - m))
+	}
+	// The second arm of a conditional in the arm.  The inner arms return,
+	// as there would be a lambda for them both to jump to otherwise, and
+	// the comparison doesn't look in lambdas.
+	print(differentInnerArm(n, m))
+	// What the arm does last.
+	if n < 5 {
+		print(n)
+	} else {
+		print(n)
+		print(m)
+	}
+	return 0
+}
+
+func differentInnerArm(n int, m int) int {
+	if n < 5 {
+		if m < 6 {
+			return n - m
+		}
+		return n + m
+	}
+	if m < 6 {
+		return n - m
+	}
+	return n * m
 }

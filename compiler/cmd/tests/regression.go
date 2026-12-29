@@ -1691,3 +1691,31 @@ func aggregateEquality(n int) int {
 	}
 	return 0
 }
+
+var emptyArmsCount int
+
+// Both arms of each conditional leave 'total' as it was.  When they
+// weren't removed by the simplifier they were empty and went to the same
+// place, which came next, and the back end made the branch go to the
+// start of the procedure when the test was false.  This counts how many
+// times the procedure starts.  The tests are both true once it has
+// started 34 times, so that it stops.
+func emptyArms(n int) int {
+	emptyArmsCount += 1
+	total := emptyArmsCount * n
+	zero := 0
+	if 100 < total {
+		total -= n * zero
+	} else {
+		total += n * zero
+	}
+	print(total)
+	if total == 102 {
+		total -= n * zero
+	} else {
+		total += n * zero
+	}
+	print(total + 1)
+	print(emptyArmsCount)
+	return 0
+}

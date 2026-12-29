@@ -828,9 +828,14 @@ func branchReaches(offset int, target int) bool {
 	}
 }
 
-// One instruction if one arm falls through and the branch reaches the
-// other, and one more for each arm that needs a jal to reach it.
+// None if both arms fall through, which they do if they are empty and
+// both jump to the block that comes next.  Otherwise, one instruction if
+// one arm falls through and the branch reaches the other, and one more
+// for each arm that needs a jal to reach it.
 func branchJumpSize(call *cps.CallNodeT, offset int, offsets []int) int {
+	if offsets[0] == 0 && offsets[1] == 0 {
+		return 0
+	}
 	if offsets[0] == 0 || offsets[1] == 0 {
 		// One arm is a fall through.
 		target := offsets[0]
@@ -889,14 +894,15 @@ func branchInput(node cps.NodeT) any {
 // Branches to the first of 'offsets' if the comparison of x and y that
 // imm3Forward selects is true, and to the second if it is not.  An
 // offset of 0 is the next instruction, which needs no branch or jump.
+// If both are 0 there is no code.
 // imm3Reverse is the opposite comparison.  jumpSize, from
 // branchJumpSize, says whether a target is too far for a branch, in
 // which case a branch with the opposite comparison skips over a jal to
 // it.
 //
-// The first instruction is always the branch, which is marked with the
-// index of the next call that is reached when it is taken, for the
-// profile map (see addProfileMap).  That is the first next call when the
+// If there is code, its first instruction is the branch, which is marked
+// with the index of the next call that is reached when it is taken, for
+// the profile map (see addProfileMap).  That is the first next call when the
 // branch makes the imm3Forward comparison, either to it or over a jal to
 // the second, and the second when it makes the imm3Reverse one.
 func branch(
@@ -909,6 +915,9 @@ func branch(
 	imm3Forward uint32,
 	imm3Reverse uint32,
 ) {
+	if offsets[0] == 0 && offsets[1] == 0 {
+		return
+	}
 	// A jal at instruction 'at' to 'target'.
 	jump := func(at int, target int) {
 		insts.jFormat((target-at)*4, r0, 0x6f)

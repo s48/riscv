@@ -147,6 +147,8 @@ var tests = []*testT{
 	{"knownLiteralUnsigned", []uint64{1 << 63}, []uint64{2}, 13},
 	{"repeatedNil", []uint64{0, 0, 0}, []uint64{2}, 11},
 	{"repeatedErrorNil", []uint64{5}, []uint64{2}, 31},
+	{"identicalArms", []uint64{9, 20}, []uint64{171, 29}, 19},
+	{"differentArms", []uint64{9, 20}, []uint64{182, 29, 180, 180, 29, uint64(-151 & 0xFFFFFFFFFFFFFFFF), 4294967285, 180, 9, 20}, 0},
 
 	// regression.go: bugs that have been fixed.
 	{"negVar", []uint64{3}, []uint64{7}, 0},
@@ -183,6 +185,7 @@ var tests = []*testT{
 	{"arrayNarrowConstStore", []uint64{5}, []uint64{uint64(-3 & 0xFFFFFFFFFFFFFFFF)}, 0},
 	{"structValues", []uint64{5}, []uint64{7}, 0},
 	{"aggregateEquality", []uint64{5}, []uint64{1, 2, 1, 0, 1, 0, 0, 1, 1, 2, 11}, 0},
+	{"emptyArms", []uint64{3}, []uint64{3, 4, 1}, 0},
 	{"structFields", []uint64{5}, []uint64{114, 28, 5, 56, 111}, 0},
 	{"structLiterals", []uint64{5}, []uint64{12, 6, 9, 9, 9, 4, 18}, 0},
 	{"keyedLiterals", []uint64{5}, []uint64{12, 18, 15, 15}, 0},
