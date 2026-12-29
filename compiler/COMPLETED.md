@@ -317,9 +317,36 @@ instructions per multiply-accumulate, against g++'s 13.7, 11.7 and
   another package's procedure. Reads of integers and booleans at known
   places in the constant variables become literals, before and after
   inlining. In `keywordSpotting` all of the kernels' parameters,
-  shapes, multipliers and biases are found to be constant, but this
-  makes no difference yet, as they are read through the kernels'
-  parameters. This is the first part of specializing the kernels.
+  shapes, multipliers and biases are found to be constant. This makes no
+  difference by itself, as they are read through the kernels'
+  parameters, but specializing uses it.
+- **Specializing procedures** (done, 2026-12-28). A call that passes
+  literals, or pointers to constant package variables, to a procedure
+  that is too large to inline now calls a copy of the procedure with the
+  values built in (`specialize.go`). The values built in are those that
+  the callee uses in a loop. They and the callee's template are kept in
+  its package's object, and the copies belong to the calling package.
+  Calls with the same values share a copy. A package has at most four
+  copies of a procedure, and if its calls need more, one has the values
+  that they agree on. A copy is kept only if its loops have fewer calls
+  than the original's. Without that the TLS client got 26 copies, most
+  of them for the length of a slice, which made its code 13% larger
+  (136,912 bytes to 154,936) with no measurable gain; with it there are 4
+  and the code is 142,172 bytes. `-show specialize` prints the values
+  built in, the sizes of the loops, and whether the copy was kept.
+
+  | Instructions per call | Before | After |
+  |---|---|---|
+  | `keywordSpotting`, unchecked | 44,546,259 | 35,938,035 |
+  | `keywordSpotting`, checked | 56,017,254 | 45,884,147 |
+  | `anomalyDetection`, unchecked | 2,431,225 | 2,168,362 |
+  | `anomalyDetection`, checked | 3,499,887 | 3,238,740 |
+
+  Kernels specialized by hand gave 36.0 and 45.9 million for
+  `keywordSpotting`. Its nine convolutions use three copies, and the
+  program's code grew from 16,832 bytes to 17,488. The ten layers of
+  `anomalyDetection` share one copy, whose main gain is not adding a
+  weights' offset of zero.
 - **Checked array indexes that are literals** (done, 2026-12-28).
   `arrayIndex` with a literal index that is in range is now `dataIndex`,
   which can't trap, so the loads of `shape[1]` and so on move out of the

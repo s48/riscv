@@ -255,6 +255,17 @@ var tests = []*testT{
 	{"constReads", nil, []uint64{11, 0, uint64(-3 & 0xFFFFFFFFFFFFFFFF), 4, uint64(-2 & 0xFFFFFFFFFFFFFFFF), uint64(-70000 & 0xFFFFFFFFFFFFFFFF), 9, 0, 1}, 32},
 	{"constTableUses", []uint64{3}, []uint64{2400, 100, 21, 10, 20, 40}, 0},
 	{"constChanged", []uint64{5}, []uint64{5, 5, 6, 5, 5, 5, 1, 5, 5, 6, 5, 7, 5}, 0},
+
+	// specialize.go
+	{"specialShared", []uint64{3}, []uint64{2686, 2686, 2686, 3240}, 0},
+	{"specialMany", []uint64{3}, []uint64{9773, 16987, 22257, 26555, 31825}, 0},
+	{"specialNoneShared", []uint64{3}, []uint64{94, 284, 1756, 7263, 26555}, 0},
+	{"specialRecursive", []uint64{3}, []uint64{185, 15}, 0},
+	{"specialMethod", []uint64{3}, []uint64{uint64(-1048472 & 0xFFFFFFFFFFFFFFFF), uint64(-458558 & 0xFFFFFFFFFFFFFFFF), uint64(-458558 & 0xFFFFFFFFFFFFFFFF), 488, uint64(-1048472 & 0xFFFFFFFFFFFFFFFF)}, 0},
+	{"specialValue", []uint64{3}, []uint64{2686, 9773}, 0},
+	{"specialNested", []uint64{3}, []uint64{19149760, uint64(-12 & 0xFFFFFFFFFFFFFFFF), uint64(-122 & 0xFFFFFFFFFFFFFFFF)}, 0},
+	{"specialSize", []uint64{5}, []uint64{11, 16}, 33},
+	{"specialUseless", []uint64{3}, []uint64{3, 44}, 93},
 }
 
 // Tests in vartests/vars.go of package variables, which are in their own
@@ -276,6 +287,7 @@ var multiTests = []*testT{
 	{"importedInit", nil, []uint64{8, 9, 123}, 0},
 	{"crossForwarders", []uint64{5}, []uint64{5, 5, 6, 7, 290}, 0},
 	{"crossConstants", []uint64{3}, []uint64{7, 2, 6}, 0},
+	{"crossSpecialized", []uint64{3}, []uint64{23553, uint64(-46 & 0xFFFFFFFFFFFFFFFF), uint64(-264 & 0xFFFFFFFFFFFFFFFF), 2749}, 0},
 }
 
 // The benchmarks in ../../nn of kernels for neural networks.  Each one

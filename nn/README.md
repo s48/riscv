@@ -66,12 +66,12 @@ results natively.
 
 | Instructions per call | `fullyConnected` (256 inputs, 64 outputs) | `anomalyDetection` (one inference) |
 |---|---|---|
-| Go, this compiler, unchecked | 149,602 | 2,432,897 |
+| Go, this compiler, unchecked | 149,538 | 2,168,362 |
 | C++, g++ 16.1 -O2 | 149,821 | 2,438,114 |
 | C++, clang++ 14 -O2 | 166,511 | 2,709,529 |
-| Go, this compiler, checked | 215,595 | 3,501,609 |
+| Go, this compiler, checked | 215,530 | 3,238,740 |
 
-(2026-12-26; `compiler/COMPLETED.md` and `compiler/IMPROVEMENTS.md` say
+(C++ 2026-12-26, Go 2026-12-28; `compiler/COMPLETED.md` and `compiler/IMPROVEMENTS.md` say
 where the difference is.)
 
 The convolutions are `convolution`, a 3x3 convolution of a 10x10 image
@@ -111,14 +111,21 @@ the difference between the costs of two numbers of layers.
 
 | Instructions per call | Go, unchecked | g++ | clang++ | Go, checked |
 |---|---|---|---|---|
-| 1: 10x4 convolution, 1 channel into 64 | 12,950,872 | 12,085,150 | 11,237,665 | 13,923,413 |
-| 2: 3x3 depthwise convolution | 2,795,059 | 3,029,863 | 2,616,285 | 3,216,334 |
-| 3: 1x1 convolution | 5,078,893 | 5,049,156 | 5,678,090 | 7,279,272 |
-| 4-9: 2 and 3, three more times | 23,620,915 | 24,236,776 | 24,883,476 | 31,485,867 |
-| 10: average pooling | 91,100 | 66,553 | 106,426 | 99,622 |
-| 11: fully connected | 7,396 | 7,477 | 8,305 | 10,572 |
-| 12: softmax | 2,078 | 1,631 | 2,059 | 2,228 |
-| `keywordSpotting` | 44,546,313 | 44,476,606 | 44,532,306 | 56,017,308 |
+| 1: 10x4 convolution, 1 channel into 64 | 8,902,393 | 12,085,150 | 11,237,665 | 9,524,304 |
+| 2: 3x3 depthwise convolution | 2,021,422 | 3,029,863 | 2,616,285 | 2,252,241 |
+| 3: 1x1 convolution | 4,717,911 | 5,049,156 | 5,678,090 | 6,814,125 |
+| 4-9: 2 and 3, three more times | 20,217,062 | 24,236,776 | 24,883,476 | 27,198,156 |
+| 10: average pooling | 70,666 | 66,553 | 106,426 | 83,543 |
+| 11: fully connected | 6,589 | 7,477 | 8,305 | 9,687 |
+| 12: softmax | 2,029 | 1,631 | 2,059 | 2,140 |
+| `keywordSpotting` | 35,938,072 | 44,476,606 | 44,532,306 | 45,884,196 |
+
+The Go compiler makes copies of the kernels with the model's parameters
+and shapes built in (see `compiler/specialize.go`). The C++ compilers
+can't, as the kernels are compiled separately from the model, as they are
+in TensorFlow Lite Micro. In one file with the model, g++ -O3 does the
+same and also unrolls loops: 24.9 million instructions, or 29.6 million
+without the unrolling.
 
 The two buffers for the layers' outputs are 16,000 bytes in all, and the
 convolutions and depthwise convolutions need all of it. (2026-12-28.)

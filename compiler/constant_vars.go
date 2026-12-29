@@ -28,21 +28,19 @@ import (
 	"slices"
 
 	"github.com/s48/transform/cps"
-	"github.com/s48/transform/front"
-	"github.com/s48/transform/util"
 )
 
 // Finds the constant package variables, putting their values in
-// constantVars, and which of the parameters of the package procedures
-// 'procs' point to data that is only read.
-func (module *moduleT) findConstantVars(procs []cps.PackageProcT) {
+// constantVars, and which of the parameters of the package's procedures
+// point to data that is only read.
+func (module *moduleT) findConstantVars() {
 	addresses := []*cps.VariableT{}
 	for _, packageVar := range module.packageVars {
 		if !token.IsExported(packageVar.Var.Name) {
 			addresses = append(addresses, variableAddresses(packageVar.Var)...)
 		}
 	}
-	readOnly := cps.FindReadOnly(procs, addresses)
+	readOnly := cps.FindReadOnly(module.procs, addresses)
 	for _, packageVar := range module.packageVars {
 		vart := packageVar.Var
 		if token.IsExported(vart.Name) || len(vart.Refs) == 0 ||
@@ -75,51 +73,61 @@ func variableAddresses(vart *cps.VariableT) []*cps.VariableT {
 }
 
 // Replaces the reads of integers and booleans at known places in the
-// constant package variables with literals, and simplifies those of the
-// package procedures 'procs' that this changes.
-func (module *moduleT) foldConstantReads(procs []cps.PackageProcT) {
-	changed := util.NewSet[*cps.CallNodeT]()
+// constant package variables with literals, and simplifies the procedures
+// that this changes.
+func (module *moduleT) foldConstantReads() {
 	for _, packageVar := range module.packageVars {
 		value, isConstant := module.constantVars[packageVar.Var]
 		if isConstant {
 			for _, address := range variableAddresses(packageVar.Var) {
-				foldReads(address, value, 0, changed)
+				visitKnownReads(address, 0, func(read *cps.CallNodeT, offset int) {
+					typ := readType(read)
+					if typ == nil {
+						return
+					}
+					literal := constantAt(typ, value, offset)
+					if literal != nil {
+						replaceRead(read, literal)
+					}
+				})
 			}
 		}
 	}
-	// In the order of 'procs', as simplifying makes variables, whose
-	// numbers affect the code.
-	for _, proc := range procs {
-		if changed.Contains(proc.Val) {
-			front.SimplifyTopLevel(proc.Val)
-		}
-	}
+	module.simplifyChanged()
 }
 
-// Replaces the reads through 'pointer', which points to 'offset' in the
-// constant 'value', and through the pointers made from it.
-func foldReads(
-	pointer *cps.VariableT,
-	value []byte,
-	offset int,
-	changed util.SetT[*cps.CallNodeT],
-) {
+// Calls 'visit' on each pointerRef that reads at a known place in the data
+// that 'pointer', which points to 'offset' in it, points to, either through
+// 'pointer' or through a pointer made from it, with the place's offset in
+// the data.  'visit' may replace the read.
+func visitKnownReads(pointer *cps.VariableT, offset int, visit func(read *cps.CallNodeT, offset int)) {
 	for _, ref := range slices.Clone(pointer.Refs) {
 		call := ref.Parent()
 		if call.Primop.Name() == "pointerRef" {
-			literal := constantAt(call, value, offset)
-			if literal != nil {
-				cps.ReplaceInput(call.Inputs[0], literal)
-				letInput(call, 0)
-				changed.Add(topProc(call).(*cps.CallNodeT))
-			}
+			visit(call, offset)
 			continue
 		}
 		pointerOffset, isKnown := literalPointerOffset(call)
 		if isKnown {
-			foldReads(call.Outputs[0], value, offset+pointerOffset, changed)
+			visitKnownReads(call.Outputs[0], offset+pointerOffset, visit)
 		}
 	}
+}
+
+// The type of what 'read', a pointerRef, reads, or nil if it isn't an
+// integer or a boolean.
+func readType(read *cps.CallNodeT) *atomicTypeT {
+	if len(read.Outputs) != 1 {
+		return nil
+	}
+	typ, _ := read.Outputs[0].Type.(*atomicTypeT)
+	return typ
+}
+
+// Replaces 'read', a pointerRef, with 'literal'.
+func replaceRead(read *cps.CallNodeT, literal *cps.LiteralNodeT) {
+	cps.ReplaceInput(read.Inputs[0], literal)
+	letInput(read, 0)
 }
 
 // If 'call' makes a pointer a fixed distance from the one that is its
@@ -152,15 +160,10 @@ func isIndexInRange(index cps.NodeT, length cps.NodeT) bool {
 		0 <= valueAsInt(index) && valueAsInt(index) < valueAsInt(length)
 }
 
-// The literal for what 'call', a pointerRef, reads at 'offset' in
-// 'value', or nil if it isn't an integer or a boolean.  An unchecked
-// index can be out of range, in which case there is nothing there.
-func constantAt(call *cps.CallNodeT, value []byte, offset int) *cps.LiteralNodeT {
-	if len(call.Outputs) != 1 {
-		return nil
-	}
-	typ, isAtomic := call.Outputs[0].Type.(*atomicTypeT)
-	if !isAtomic || offset < 0 || len(value) < offset+typ.sizeBytes() {
+// The literal for the value of type 'typ' at 'offset' in 'value', or nil if
+// that isn't all in 'value', as an unchecked index can be out of range.
+func constantAt(typ *atomicTypeT, value []byte, offset int) *cps.LiteralNodeT {
+	if offset < 0 || len(value) < offset+typ.sizeBytes() {
 		return nil
 	}
 	bytes := make([]byte, 8)

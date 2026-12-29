@@ -59,6 +59,11 @@ type moduleT struct {
 	// The templates of the procedures that later packages may inline
 	// (see inlineSmallProcs).
 	templates map[*cps.VariableT][]cps.NodeTemplateT
+	// The procedures that can be specialized, both this package's and those
+	// of the packages compiled earlier, and the number of copies made of them
+	// (see specialize.go).
+	specializable map[*cps.VariableT]*specializableT
+	specialCount  int
 	// The package variables whose values never change, and their values,
 	// as they are in the data section (see constant_vars.go).
 	constantVars map[*cps.VariableT][]byte
@@ -97,6 +102,8 @@ func makeModule(compiled compiledModulesT) *moduleT {
 		entryBlocks:  util.NewSet[int](),
 		templates:    map[*cps.VariableT][]cps.NodeTemplateT{},
 		constantVars: map[*cps.VariableT][]byte{},
+
+		specializable: map[*cps.VariableT]*specializableT{},
 	}
 }
 
@@ -225,18 +232,19 @@ func (module *moduleT) convert(sourceDir string, entryPointName string) {
 	if entryPointName != "" {
 		frontEnd.SetEntryPoint(entryPointName)
 	}
-	procs, forwarders := frontEnd.ConvertFuncs(module.debug.Contains("convert"))
+	var forwarders []*cps.VariableT
+	module.procs, forwarders = frontEnd.ConvertFuncs(module.debug.Contains("convert"))
 	entryVar := frontEnd.EntryPoint()
 	// The runtime calls the initialization procedure, through .init_array.
 	initVar := frontEnd.InitProc()
 
-	for _, proc := range procs {
+	for _, proc := range module.procs {
 		for _, lambda := range cps.AllLambdas(proc.Val) {
 			convertTypes(lambda)
 		}
 	}
 
-	for _, proc := range procs {
+	for _, proc := range module.procs {
 		front.SimplifyTopLevel(proc.Val)
 		if module.debug.Contains("simplify") {
 			fmt.Printf("%s simplified ================", proc.Var.Name)
@@ -247,8 +255,8 @@ func (module *moduleT) convert(sourceDir string, entryPointName string) {
 	// Before inlining, so that a procedure's size doesn't include reads of
 	// constants, and again after it, for the reads through parameters
 	// that inlining makes known.
-	module.findConstantVars(procs)
-	module.foldConstantReads(procs)
+	module.findConstantVars()
+	module.foldConstantReads()
 
 	// The methods that the forwarders call are kept, as the forwarders'
 	// code calls them by their symbols.
@@ -258,8 +266,15 @@ func (module *moduleT) convert(sourceDir string, entryPointName string) {
 			keep = append(keep, forwarder.Flags[front.ForwarderFlag].(*front.ForwarderT).Method)
 		}
 	}
-	module.procs = module.inlinePackageProcs(procs, keep)
-	module.foldConstantReads(module.procs)
+	module.inlinePackageProcs(keep)
+	module.foldConstantReads()
+	isMain := entryPointName != ""
+	module.findSpecializable(!isMain)
+	module.specializeCalls()
+	if isMain {
+		// In other packages the templates may refer to them.
+		module.eraseUnreferenced(keep)
+	}
 	for _, proc := range module.procs {
 		if cps.RotateLoops(proc.Val) {
 			front.SimplifyTopLevel(proc.Val)
@@ -401,14 +416,10 @@ func isExternalProc(vart *cps.VariableT) bool {
 // tests' entry points are not exported, and the methods that the
 // forwarders for method expressions call.  The procedures that have
 // code inlined into them are simplified once all of the inlining is
-// done.  Returns the procedures that are kept.
-func (module *moduleT) inlinePackageProcs(
-	procs []cps.PackageProcT,
-	keep []*cps.VariableT,
-) []cps.PackageProcT {
-	changed := util.NewSet[*cps.CallNodeT]()
+// done.  Those that are erased are removed from module.procs.
+func (module *moduleT) inlinePackageProcs(keep []*cps.VariableT) {
 	kept := []cps.PackageProcT{}
-	for _, proc := range procs {
+	for _, proc := range module.procs {
 		vart := proc.Var
 		val := proc.Val
 		if !slices.Contains(keep, vart) && !token.IsExported(vart.Name) {
@@ -420,26 +431,19 @@ func (module *moduleT) inlinePackageProcs(
 				ref := vart.Refs[0]
 				call := ref.Parent()
 				if call.IsProcCall() && ref.Index() == call.CalledArg() && topProc(call) != val {
-					inlineCall(call, val, changed)
+					inlineCall(call, val)
 					continue
 				}
 			}
 		}
 		kept = append(kept, proc)
 	}
-	kept = module.inlineSmallProcs(kept, keep, changed)
-	for _, proc := range kept {
-		if changed.Contains(proc.Val) {
-			front.SimplifyTopLevel(proc.Val)
-		}
-	}
-	return kept
+	module.procs = module.inlineSmallProcs(kept, keep)
+	module.simplifyChanged()
 }
 
-// Inlines 'proc' as the procedure that 'call' calls, and adds the
-// top-level procedure that 'call' is in to 'changed'.
-func inlineCall(call *cps.CallNodeT, proc *cps.CallNodeT, changed util.SetT[*cps.CallNodeT]) {
-	changed.Add(topProc(call).(*cps.CallNodeT))
+// Inlines 'proc' as the procedure that 'call' calls.
+func inlineCall(call *cps.CallNodeT, proc *cps.CallNodeT) {
 	// 'proc' may not have been simplified, so neither can the call be.
 	cps.MarkChanged(call)
 	cps.InlineProcedureCall(call, proc)
@@ -447,15 +451,11 @@ func inlineCall(call *cps.CallNodeT, proc *cps.CallNodeT, changed util.SetT[*cps
 
 // Inlines a copy of the procedure 'vart', made by 'copyProc', at each
 // call to it.
-func inlineCalls(
-	vart *cps.VariableT,
-	copyProc func() *cps.CallNodeT,
-	changed util.SetT[*cps.CallNodeT],
-) {
+func inlineCalls(vart *cps.VariableT, copyProc func() *cps.CallNodeT) {
 	for _, ref := range slices.Clone(vart.Refs) {
 		call := ref.Parent()
 		if call.IsProcCall() && ref.Index() == call.CalledArg() {
-			inlineCall(call, copyProc(), changed)
+			inlineCall(call, copyProc())
 		}
 	}
 }
@@ -470,7 +470,6 @@ func inlineCalls(
 func (module *moduleT) inlineSmallProcs(
 	procs []cps.PackageProcT,
 	keep []*cps.VariableT,
-	changed util.SetT[*cps.CallNodeT],
 ) []cps.PackageProcT {
 	small := []cps.PackageProcT{}
 	for _, proc := range procs {
@@ -482,14 +481,13 @@ func (module *moduleT) inlineSmallProcs(
 	for _, proc := range cps.InlineOrder(small) {
 		vart := proc.Var
 		val := proc.Val
-		if changed.Contains(val) {
+		if !val.IsSimplified() {
 			front.SimplifyTopLevel(val)
-			changed.Remove(val)
 			if !cps.IsSmallProc(val) {
 				continue
 			}
 		}
-		inlineCalls(vart, func() *cps.CallNodeT { return cps.CopyNodeTree(val).(*cps.CallNodeT) }, changed)
+		inlineCalls(vart, func() *cps.CallNodeT { return cps.CopyNodeTree(val).(*cps.CallNodeT) })
 		if len(vart.Refs) == 0 && !slices.Contains(keep, vart) && !token.IsExported(vart.Name) {
 			cps.Erase(val)
 			erased.Add(vart)
@@ -508,12 +506,12 @@ func (module *moduleT) inlineSmallProcs(
 
 // Saves the variables in 'bindings' that belong to other packages in
 // importedVars, and puts what is known of the procedures among them that
-// were compiled earlier on their variables: how to copy the ones that
-// have templates, for inlining (see procCallPrimopT.Simplify), and where
-// their parameters' values go, for the escape analysis (see
-// backend.FindEscapes), and which of them point to data that is only
-// read (see cps.FindReadOnly).  The 'init' functions are left out, as the source
-// can't refer to them.
+// were compiled earlier on their variables: how to copy the small ones,
+// for inlining (see procCallPrimopT.Simplify), where their parameters'
+// values go, for the escape analysis (see backend.FindEscapes), and which
+// of them point to data that is only read (see cps.FindReadOnly).  Those
+// that can be specialized are put in 'specializable'.  The 'init'
+// functions are left out, as the source can't refer to them.
 func (module *moduleT) bindImports(bindings front.BindingsT) {
 	for _, vart := range bindings {
 		binding := front.PackageBinding(vart)
@@ -530,6 +528,15 @@ func (module *moduleT) bindImports(bindings front.BindingsT) {
 		if proc.template != nil {
 			binding.CopyProc = func() *cps.CallNodeT {
 				return cps.PrintTemplate(proc.template, module.packageVariable, module.fileSet)
+			}
+		}
+		if proc.specialTemplate != nil {
+			module.specializable[vart] = &specializableT{
+				inputs:   proc.specialInputs,
+				loopSize: proc.loopSize,
+				copyProc: func() *cps.CallNodeT {
+					return cps.PrintTemplate(proc.specialTemplate, module.packageVariable, module.fileSet)
+				},
 			}
 		}
 	}
@@ -572,6 +579,16 @@ func canTemplate(proc cps.PackageProcT) bool {
 	return okay
 }
 
+// Simplifies those of the package's procedures that have been changed since
+// they were last simplified.
+func (module *moduleT) simplifyChanged() {
+	for _, proc := range module.procs {
+		if !proc.Val.IsSimplified() {
+			front.SimplifyTopLevel(proc.Val)
+		}
+	}
+}
+
 // The top-level procedure that 'node' is in.
 func topProc(node cps.NodeT) cps.NodeT {
 	for node.Parent() != nil {
@@ -583,7 +600,7 @@ func topProc(node cps.NodeT) cps.NodeT {
 //----------------------------------------------------------------
 
 var showPhases util.ListFlagT
-var phaseNames = []string{"convert", "simplify", "constants", "escape", "preregister", "profile", "register"}
+var phaseNames = []string{"convert", "simplify", "constants", "specialize", "escape", "preregister", "profile", "register"}
 var phaseFlags = map[string]string{}
 
 func init() {

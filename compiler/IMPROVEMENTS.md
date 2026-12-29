@@ -274,9 +274,6 @@ C++.
 - **Constant package variables.** Reads of integers and booleans at
   known places in package variables that never change are replaced by
   their values (done 2026-12-28; see `COMPLETED.md`). Still to do:
-  - The kernels read their parameters through pointers that their
-    callers pass, so nothing in them is folded until they are
-    specialized to those arguments.
   - Exported variables are never constant, as another package could set
     them, and neither are strings.
   - A composite literal with a boolean in it isn't static data, only
@@ -287,11 +284,33 @@ C++.
     as reading memory that could change, so they can't move out of a
     loop that writes anything.
   - A variable whose reads are all folded is still in the data.
+- **Specializing procedures** to values that their callers know (done
+  2026-12-28; see `COMPLETED.md`). Still to do:
+  - A value that doesn't make the loops smaller still counts when calls
+    are compared, so calls that differ only in it get separate copies. The
+    TLS client has three copies of `poly1305Blocks`, 1,332 to 1,416 bytes
+    each, whose loops have 131 or 132 calls where the original's have
+    133. Two of them differ only in having the length of a slice built
+    in.
+  - Whether a copy is kept depends only on its own loops, so one whose
+    only use would be to pass a value on to another procedure isn't kept.
+  - Which procedures to specialize could come from a file of
+    instructions, which could be made from a profile.
+  - When a copy passes on a pointer that it was given, what it points to
+    isn't known in the procedure that it is passed to. Literals that are
+    passed on are.
+  - Values in local variables, such as parameters that the caller builds
+    itself, aren't known.
+  - A literal that a loop uses in a register is loaded each time around,
+    where a parameter stays in a register. This is why the lengths that
+    indexes are checked against aren't built in.
+  - The loops' limits are now literals, so the short ones could be
+    unrolled. That is worth 16% to g++ in `keywordSpotting`.
 - **Simplifying again after each pass** (compile time; noted
-  2026-12-28, not measured). `foldConstantReads`, the inliner, loop
-  rotation, moving loop-invariant code and reducing induction variables
-  each call `front.SimplifyTopLevel` on the procedures that they
-  change, which is probably more than they need:
+  2026-12-28, not measured). `foldConstantReads`, the inliner,
+  `specializeCalls`, loop rotation, moving loop-invariant code and
+  reducing induction variables each call `front.SimplifyTopLevel` on the
+  procedures that they change, which is probably more than they need:
   - It repeats the SSA conversion (`SimplifyCells`), which finds the
     basic blocks, live variables and dominators whether or not there are
     any cells, and almost certainly does nothing after the first time.

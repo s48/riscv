@@ -101,3 +101,49 @@ func WriteDeep(p *[2]int, n int) {
 		WriteDeep(p, n-1)
 	}
 }
+
+type FilterT struct {
+	Stride int16
+	Offset int32
+	Scale  int64
+}
+
+var filterLimits = [2]int{-100, 1000}
+
+// Filter and filterRow are too large to be inlined, so that a package that
+// calls Filter with known values has a copy of it, and, as that passes
+// 'step' on, one of filterRow too, which it can't refer to in its source.
+// There are two calls of filterRow so that it isn't inlined here.
+func Filter(filter *FilterT, xs []int, rows int, step int) int {
+	total := 0
+	width := len(xs) / rows
+	for row := 0; row < rows; row++ {
+		value := filterRow(filter, xs, row*width, width, step) - filterRow(filter, xs, 0, row, step)
+		if value < filterLimits[0] {
+			value = filterLimits[0]
+		} else if filterLimits[1] < value {
+			value = filterLimits[1]
+		}
+		total = total*int(filter.Scale) + value
+		total ^= row * int(filter.Stride)
+	}
+	return total
+}
+
+func filterRow(filter *FilterT, xs []int, start int, width int, step int) int {
+	total := 0
+	for i := 0; i < width; i += step {
+		x := xs[start+i] + int(filter.Offset)
+		if x < 0 {
+			total -= x * int(filter.Scale)
+		} else {
+			total += x / int(filter.Scale)
+		}
+		if step == 1 {
+			total ^= i
+		} else {
+			total ^= i * step
+		}
+	}
+	return total
+}

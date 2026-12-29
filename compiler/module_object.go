@@ -86,6 +86,12 @@ type objectProcT struct {
 	// The procedure's template, if later packages may inline it (see
 	// inlineSmallProcs), or nil.
 	template []cps.NodeTemplateT
+	// If later packages may specialize the procedure instead, its template
+	// for that, the inputs that are worth building in, and the size of its
+	// loops (see specializableT).  Otherwise the template is nil.
+	specialTemplate []cps.NodeTemplateT
+	specialInputs   []inputPlaceT
+	loopSize        int
 }
 
 // A package variable: its symbol, its name, for the listing, whether
@@ -223,6 +229,10 @@ func (module *moduleT) makeObject() *moduleObjectT {
 	for i, proc := range module.procs {
 		leaks, _ := proc.Var.Flags[backend.ParamLeaksFlag].([]backend.ParamLeaksT)
 		readOnly, _ := proc.Var.Flags[cps.ReadOnlyParamsFlag].([]bool)
+		specializable := module.specializable[proc.Var]
+		if specializable == nil {
+			specializable = &specializableT{}
+		}
 		object.procs = append(object.procs, objectProcT{
 			symbol:         procSymbol(module.packagePath, proc.Var, proc.Val),
 			offset:         module.procOffsets[proc.Val],
@@ -230,6 +240,10 @@ func (module *moduleT) makeObject() *moduleObjectT {
 			paramLeaks:     leaks,
 			readOnlyParams: readOnly,
 			template:       module.templates[proc.Var],
+
+			specialTemplate: specializable.template,
+			specialInputs:   specializable.inputs,
+			loopSize:        specializable.loopSize,
 		})
 		if packageObject(proc.Var) != nil {
 			object.procNames[front.PackageBinding(proc.Var).Name] = i

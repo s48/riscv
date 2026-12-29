@@ -73,3 +73,23 @@ func crossConstants(n int) int {
 	print(crossWritten[0])
 	return 0
 }
+
+var crossFilters = [2]lib.FilterT{
+	{Stride: 1, Offset: -20, Scale: 3},
+	{Stride: 2, Offset: 7, Scale: -2},
+}
+
+// Another package's procedures specialized to values known here (see
+// specialize.go in the compiler).
+func crossSpecialized(n int) int {
+	xs := make([]int, 24)
+	for i := range xs {
+		xs[i] = i*n - i*i
+	}
+	print(lib.Filter(&crossFilters[0], xs, 4, 1))
+	print(lib.Filter(&crossFilters[1], xs, 4, 1))
+	print(lib.Filter(&crossFilters[1], xs, n, 1))
+	filter := lib.FilterT{Stride: 3, Offset: int32(n), Scale: 5}
+	print(lib.Filter(&filter, xs, 2, n))
+	return 0
+}
