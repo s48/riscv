@@ -93,9 +93,6 @@ func convertClosures(top *cps.CallNodeT) []*cps.CallNodeT {
 		conv.makeClosure(proc, isValue[proc])
 	}
 	result := append([]*cps.CallNodeT{top}, procs...)
-	for _, proc := range result {
-		proc.Block = nil
-	}
 	slices.SortFunc(result, func(x, y *cps.CallNodeT) int { return x.Id - y.Id })
 	return result
 }
@@ -166,8 +163,7 @@ func freeVarsOf(proc *cps.CallNodeT) *procFreeVarsT {
 // innermost first and otherwise in order.  This is the order closures
 // are converted in.  The Block field of each procedure, and of 'top',
 // is set to a new procFreeVarsT, which has the procedure's free
-// variables, if any.  The caller has to set them back
-// to nil.  Package variables are not free variables, but local
+// variables, if any.  Package variables are not free variables, but local
 // procedures are.
 //
 // Each call's flag is set to its procedure nesting depth while it is

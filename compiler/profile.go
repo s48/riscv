@@ -192,9 +192,6 @@ func (module *moduleT) profileProcs(procs []*cps.CallNodeT) cps.BlockCountsT {
 		if module.debug.Contains("profile") {
 			printCounts(proc, blocks, counts)
 		}
-		for _, block := range blocks {
-			block.Start.Block = nil
-		}
 	}
 	return counts
 }

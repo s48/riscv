@@ -90,6 +90,7 @@ func (module *moduleT) findSpecializable(isImported bool) {
 			continue
 		}
 		val := proc.Val
+		findLoops(val)
 		inputs := loopInputs(val)
 		if len(inputs) == 0 {
 			continue
@@ -106,18 +107,14 @@ func (module *moduleT) findSpecializable(isImported bool) {
 	}
 }
 
-// The inputs of 'proc' that are used in one of its loops, or that a value
-// used in one is computed from.
+// The inputs of 'proc' that are used in one of its loops, which findLoops
+// has found, or that a value used in one is computed from.
 func loopInputs(proc *cps.CallNodeT) []inputPlaceT {
-	inLoop := callsInLoops(proc)
-	if len(inLoop) == 0 {
-		return nil
-	}
 	inputs := []inputPlaceT{}
 	for i, param := range proc.Outputs[1:] {
 		typ, isAtomic := param.Type.(*atomicTypeT)
 		if isAtomic {
-			if reachesLoop(param, inLoop) {
+			if reachesLoop(param) {
 				inputs = append(inputs, inputPlaceT{param: i, typ: typ})
 			}
 			continue
@@ -128,7 +125,7 @@ func loopInputs(proc *cps.CallNodeT) []inputPlaceT {
 				return
 			}
 			input := inputPlaceT{param: i, isRead: true, offset: offset, typ: typ}
-			if !slices.Contains(inputs, input) && reachesLoop(read.Outputs[0], inLoop) {
+			if !slices.Contains(inputs, input) && reachesLoop(read.Outputs[0]) {
 				inputs = append(inputs, input)
 			}
 		})
@@ -136,53 +133,47 @@ func loopInputs(proc *cps.CallNodeT) []inputPlaceT {
 	return inputs
 }
 
-// The calls in the loops of 'proc' and of the procedures in it.
-func callsInLoops(proc *cps.CallNodeT) util.SetT[*cps.CallNodeT] {
-	inLoop := util.NewSet[*cps.CallNodeT]()
+// Finds the loops in 'proc' and in the procedures in it, for isInLoop.
+func findLoops(proc *cps.CallNodeT) {
 	for _, lambda := range cps.AllLambdas(proc) {
-		if lambda.CallType != cps.ProcLambda {
-			continue
-		}
-		blocks, _ := cps.FindLoopBlocks(lambda, cps.MakeLoopBlock)
-		for _, block := range blocks {
-			block.Start.Block = nil
-			if block.LoopDepth == 0 {
-				continue
-			}
-			for call := block.Start; ; call = call.Next[0] {
-				inLoop.Add(call)
-				if call == block.End {
-					break
-				}
-			}
+		if lambda.CallType == cps.ProcLambda {
+			cps.FindLoopBlocks(lambda, cps.MakeLoopBlock)
 		}
 	}
-	return inLoop
 }
 
-// The size of the loops in 'proc', as the number of calls in them.  A call
-// in nested loops is counted once, as only whether specializing makes the
-// loops smaller matters, and not by how much.
+// Whether 'call' is in a loop in its procedure, whose loops findLoops has
+// found.
+func isInLoop(call *cps.CallNodeT) bool {
+	return 0 < call.Block.(*cps.LoopBlockT).LoopDepth
+}
+
+// The size of the loops in 'proc', which findLoops has found, as the
+// number of calls in them.  A call in nested loops is counted once, as
+// only whether specializing makes the loops smaller matters, and not by
+// how much.
 func loopSize(proc *cps.CallNodeT) int {
-	return len(callsInLoops(proc))
+	size := 0
+	cps.WalkCalls(proc, func(call *cps.CallNodeT) {
+		if isInLoop(call) {
+			size += 1
+		}
+	})
+	return size
 }
 
-// Whether 'vart', or something computed from it, is used by one of the
-// calls 'inLoop', other than as the length for a bounds check.  What is
-// read through a pointer, or returned by a procedure, is not computed from
-// it, as knowing the one doesn't give the other.
-func reachesLoop(vart *cps.VariableT, inLoop util.SetT[*cps.CallNodeT]) bool {
-	return reachesLoopUnseen(vart, inLoop, util.NewSet[*cps.VariableT]())
+// Whether 'vart', or something computed from it, is used by a call in a
+// loop (see isInLoop), other than as the length for a bounds check.  What
+// is read through a pointer, or returned by a procedure, is not computed
+// from it, as knowing the one doesn't give the other.
+func reachesLoop(vart *cps.VariableT) bool {
+	return reachesLoopUnseen(vart, util.NewSet[*cps.VariableT]())
 }
 
 // As reachesLoop, except that it is false if 'vart' is in 'seen', which has
 // the variables already looked at, so that a value that is computed from
 // another in many ways is looked at once.
-func reachesLoopUnseen(
-	vart *cps.VariableT,
-	inLoop util.SetT[*cps.CallNodeT],
-	seen util.SetT[*cps.VariableT],
-) bool {
+func reachesLoopUnseen(vart *cps.VariableT, seen util.SetT[*cps.VariableT]) bool {
 	if seen.Contains(vart) {
 		return false
 	}
@@ -192,12 +183,12 @@ func reachesLoopUnseen(
 		if isCheckedLength(ref) {
 			continue
 		}
-		if inLoop.Contains(call) {
+		if isInLoop(call) {
 			return true
 		}
 		if len(call.Next) == 1 && call.SideEffects()&^cps.MayTrap == 0 {
 			for _, output := range call.Outputs {
-				if reachesLoopUnseen(output, inLoop, seen) {
+				if reachesLoopUnseen(output, seen) {
 					return true
 				}
 			}
@@ -437,6 +428,7 @@ func (module *moduleT) makeSpecialCopy(
 	}
 	front.SimplifyTopLevel(proc)
 
+	findLoops(proc)
 	size := loopSize(proc)
 	isKept := size < specializable.loopSize
 	if module.debug.Contains("specialize") {
