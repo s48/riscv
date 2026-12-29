@@ -94,6 +94,9 @@ the branch.
   `mv`, `addi`, then the load at offset 0, where one load with the
   offset would do (the parameter loads at the start of
   `FullyConnected`).
+  - Done (see `COMPLETED.md`), for offsets that are fixed distances from
+    a pointer. Not yet done: a constant that is added to an index, as in
+    `a[i+3]`, where the pointer is made from `i+3` and not from `a+i`.
 
 The rest of this section was seen in the convolution benchmarks
 (`../nn`, 2026-12-26): `convolution` (3x3), `pointwiseConvolution`

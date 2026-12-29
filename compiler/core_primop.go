@@ -401,19 +401,19 @@ func partInputUses(call *cps.CallNodeT) regUsesT {
 	return inputs
 }
 
-// Loads the parts of a value that has several, from where 'pointer'
-// points, into 'outputs'.
-func (insts *riscvInstsT) loadParts(pointer any, outputs []*cps.VariableT) {
+// Loads the parts of a value that has several, from 'offset' bytes after
+// where 'pointer' points, into 'outputs'.
+func (insts *riscvInstsT) loadParts(pointer any, offset int, outputs []*cps.VariableT) {
 	for i, output := range outputs {
-		insts.load(pointer, partOffsets[i], output)
+		insts.load(pointer, offset+partOffsets[i], output)
 	}
 }
 
-// Stores the parts of a value that has several, 'values', where
-// 'pointer' points.
-func (insts *riscvInstsT) storeParts(values []cps.NodeT, pointer any) {
+// Stores the parts of a value that has several, 'values', from 'offset'
+// bytes after where 'pointer' points.
+func (insts *riscvInstsT) storeParts(values []cps.NodeT, pointer any, offset int) {
 	for i, value := range values {
-		insts.store(value, pointer, partOffsets[i])
+		insts.store(value, pointer, offset+partOffsets[i])
 	}
 }
 
@@ -425,7 +425,7 @@ func (primop *cellRefPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) 
 	if len(call.Outputs) == 1 {
 		generateDeref(insts, call)
 	} else {
-		insts.loadParts(call.Inputs[0], call.Outputs)
+		insts.loadParts(call.Inputs[0], 0, call.Outputs)
 	}
 }
 
@@ -439,15 +439,21 @@ func (primop *pointerRefPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, r
 // extended value are the value.  The parts of a value that has several
 // are words.
 func (primop *pointerRefPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {
-	if 1 < len(call.Outputs) {
-		insts.loadParts(call.Inputs[0], call.Outputs)
+	insts.loadValue(call.Inputs[0], 0, call.Outputs)
+}
+
+// Loads the value that is 'offset' bytes after where 'pointer' points into
+// 'outputs', one for each of its parts.
+func (insts *riscvInstsT) loadValue(pointer any, offset int, outputs []*cps.VariableT) {
+	if 1 < len(outputs) {
+		insts.loadParts(pointer, offset, outputs)
 		return
 	}
-	typ := call.Outputs[0].Type.(nativeTypeT)
+	typ := outputs[0].Type.(nativeTypeT)
 	if isAggregate(typ) {
 		panicf("pointerRef of an aggregate, %s; the front end should use pointerToAggregate", typ)
 	}
-	insts.loadSized(call.Inputs[0], 0, call.Outputs[0], typ.sizeBytes(), isSignedType(typ))
+	insts.loadSized(pointer, offset, outputs[0], typ.sizeBytes(), isSignedType(typ))
 }
 
 // The value is never an aggregate, so no pointer is kept.
@@ -482,22 +488,36 @@ func (primop *pointerSetPrimopT) AddEscapeEdges(graph *backend.EscapeGraphT, cal
 	}
 }
 
-// pointerSet(pointer, value...), with an input for each part of the
-// value, storing as many bytes as the pointer points to.  These come from
-// the pointer's type, not the value's, as a constant value may have a
-// larger type than the location.  The parts of a value that has several
-// are words.
+// pointerSet(pointer, value...), with an input for each part of the value.
 func (primop *pointerSetPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {
-	if 2 < len(call.Inputs) {
-		insts.storeParts(call.Inputs[1:], call.Inputs[0])
-		return
+	size := 0
+	if len(call.Inputs) == 2 {
+		size = pointerSetSize(call)
 	}
+	insts.storeValue(call.Inputs[1:], call.Inputs[0], 0, size)
+}
+
+// The number of bytes that 'call', a pointerSet, stores, which is the size
+// of what the pointer points to.  This comes from the pointer's type, not
+// the value's, as a constant value may have a larger type than the
+// location.
+func pointerSetSize(call *cps.CallNodeT) int {
 	typ := nodeType(call.Inputs[0]).(*nativePointerT).contents
 	if isAggregate(typ) {
 		panicf("pointerSet of an aggregate, %s; the front end should use copyAggregate", typ)
 	}
-	size := typ.sizeBytes()
-	insts.storeSized(call.Inputs[1], call.Inputs[0], 0, size)
+	return typ.sizeBytes()
+}
+
+// Stores a value, whose parts are 'values', at 'offset' bytes after where
+// 'pointer' points.  'size' is the number of bytes to store, which isn't
+// used if the value has several parts, as those are words.
+func (insts *riscvInstsT) storeValue(values []cps.NodeT, pointer any, offset int, size int) {
+	if 1 < len(values) {
+		insts.storeParts(values, pointer, offset)
+	} else {
+		insts.storeSized(values[0], pointer, offset, size)
+	}
 }
 
 // cellSet(cell, value...), with an input for each part of the value.
@@ -506,7 +526,7 @@ func (primop *cellSetPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regU
 }
 func (primop *cellSetPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {
 	if 2 < len(call.Inputs) {
-		insts.storeParts(call.Inputs[1:], call.Inputs[0])
+		insts.storeParts(call.Inputs[1:], call.Inputs[0], 0)
 		return
 	}
 	insts.store(call.Inputs[1], call.Inputs[0], 0)

@@ -880,7 +880,7 @@ func (primop *errorMessagePrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT,
 	return uses(intIn), partOutputUses(call)
 }
 func (primop *errorMessagePrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {
-	insts.loadParts(call.Inputs[0], call.Outputs)
+	insts.loadParts(call.Inputs[0], 0, call.Outputs)
 }
 
 //----------------------------------------------------------------

@@ -320,6 +320,7 @@ func (module *moduleT) generateProcs() {
 		vart := packageProc.Var
 		val := packageProc.Val
 		procs := module.closureProcs[val]
+		foldPointerOffsets(val)
 		outgoing := map[*cps.CallNodeT]int{} // the sizes of their outgoing areas
 		for _, proc := range procs {
 			outgoing[proc] = passOnStack(proc)

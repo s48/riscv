@@ -66,10 +66,10 @@ results natively.
 
 | Instructions per call | `fullyConnected` (256 inputs, 64 outputs) | `anomalyDetection` (one inference) |
 |---|---|---|
-| Go, this compiler, unchecked | 149,538 | 2,168,222 |
+| Go, this compiler, unchecked | 149,526 | 2,168,152 |
 | C++, g++ 16.1 -O2 | 149,821 | 2,438,114 |
 | C++, clang++ 14 -O2 | 166,511 | 2,709,529 |
-| Go, this compiler, checked | 215,530 | 3,238,570 |
+| Go, this compiler, checked | 215,515 | 3,238,510 |
 
 (C++ 2026-12-26, Go 2026-12-29; `compiler/COMPLETED.md` and `compiler/IMPROVEMENTS.md` say
 where the difference is.)
@@ -82,12 +82,12 @@ versions are `conv`, `pw` and `dw` in `c/bin`.
 
 | Instructions per call | `convolution` | `pointwiseConvolution` | `depthwiseConvolution` |
 |---|---|---|---|
-| Go, this compiler, unchecked | 1,409,695 | 776,211 | 1,505,656 |
+| Go, this compiler, unchecked | 1,374,696 | 753,626 | 1,489,747 |
 | C++, g++ 16.1 -O2 | 1,370,052 | 769,128 | 1,619,577 |
 | C++, clang++ 14 -O2 | 1,442,960 | 864,453 | 1,379,026 |
-| Go, this compiler, checked | 1,830,864 | 1,077,466 | 1,729,499 |
+| Go, this compiler, checked | 1,775,372 | 1,048,604 | 1,624,257 |
 
-(C++ 2026-12-26, Go 2026-12-28.)
+(C++ 2026-12-26, Go 2026-12-29.)
 
 `averagePool` averages each of the 64 channels of a 25x5 image, the size
 of the one in MLPerf Tiny's keyword-spotting model, and `softmax` is of
@@ -96,10 +96,10 @@ of the one in MLPerf Tiny's keyword-spotting model, and `softmax` is of
 
 | Instructions per call | `averagePool` | `softmax` |
 |---|---|---|
-| Go, this compiler, unchecked | 91,065 | 103,760 |
+| Go, this compiler, unchecked | 90,368 | 103,755 |
 | C++, g++ 16.1 -O2 | 66,449 | 74,702 |
 | C++, clang++ 14 -O2 | 106,370 | 90,761 |
-| Go, this compiler, checked | 99,581 | 109,689 |
+| Go, this compiler, checked | 98,563 | 109,684 |
 
 (C++ 2026-12-28, Go 2026-12-29.)
 
@@ -117,8 +117,8 @@ the difference between the costs of two numbers of layers.
 | 4-9: 2 and 3, three more times | 17,792,591 | 24,236,776 | 24,883,476 | 25,501,218 |
 | 10: average pooling | 67,358 | 66,553 | 106,426 | 80,237 |
 | 11: fully connected | 6,564 | 7,477 | 8,305 | 10,450 |
-| 12: softmax | 1,966 | 1,631 | 2,059 | 2,085 |
-| `keywordSpotting` | 29,275,493 | 44,476,606 | 44,532,306 | 40,431,190 |
+| 12: softmax | 1,954 | 1,631 | 2,059 | 2,085 |
+| `keywordSpotting` | 29,275,481 | 44,476,606 | 44,532,306 | 40,431,190 |
 
 The Go compiler makes copies of the kernels with the model's parameters
 and shapes built in (see `compiler/specialize.go`), and then unrolls the

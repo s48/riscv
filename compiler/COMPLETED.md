@@ -365,6 +365,20 @@ instructions per multiply-accumulate, against g++'s 13.7, 11.7 and
     with it. `anomalyDetection` didn't change, as its loops are long.
   - The TLS client's code grew from 142,172 bytes to 151,900, and
     compiling it takes about 6% longer (3.6 seconds to 3.9).
+- **Load and store offsets** (done, 2026-12-29). A load or a store at a
+  fixed distance from a pointer, such as of a field or an element with a
+  constant index, uses the instruction's 12-bit offset instead of
+  computing the address first (`load_offset.go`). It is done just before
+  register allocation, by changing `pointerRef` and `pointerSet` calls to
+  `loadOffset` and `storeOffset`, so that no other pass has to know about
+  the offsets.
+  - 236 of 519 runs of the tests, with and without run-time checks, are
+    faster and none are slower. The kernels that aren't specialized gain
+    the most: `convolution` is 2.5% faster unchecked and
+    `depthwiseConvolution` 6.1% checked. `keywordSpotting` doesn't
+    change, as its kernels are specialized and add their constants to
+    indexes instead of to pointers.
+  - The TLS client's code shrank from 151,900 bytes to 140,844.
 - **Checked array indexes that are literals** (done, 2026-12-28).
   `arrayIndex` with a literal index that is in range is now `dataIndex`,
   which can't trap, so the loads of `shape[1]` and so on move out of the

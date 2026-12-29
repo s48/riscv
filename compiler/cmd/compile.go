@@ -251,12 +251,15 @@ var tests = []*testT{
 	{"frameObjects", []uint64{3}, []uint64{33, 33, 6, 6, 48, 342, 343}, 0},
 	{"frameStores", []uint64{3}, []uint64{4, 3, 4, 2, 6}, 0},
 
+	// load_offset.go
+	{"offsetFields", []uint64{3}, []uint64{uint64(-3 & 0xFFFFFFFFFFFFFFFF), uint64(-32765 & 0xFFFFFFFFFFFFFFFF), 7, 70, 9, 13, uint64(-126 & 0xFFFFFFFFFFFFFFFF), 3, 5, 99, 99, 4, 111}, 113},
+	{"offsetLimits", []uint64{3}, []uint64{1, 2, 3, 4, 5, 6, 7, 3, 5, 8, 9, 4, 7, 6}, 249},
 	// unroll.go
 	{"unrollCounters", []uint64{3}, []uint64{3, 30, 1, 1203, 3, 9630, uint64(-1 & 0xFFFFFFFFFFFFFFFF), 5, 6, 49, 210}, 57},
-	{"unrollExits", []uint64{3}, []uint64{27, 41, 180, 46, 4, 45, 2, uint64(-1 & 0xFFFFFFFFFFFFFFFF), 13, 11}, 338},
-	{"unrollBreaks", []uint64{3}, []uint64{3, 18, uint64(-15 & 0xFFFFFFFFFFFFFFFF), 318, 324, 28, 2}, 461},
-	{"unrollLifts", []uint64{3}, []uint64{2, 9, 9, 14, 15, 20, 21, 26, 27, 32, 33}, 167},
-	{"unrollFilter", []uint64{3}, []uint64{195}, 96},
+	{"unrollExits", []uint64{3}, []uint64{27, 41, 180, 46, 4, 45, 2, uint64(-1 & 0xFFFFFFFFFFFFFFFF), 13, 11}, 297},
+	{"unrollBreaks", []uint64{3}, []uint64{3, 18, uint64(-15 & 0xFFFFFFFFFFFFFFFF), 318, 324, 28, 2}, 379},
+	{"unrollLifts", []uint64{3}, []uint64{2, 9, 9, 14, 15, 20, 21, 26, 27, 32, 33}, 150},
+	{"unrollFilter", []uint64{3}, []uint64{195}, 78},
 	{"unrollNot", []uint64{3}, []uint64{123, 145, 24}, 64},
 	{"unrollClosures", []uint64{3}, []uint64{0, 3, 6, 9}, 0},
 	{"unrollLimit", []uint64{3}, []uint64{15698754097455526835}, 146},
@@ -279,7 +282,7 @@ var tests = []*testT{
 	{"specialValue", []uint64{3}, []uint64{2686, 9773}, 0},
 	{"specialNested", []uint64{3}, []uint64{19149760, uint64(-12 & 0xFFFFFFFFFFFFFFFF), uint64(-122 & 0xFFFFFFFFFFFFFFFF)}, 0},
 	{"specialSize", []uint64{5}, []uint64{11, 16}, 68},
-	{"specialUseless", []uint64{3}, []uint64{3, 44}, 139},
+	{"specialUseless", []uint64{3}, []uint64{3, 44}, 101},
 }
 
 // Tests in vartests/vars.go of package variables, which are in their own
