@@ -268,13 +268,8 @@ func (module *moduleT) convert(sourceDir string, entryPointName string) {
 	}
 	module.inlinePackageProcs(keep)
 	module.foldConstantReads()
-	isMain := entryPointName != ""
-	module.findSpecializable(!isMain)
+	module.findSpecializable(entryPointName == "")
 	module.specializeCalls()
-	if isMain {
-		// In other packages the templates may refer to them.
-		module.eraseUnreferenced(keep)
-	}
 	for _, proc := range module.procs {
 		if cps.RotateLoops(proc.Val) {
 			front.SimplifyTopLevel(proc.Val)
@@ -430,7 +425,7 @@ func (module *moduleT) inlinePackageProcs(keep []*cps.VariableT) {
 			if len(vart.Refs) == 1 {
 				ref := vart.Refs[0]
 				call := ref.Parent()
-				if call.IsProcCall() && ref.Index() == call.CalledArg() && topProc(call) != val {
+				if call.IsProcCall() && ref.Index() == call.CalledArg() && cps.TopProc(call) != val {
 					inlineCall(call, val)
 					continue
 				}
@@ -587,14 +582,6 @@ func (module *moduleT) simplifyChanged() {
 			front.SimplifyTopLevel(proc.Val)
 		}
 	}
-}
-
-// The top-level procedure that 'node' is in.
-func topProc(node cps.NodeT) cps.NodeT {
-	for node.Parent() != nil {
-		node = node.Parent()
-	}
-	return node
 }
 
 //----------------------------------------------------------------

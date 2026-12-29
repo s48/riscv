@@ -34,9 +34,7 @@ package compiler
 
 import (
 	"fmt"
-	"go/token"
 	"slices"
-	"strings"
 
 	"github.com/s48/transform/cps"
 	"github.com/s48/transform/front"
@@ -59,22 +57,33 @@ type inputPlaceT struct {
 }
 
 // What is needed to specialize a procedure: the inputs that are worth
-// building in, the size of its loops (see loopSize), and how to make a copy
-// of it.  'template' is for the packages compiled later, and is nil if the
-// procedure is another package's or if later packages can't specialize it.
+// building in, the size of its loops (see findLoops), and how to make a
+// copy of it.  'template' is for the packages compiled later, and is nil if
+// the procedure is another package's or if later packages can't specialize
+// it.
 type specializableT struct {
 	inputs   []inputPlaceT
 	loopSize int
 	copyProc func() *cps.CallNodeT
 	template []cps.NodeTemplateT
+
+	// The calls to it that specializeCallee is to look at, and the copies
+	// that this package has.
+	calls  []*cps.CallNodeT
+	copies []*specialCopyT
 }
 
-// A copy of a procedure: the variable it is bound to, the values built in
-// to it, as valuesKey has them, and which of the original's parameters it
-// doesn't have, as it doesn't use them.
+// A copy of a procedure, for calls that pass 'values', which are those of
+// the procedure's specializable inputs, with nil for any that aren't known
+// or that the calls don't agree on.
 type specialCopyT struct {
-	vart    *cps.VariableT
-	key     string
+	values []*cps.LiteralNodeT
+	// The calls that are to be changed to call it.
+	calls []*cps.CallNodeT
+	// The variable that it is bound to, or nil if it hasn't been made.
+	vart *cps.VariableT
+	// Which of the original's parameters it doesn't have, as it doesn't use
+	// them.
 	dropped util.SetT[int]
 }
 
@@ -90,14 +99,14 @@ func (module *moduleT) findSpecializable(isImported bool) {
 			continue
 		}
 		val := proc.Val
-		findLoops(val)
+		loopSize := findLoops(val)
 		inputs := loopInputs(val)
 		if len(inputs) == 0 {
 			continue
 		}
 		specializable := &specializableT{
 			inputs:   inputs,
-			loopSize: loopSize(val),
+			loopSize: loopSize,
 			copyProc: func() *cps.CallNodeT { return cps.CopyNodeTree(val).(*cps.CallNodeT) },
 		}
 		if isImported && canTemplate(proc) {
@@ -133,26 +142,16 @@ func loopInputs(proc *cps.CallNodeT) []inputPlaceT {
 	return inputs
 }
 
-// Finds the loops in 'proc' and in the procedures in it, for isInLoop.
-func findLoops(proc *cps.CallNodeT) {
+// Finds the loops in 'proc' and in the procedures in it, for isInLoop, and
+// returns their size, which is the number of calls in them.  A call in
+// nested loops is counted once, as only whether specializing makes the
+// loops smaller matters, and not by how much.
+func findLoops(proc *cps.CallNodeT) int {
 	for _, lambda := range cps.AllLambdas(proc) {
 		if lambda.CallType == cps.ProcLambda {
 			cps.FindLoopBlocks(lambda, cps.MakeLoopBlock)
 		}
 	}
-}
-
-// Whether 'call' is in a loop in its procedure, whose loops findLoops has
-// found.
-func isInLoop(call *cps.CallNodeT) bool {
-	return 0 < call.Block.(*cps.LoopBlockT).LoopDepth
-}
-
-// The size of the loops in 'proc', which findLoops has found, as the
-// number of calls in them.  A call in nested loops is counted once, as
-// only whether specializing makes the loops smaller matters, and not by
-// how much.
-func loopSize(proc *cps.CallNodeT) int {
 	size := 0
 	cps.WalkCalls(proc, func(call *cps.CallNodeT) {
 		if isInLoop(call) {
@@ -162,34 +161,32 @@ func loopSize(proc *cps.CallNodeT) int {
 	return size
 }
 
+// Whether 'call' is in a loop in its procedure, whose loops findLoops has
+// found.
+func isInLoop(call *cps.CallNodeT) bool {
+	return 0 < call.Block.(*cps.LoopBlockT).LoopDepth
+}
+
 // Whether 'vart', or something computed from it, is used by a call in a
 // loop (see isInLoop), other than as the length for a bounds check.  What
 // is read through a pointer, or returned by a procedure, is not computed
 // from it, as knowing the one doesn't give the other.
 func reachesLoop(vart *cps.VariableT) bool {
-	return reachesLoopUnseen(vart, util.NewSet[*cps.VariableT]())
-}
-
-// As reachesLoop, except that it is false if 'vart' is in 'seen', which has
-// the variables already looked at, so that a value that is computed from
-// another in many ways is looked at once.
-func reachesLoopUnseen(vart *cps.VariableT, seen util.SetT[*cps.VariableT]) bool {
-	if seen.Contains(vart) {
-		return false
-	}
-	seen.Add(vart)
-	for _, ref := range vart.Refs {
-		call := ref.Parent()
-		if isCheckedLength(ref) {
-			continue
-		}
-		if isInLoop(call) {
-			return true
-		}
-		if len(call.Next) == 1 && call.SideEffects()&^cps.MayTrap == 0 {
-			for _, output := range call.Outputs {
-				if reachesLoopUnseen(output, seen) {
-					return true
+	computed := []*cps.VariableT{vart}
+	for i := 0; i < len(computed); i++ {
+		for _, ref := range computed[i].Refs {
+			call := ref.Parent()
+			if isCheckedLength(ref) {
+				continue
+			}
+			if isInLoop(call) {
+				return true
+			}
+			if len(call.Next) == 1 && call.SideEffects()&^cps.MayTrap == 0 {
+				for _, output := range call.Outputs {
+					if !slices.Contains(computed, output) {
+						computed = append(computed, output)
+					}
 				}
 			}
 		}
@@ -213,140 +210,114 @@ func isCheckedLength(ref *cps.ReferenceNodeT) bool {
 // be passing known values.  This ends because there is a limit on the
 // copies of each callee.
 func (module *moduleT) specializeCalls() {
-	copies := map[*cps.VariableT][]*specialCopyT{}
 	for next := 0; next < len(module.procs); {
-		callees, calls := module.specializableCalls(module.procs[next:])
+		callees := module.findSpecializableCalls(module.procs[next:])
 		next = len(module.procs)
 		for _, callee := range callees {
-			made := module.specializeCallee(callee, calls[callee], copies)
-			module.procs = append(module.procs, made...)
+			module.specializeCallee(callee)
 		}
 	}
 	module.simplifyChanged()
 }
 
-// The specializable procedures that 'procs' call, in the order that the
-// calls are found, and the calls to each.
-func (module *moduleT) specializableCalls(
-	procs []cps.PackageProcT,
-) ([]*cps.VariableT, map[*cps.VariableT][]*cps.CallNodeT) {
+// Finds the calls in 'procs' to procedures that can be specialized, and
+// adds them to the procedures' specializableTs.  Returns the procedures
+// that are called, in the order that the calls are found.
+func (module *moduleT) findSpecializableCalls(procs []cps.PackageProcT) []*cps.VariableT {
 	callees := []*cps.VariableT{}
-	calls := map[*cps.VariableT][]*cps.CallNodeT{}
 	for _, proc := range procs {
 		cps.WalkCalls(proc.Val, func(call *cps.CallNodeT) {
 			if !call.IsProcCall() {
 				return
 			}
 			callee := call.InputVariable(call.CalledArg())
-			if callee == nil || module.specializable[callee] == nil {
+			specializable := module.specializable[callee]
+			if specializable == nil {
 				return
 			}
-			if calls[callee] == nil {
+			if len(specializable.calls) == 0 {
 				callees = append(callees, callee)
 			}
-			calls[callee] = append(calls[callee], call)
+			specializable.calls = append(specializable.calls, call)
 		})
 	}
-	return callees, calls
+	return callees
 }
 
-// Changes those of 'calls', calls to 'callee', that pass known values to
-// call copies of it, if the values make its loops smaller.  'copies' has
-// the copies made so far, by the variables of the procedures they are
-// copies of.  Returns the copies made here.
-func (module *moduleT) specializeCallee(
-	callee *cps.VariableT,
-	calls []*cps.CallNodeT,
-	copies map[*cps.VariableT][]*specialCopyT,
-) []cps.PackageProcT {
-	inputs := module.specializable[callee].inputs
-	made := []cps.PackageProcT{}
-
-	// The calls that have no copy yet, by the values they pass.
-	groups := map[string][]*cps.CallNodeT{}
-	values := map[string][]*cps.LiteralNodeT{}
-	keys := []string{}
-	for _, call := range calls {
-		known := module.knownInputs(call, inputs)
-		key := valuesKey(known)
-		if !slices.ContainsFunc(known, isKnown) {
+// Changes those of the calls to 'callee' found by findSpecializableCalls
+// that pass known values to call copies of it, making the copies if there
+// aren't any with those values.
+func (module *moduleT) specializeCallee(callee *cps.VariableT) {
+	specializable := module.specializable[callee]
+	copies := specializable.copies
+	made := len(copies)
+	for _, call := range specializable.calls {
+		values := module.knownInputs(call, specializable.inputs)
+		if !slices.ContainsFunc(values, isKnown) {
 			continue
 		}
-		i := slices.IndexFunc(copies[callee], func(special *specialCopyT) bool { return special.key == key })
-		if 0 <= i {
-			copies[callee][i].redirect(call)
-			continue
+		i := slices.IndexFunc(copies, func(special *specialCopyT) bool {
+			return slices.EqualFunc(special.values, values, isSameValue)
+		})
+		if i < 0 {
+			i = len(copies)
+			copies = append(copies, &specialCopyT{values: values})
 		}
-		if groups[key] == nil {
-			keys = append(keys, key)
-			values[key] = known
-		}
-		groups[key] = append(groups[key], call)
+		copies[i].calls = append(copies[i].calls, call)
 	}
+	specializable.calls = nil
 
-	room := maxSpecialCopies - len(copies[callee])
-	if room < len(keys) {
-		if room == 0 {
-			return made
-		}
-		shared := values[keys[0]]
-		all := []*cps.CallNodeT{}
-		for _, key := range keys {
-			shared = sharedValues(shared, values[key])
-			all = append(all, groups[key]...)
-		}
-		if !slices.ContainsFunc(shared, isKnown) {
-			if module.debug.Contains("specialize") {
+	if maxSpecialCopies < len(copies) {
+		needed := copies[made:]
+		copies = copies[:made]
+		if made < maxSpecialCopies {
+			shared := shareCopy(needed)
+			if slices.ContainsFunc(shared.values, isKnown) {
+				copies = append(copies, shared)
+			} else if module.debug.Contains("specialize") {
 				fmt.Printf("%s: %d sets of values, which agree on nothing\n",
-					front.PackageBinding(callee).Name, len(keys))
+					front.PackageBinding(callee).Name, len(needed))
 			}
-			return made
 		}
-		key := valuesKey(shared)
-		keys = []string{key}
-		values[key] = shared
-		groups[key] = all
 	}
-	for _, key := range keys {
-		special, proc := module.makeSpecialCopy(callee, values[key])
-		if special == nil {
+
+	kept := []*specialCopyT{}
+	for _, special := range copies {
+		if special.vart == nil && !module.makeSpecialCopy(callee, special) {
 			continue
 		}
-		copies[callee] = append(copies[callee], special)
-		made = append(made, proc)
-		for _, call := range groups[key] {
+		for _, call := range special.calls {
 			special.redirect(call)
 		}
+		special.calls = nil
+		kept = append(kept, special)
 	}
-	return made
+	specializable.copies = kept
 }
 
 func isKnown(value *cps.LiteralNodeT) bool {
 	return value != nil
 }
 
-// A string that is the same for the same values, each of which is nil if
-// it isn't known.
-func valuesKey(values []*cps.LiteralNodeT) string {
-	strs := make([]string, len(values))
-	for i, value := range values {
-		if value == nil {
-			strs[i] = "?"
-		} else {
-			strs[i] = value.String()
-		}
+// Whether 'x' and 'y' are the same value, or are both nil.
+func isSameValue(x *cps.LiteralNodeT, y *cps.LiteralNodeT) bool {
+	if x == nil || y == nil {
+		return x == y
 	}
-	return strings.Join(strs, " ")
+	return x.String() == y.String()
 }
 
-// Those of the values 'x' that are the same in 'y', with nil for the
-// others.
-func sharedValues(x []*cps.LiteralNodeT, y []*cps.LiteralNodeT) []*cps.LiteralNodeT {
-	shared := make([]*cps.LiteralNodeT, len(x))
-	for i := range x {
-		if x[i] != nil && y[i] != nil && x[i].String() == y[i].String() {
-			shared[i] = x[i]
+// One copy, which hasn't been made, for the calls of all of 'copies', with
+// the values that they agree on.
+func shareCopy(copies []*specialCopyT) *specialCopyT {
+	shared := &specialCopyT{values: slices.Clone(copies[0].values)}
+	for _, special := range copies {
+		for i, value := range special.values {
+			if !isSameValue(shared.values[i], value) {
+				shared.values[i] = nil
+			}
 		}
+		shared.calls = append(shared.calls, special.calls...)
 	}
 	return shared
 }
@@ -394,42 +365,38 @@ func (module *moduleT) constantData(pointer cps.NodeT) ([]byte, int) {
 	return nil, 0
 }
 
-// Makes a copy of 'callee' with 'values' built in, which are the values of
-// its specializable inputs, or nil for those that aren't.  The parameters
-// that the copy doesn't use, which include those whose values are built in,
-// are removed, except for a method's receiver, whose place in the call is
-// fixed.  Returns nil for the copy if its loops are no smaller than the
-// callee's.
-func (module *moduleT) makeSpecialCopy(
-	callee *cps.VariableT,
-	values []*cps.LiteralNodeT,
-) (*specialCopyT, cps.PackageProcT) {
+// Makes 'special', a copy of 'callee' with its values built in, and adds it
+// to module.procs.  The parameters that the copy doesn't use, which include
+// those whose values are built in, are removed, except for a method's
+// receiver, whose place in the call is fixed.  Returns false, with nothing
+// made, if the copy's loops are no smaller than the callee's.
+func (module *moduleT) makeSpecialCopy(callee *cps.VariableT, special *specialCopyT) bool {
 	specializable := module.specializable[callee]
 	proc := specializable.copyProc()
 	params := proc.Outputs[1:]
 
 	binding := front.PackageBinding(callee)
-	description := describeValues(params, specializable.inputs, values)
+	description := describeValues(params, specializable.inputs, special.values)
 
 	for i, input := range specializable.inputs {
-		if values[i] == nil {
+		value := special.values[i]
+		if value == nil {
 			continue
 		}
 		param := params[input.param]
 		if !input.isRead {
-			cps.Substitute(param, values[i], false)
+			cps.Substitute(param, value, false)
 			continue
 		}
 		visitKnownReads(param, 0, func(read *cps.CallNodeT, offset int) {
 			if offset == input.offset && readType(read) == input.typ {
-				replaceRead(read, cps.CopyLiteralNode(values[i]))
+				replaceRead(read, cps.CopyLiteralNode(value))
 			}
 		})
 	}
 	front.SimplifyTopLevel(proc)
 
-	findLoops(proc)
-	size := loopSize(proc)
+	size := findLoops(proc)
 	isKept := size < specializable.loopSize
 	if module.debug.Contains("specialize") {
 		fmt.Printf("%s:%s, loops %d -> %d, kept %t\n",
@@ -437,15 +404,15 @@ func (module *moduleT) makeSpecialCopy(
 	}
 	if !isKept {
 		cps.Erase(proc)
-		return nil, cps.PackageProcT{}
+		return false
 	}
 
 	kept := []*cps.VariableT{proc.Outputs[0]}
-	dropped := util.NewSet[int]()
+	special.dropped = util.NewSet[int]()
 	for i, param := range params {
 		if len(param.Refs) == 0 && !(i == 0 && front.IsMethod(callee)) {
 			cps.EraseVariable(param)
-			dropped.Add(i)
+			special.dropped.Add(i)
 		} else {
 			kept = append(kept, param)
 		}
@@ -457,14 +424,14 @@ func (module *moduleT) makeSpecialCopy(
 	module.specialCount += 1
 	name := fmt.Sprintf("%s(%d)", binding.Name, module.specialCount)
 	proc.Name = name
-	vart := cps.MakeVariable(name, callee.Type)
-	vart.Flags[cps.PackageFlag] = &front.PackageBindingT{
+	special.vart = cps.MakeVariable(name, callee.Type)
+	special.vart.Flags[cps.PackageFlag] = &front.PackageBindingT{
 		Path: module.packagePath,
 		Name: name,
 		Kind: binding.Kind,
 	}
-	return &specialCopyT{vart: vart, key: valuesKey(values), dropped: dropped},
-		cps.PackageProcT{Var: vart, Val: proc}
+	module.procs = append(module.procs, cps.PackageProcT{Var: special.vart, Val: proc})
+	return true
 }
 
 // The values built in to a copy, for -show, such as ' stride=1 shape[8]=5',
@@ -493,25 +460,5 @@ func (special *specialCopyT) redirect(call *cps.CallNodeT) {
 		if special.dropped.Contains(i - start) {
 			dropInput(call, i)
 		}
-	}
-}
-
-// Erases those of the package's procedures that nothing refers to any
-// more, as all of the calls to them now call copies.  Those in 'keep' and
-// the exported ones are kept.
-func (module *moduleT) eraseUnreferenced(keep []*cps.VariableT) {
-	for {
-		kept := []cps.PackageProcT{}
-		for _, proc := range module.procs {
-			if len(proc.Var.Refs) == 0 && !slices.Contains(keep, proc.Var) && !token.IsExported(proc.Var.Name) {
-				cps.Erase(proc.Val)
-			} else {
-				kept = append(kept, proc)
-			}
-		}
-		if len(kept) == len(module.procs) {
-			return
-		}
-		module.procs = kept
 	}
 }

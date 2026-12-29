@@ -294,6 +294,41 @@ C++.
     in.
   - Whether a copy is kept depends only on its own loops, so one whose
     only use would be to pass a value on to another procedure isn't kept.
+  - A procedure whose calls have all been changed to call copies is still
+    in the code, even if it is in the main package, where nothing else
+    can call it.
+  - Which inputs are worth building in (`loopInputs`) is a heuristic:
+    those that a loop uses, or that a value it uses is computed from. An
+    alternative is those that would let a call be folded if they were
+    known. Tried 2026-12-29, on the programs there are now, with the same
+    check on which copies to keep:
+
+    | Inputs | `keywordSpotting`, unchecked | checked | `anomalyDetection`, unchecked | TLS client, bytes |
+    |---|---|---|---|---|
+    | Used in a loop (now) | 35.9M | 45.9M | 2.17M | 142,172 |
+    | Fold a call other than a conversion | 41.9M | 53.0M | 2.43M | 156,108 |
+    | The same, or might be an identity, as in `x + 0` | 40.4M | 51.2M | 2.17M | 160,124 |
+    | Used in a loop, or decide a conditional | 35.9M | 45.9M | 2.17M | 160,108 |
+
+    So folding doesn't replace the current rule, but it does find inputs
+    that the rule misses:
+    - One that decides a conditional before any loop. If a procedure
+      starts with a conditional that has a small arm and a large one, a
+      call that is known to take the small arm should have just that arm
+      inlined. The programs here don't show what this is worth, as none
+      of them is known to have such a call in an inner loop.
+    - One that decides a value that a loop uses, as in
+      `if fast { step = 4 }` before the loop. (Not tried.)
+  - Copies aren't considered for inlining, even if building in the values
+    makes them small enough (see `cps.IsSmallProc`).
+  - Whether a copy is kept depends only on the number of calls in its
+    loops, and not on how often they run or on the size of the code.
+    Specializing, like inlining, trades code size for speed, so both
+    should count. With the last rule in the table the TLS client keeps
+    four copies of `EncodeTLV`, each only to remove one small loop. A
+    higher threshold isn't the answer, as the copy that makes
+    `anomalyDetection` 11% faster removes 1 call of 55. How often the
+    code runs could come from a profile.
   - Which procedures to specialize could come from a file of
     instructions, which could be made from a profile.
   - When a copy passes on a pointer that it was given, what it points to
@@ -306,19 +341,28 @@ C++.
     indexes are checked against aren't built in.
   - The loops' limits are now literals, so the short ones could be
     unrolled. That is worth 16% to g++ in `keywordSpotting`.
-- **Simplifying again after each pass** (compile time; noted
-  2026-12-28, not measured). `foldConstantReads`, the inliner,
+- **Simplifying again after each pass** (compile time; noted and
+  measured 2026-12-28). `foldConstantReads`, the inliner,
   `specializeCalls`, loop rotation, moving loop-invariant code and
   reducing induction variables each call `front.SimplifyTopLevel` on the
-  procedures that they change, which is probably more than they need:
+  procedures that they change, which is probably more than they need.
+  Compiling the TLS client calls it 550 times, including the first time
+  for each procedure, and these take 0.77 of the 3.7 seconds: 0.54 in
+  the first `SimplifyNext`, 0.13 in the second, 0.06 in the calls to
+  `CheckNode`, and 0.03 in everything else. So there is little to gain
+  from leaving out the other steps. Why `SimplifyNext` takes that long,
+  and how much of it is for the later calls, hasn't been looked at.
   - It repeats the SSA conversion (`SimplifyCells`), which finds the
     basic blocks, live variables and dominators whether or not there are
     any cells, and almost certainly does nothing after the first time.
     One case to check is inlining, which might make a cell convertible
     that wasn't before, by removing the closure that it was used in.
+    It takes only 0.012 seconds in all.
   - `SimplifyWithContext` walks the whole tree even if nothing has
-    changed. `SimplifyNext` visits only what was marked as changed.
-  - `CheckNode` is called after every step.
+    changed. It takes 0.011 seconds. `SimplifyNext` visits only what was
+    marked as changed.
+  - `CheckNode` is called after every step, seven times in each call to
+    `SimplifyTopLevel`.
 - **Inlining small procedures** (done, 2026-12-16; see `COMPLETED.md`).
   A procedure is inlined if its size, the number of its calls, is at
   most 16, of which at most 2 may be procedure calls (transform's

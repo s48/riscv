@@ -264,7 +264,7 @@ var tests = []*testT{
 	{"specialMethod", []uint64{3}, []uint64{uint64(-1048472 & 0xFFFFFFFFFFFFFFFF), uint64(-458558 & 0xFFFFFFFFFFFFFFFF), uint64(-458558 & 0xFFFFFFFFFFFFFFFF), 488, uint64(-1048472 & 0xFFFFFFFFFFFFFFFF)}, 0},
 	{"specialValue", []uint64{3}, []uint64{2686, 9773}, 0},
 	{"specialNested", []uint64{3}, []uint64{19149760, uint64(-12 & 0xFFFFFFFFFFFFFFFF), uint64(-122 & 0xFFFFFFFFFFFFFFFF)}, 0},
-	{"specialSize", []uint64{5}, []uint64{11, 16}, 33},
+	{"specialSize", []uint64{5}, []uint64{11, 16}, 68},
 	{"specialUseless", []uint64{3}, []uint64{3, 44}, 93},
 }
 

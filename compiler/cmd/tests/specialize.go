@@ -188,8 +188,8 @@ func specialMode(mode int, n int) int {
 	return total
 }
 
-// Only the code for one mode is left in the one copy, and the original is
-// erased, as nothing else calls it, which the size of the code shows.
+// Only the code for one mode is left in the one copy, which the size of the
+// code shows.  It includes the original, which nothing calls any more.
 // n = 5 -> 11, 16
 func specialSize(n int) int {
 	print(specialMode(0, n))
