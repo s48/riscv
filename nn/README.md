@@ -78,7 +78,7 @@ results natively.
 | C++, clang++ 14 -O2 | 166,511 | 2,709,529 |
 | Go, this compiler, checked | 201,504 | 3,010,716 |
 
-(C++ 2026-12-26 and, with `-funroll-loops`, 2026-12-29, Go 2026-12-29; `compiler/COMPLETED.md` and `compiler/IMPROVEMENTS.md` say
+(C++ 2026-12-26 and, with `-funroll-loops`, 2026-12-29, Go 2026-12-30; `compiler/COMPLETED.md` and `compiler/IMPROVEMENTS.md` say
 where the difference is.)
 
 The convolutions are `convolution`, a 3x3 convolution of a 10x10 image
@@ -89,13 +89,13 @@ versions are `conv`, `pw` and `dw` in `c/bin`.
 
 | Instructions per call | `convolution` | `pointwiseConvolution` | `depthwiseConvolution` |
 |---|---|---|---|
-| Go, this compiler, unchecked | 1,153,694 | 595,922 | 1,460,466 |
+| Go, this compiler, unchecked | 1,139,774 | 593,874 | 1,440,242 |
 | C++, g++ 16.1 -O2 | 1,370,052 | 769,128 | 1,619,577 |
 | C++, g++ 16.1 -O2 -funroll-loops | 1,143,478 | 602,746 | 1,606,424 |
 | C++, clang++ 14 -O2 | 1,442,960 | 864,453 | 1,379,026 |
-| Go, this compiler, checked | 1,718,695 | 989,147 | 1,606,283 |
+| Go, this compiler, checked | 1,704,775 | 987,099 | 1,590,155 |
 
-(C++ 2026-12-26 and, with `-funroll-loops`, 2026-12-29, Go 2026-12-29.)
+(C++ 2026-12-26 and, with `-funroll-loops`, 2026-12-29, Go 2026-12-30.)
 
 `averagePool` averages each of the 64 channels of a 25x5 image, the size
 of the one in MLPerf Tiny's keyword-spotting model, and `softmax` is of
@@ -104,13 +104,13 @@ of the one in MLPerf Tiny's keyword-spotting model, and `softmax` is of
 
 | Instructions per call | `averagePool` | `softmax` |
 |---|---|---|
-| Go, this compiler, unchecked | 96,833 | 103,372 |
+| Go, this compiler, unchecked | 80,897 | 103,180 |
 | C++, g++ 16.1 -O2 | 66,449 | 74,702 |
 | C++, g++ 16.1 -O2 -funroll-loops | 80,847 | 74,738 |
 | C++, clang++ 14 -O2 | 106,370 | 90,761 |
-| Go, this compiler, checked | 105,028 | 109,461 |
+| Go, this compiler, checked | 95,492 | 109,077 |
 
-(C++ 2026-12-28 and, with `-funroll-loops`, 2026-12-29, Go 2026-12-29.)
+(C++ 2026-12-28 and, with `-funroll-loops`, 2026-12-29, Go 2026-12-30.)
 
 `keywordSpotting` is one inference with `kws01`, whose C++ version is
 `kws` in `c/bin`. `keywordSpottingLayers` runs only the first layers,
@@ -120,14 +120,14 @@ the difference between the costs of two numbers of layers.
 
 | Instructions per call | Go, unchecked | g++ | g++ -funroll-loops | clang++ | Go, checked |
 |---|---|---|---|---|---|
-| 1: 10x4 convolution, 1 channel into 64 | 5,475,826 | 12,085,150 | 13,437,767 | 11,237,665 | 6,320,531 |
+| 1: 10x4 convolution, 1 channel into 64 | 5,475,951 | 12,085,150 | 13,437,767 | 11,237,665 | 6,320,656 |
 | 2: 3x3 depthwise convolution | 1,373,365 | 3,029,863 | 3,004,073 | 2,616,285 | 1,806,599 |
 | 3: 1x1 convolution | 3,262,268 | 5,049,156 | 3,728,173 | 5,678,090 | 6,206,311 |
 | 4-9: 2 and 3, three more times | 13,905,962 | 24,236,776 | 20,196,457 | 24,883,476 | 24,037,787 |
 | 10: average pooling | 72,164 | 66,553 | 80,950 | 106,426 | 86,639 |
-| 11: fully connected | 4,644 | 7,477 | 5,503 | 8,305 | 9,104 |
+| 11: fully connected | 4,645 | 7,477 | 5,503 | 8,305 | 9,105 |
 | 12: softmax | 1,908 | 1,631 | 1,600 | 2,059 | 2,046 |
-| `keywordSpotting` | 24,096,100 | 44,476,606 | 40,454,523 | 44,532,306 | 38,468,983 |
+| `keywordSpotting` | 24,096,226 | 44,476,606 | 40,454,523 | 44,532,306 | 38,469,109 |
 
 The Go compiler makes copies of the kernels with the model's parameters
 and shapes built in (see `compiler/specialize.go`), and then unrolls
@@ -139,7 +139,7 @@ without the unrolling.
 
 The two buffers for the layers' outputs are 16,000 bytes in all, and the
 convolutions and depthwise convolutions need all of it. (C++ 2026-12-28 and,
-with `-funroll-loops`, 2026-12-29, Go 2026-12-29.)
+with `-funroll-loops`, 2026-12-29, Go 2026-12-30.)
 
 ## Converting a model
 

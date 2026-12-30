@@ -27,13 +27,13 @@ type testT struct {
 // Tests of unrolling loops, which are compiled with compiler.UnrollLoops set.
 var unrollTests = []*testT{
 	// unroll_factor.go
-	{"factorLoops", []uint64{3}, []uint64{745, 510, 69, 6486286574594944422, uint64(-8607922256047366194 & 0xFFFFFFFFFFFFFFFF), 2737949888699107049, uint64(-6468018695603485239 & 0xFFFFFFFFFFFFFFFF), uint64(-5396929241862612365 & 0xFFFFFFFFFFFFFFFF), uint64(-2247630818512981405 & 0xFFFFFFFFFFFFFFFF)}, 886},
-	{"factorExits", []uint64{3}, []uint64{uint64(-3019467518913453132 & 0xFFFFFFFFFFFFFFFF), 40, 41, 42, 43, 44, 45, 46, uint64(-1 & 0xFFFFFFFFFFFFFFFF), 43, 420, 44}, 485},
-	{"factorNot", []uint64{3}, []uint64{1547468745952154275, 1, 1, 7675903290902621504, 5614002483089614293}, 441},
+	{"factorLoops", []uint64{3}, []uint64{745, 510, 69, 6486286574594944422, uint64(-8607922256047366194 & 0xFFFFFFFFFFFFFFFF), 2737949888699107049, uint64(-6468018695603485239 & 0xFFFFFFFFFFFFFFFF), uint64(-5396929241862612365 & 0xFFFFFFFFFFFFFFFF), uint64(-2247630818512981405 & 0xFFFFFFFFFFFFFFFF)}, 893},
+	{"factorExits", []uint64{3}, []uint64{uint64(-3019467518913453132 & 0xFFFFFFFFFFFFFFFF), 40, 41, 42, 43, 44, 45, 46, uint64(-1 & 0xFFFFFFFFFFFFFFFF), 43, 420, 44}, 489},
+	{"factorNot", []uint64{3}, []uint64{1547468745952154275, 1, 1, 7675903290902621504, 5614002483089614293}, 443},
 	{"factorDown", []uint64{3}, []uint64{uint64(-4423621922671684890 & 0xFFFFFFFFFFFFFFFF)}, 386},
 	{"factorTests", []uint64{3}, []uint64{195, 2838056212856689372, 96, uint64(-3257832511935978366 & 0xFFFFFFFFFFFFFFFF)}, 469},
 	{"factorFound", []uint64{3}, []uint64{uint64(-6 & 0xFFFFFFFFFFFFFFFF), 36}, 29},
-	{"factorCounts", []uint64{3}, []uint64{8664953890481370376, 2673130688887710120, 2380048488382480280, 1286819575591535, uint64(-4976705740277397147 & 0xFFFFFFFFFFFFFFFF), uint64(-5619746377622253230 & 0xFFFFFFFFFFFFFFFF), 101}, 282},
+	{"factorCounts", []uint64{3}, []uint64{8664953890481370376, 2673130688887710120, 2380048488382480280, 1286819575591535, uint64(-4976705740277397147 & 0xFFFFFFFFFFFFFFFF), uint64(-5619746377622253230 & 0xFFFFFFFFFFFFFFFF), 101}, 283},
 	{"factorTwo", []uint64{3}, []uint64{uint64(-7139288617282960595 & 0xFFFFFFFFFFFFFFFF), uint64(-974774942386700772 & 0xFFFFFFFFFFFFFFFF), 1, 8857493649877138578, 2, uint64(-9148201289782951544 & 0xFFFFFFFFFFFFFFFF)}, 458},
 	// unroll_groups.go
 	{"groupCounts", []uint64{3}, []uint64{3144681697925056682, 6761277898518071705, uint64(-1553046611183983922 & 0xFFFFFFFFFFFFFFFF), uint64(-3409867373980504913 & 0xFFFFFFFFFFFFFFFF), uint64(-4453634672480091637 & 0xFFFFFFFFFFFFFFFF)}, 0},
@@ -43,17 +43,17 @@ var unrollTests = []*testT{
 	{"groupLiterals", []uint64{3}, []uint64{uint64(-2257315455977364928 & 0xFFFFFFFFFFFFFFFF), uint64(-8495526966949922285 & 0xFFFFFFFFFFFFFFFF)}, 0},
 	{"groupLarge", []uint64{3}, []uint64{135897195426826872}, 54},
 	// unroll.go
-	{"unrollCounters", []uint64{3}, []uint64{3, 30, 1, 1203, 3, 9630, uint64(-1 & 0xFFFFFFFFFFFFFFFF), 5, 6, 49, 210}, 57},
+	{"unrollCounters", []uint64{3}, []uint64{3, 30, 1, 1203, 3, 9630, uint64(-1 & 0xFFFFFFFFFFFFFFFF), 5, 6, 49, 210}, 55},
 	{"unrollExits", []uint64{3}, []uint64{27, 41, 180, 46, 4, 45, 2, uint64(-1 & 0xFFFFFFFFFFFFFFFF), 13, 11}, 297},
 	{"unrollBreaks", []uint64{3}, []uint64{3, 18, uint64(-15 & 0xFFFFFFFFFFFFFFFF), 318, 324, 28, 2}, 379},
 	{"unrollLifts", []uint64{3}, []uint64{2, 9, 9, 14, 15, 20, 21, 26, 27, 32, 33}, 150},
 	{"unrollFilter", []uint64{3}, []uint64{195}, 78},
-	{"unrollNot", []uint64{3}, []uint64{123, 145, 24}, 132},
+	{"unrollNot", []uint64{3}, []uint64{123, 145, 24}, 130},
 	{"unrollClosures", []uint64{3}, []uint64{0, 3, 6, 9}, 0},
 	{"unrollLimit", []uint64{3}, []uint64{17223817895549304641}, 176},
 	{"unrollOverLimit", []uint64{3}, []uint64{411405605223388024}, 42},
 	{"unrollClosureLimit", []uint64{3}, []uint64{37, 33, 37, 41}, 447},
-	{"unrollOverClosureLimit", []uint64{3}, []uint64{37, 41, 37, 41}, 93},
+	{"unrollOverClosureLimit", []uint64{3}, []uint64{37, 41, 37, 41}, 95},
 }
 
 var tests = []*testT{
@@ -304,7 +304,7 @@ var tests = []*testT{
 	{"specialValue", []uint64{3}, []uint64{2686, 9773}, 0},
 	{"specialNested", []uint64{3}, []uint64{19149760, uint64(-12 & 0xFFFFFFFFFFFFFFFF), uint64(-122 & 0xFFFFFFFFFFFFFFFF)}, 0},
 	{"specialSize", []uint64{5}, []uint64{11, 16}, 68},
-	{"specialUseless", []uint64{3}, []uint64{3, 44}, 93},
+	{"specialUseless", []uint64{3}, []uint64{3, 44}, 92},
 }
 
 // Tests in vartests/vars.go of package variables, which are in their own
@@ -358,6 +358,7 @@ var uncheckedTests = []*testT{
 	{"inductionTests", []uint64{10, uint64(-3 & 0xFFFFFFFFFFFFFFFF)}, []uint64{55, 55, 55, 25, 220, 0, 0, 145}, 0},
 	{"inductionHoisted", []uint64{10, 3}, []uint64{55, 25, 220, 21}, 0},
 	{"inductionBottom", []uint64{10, 0}, []uint64{55, 55, 55, 25, 1, 55}, 0},
+	{"inductionVariable", []uint64{10, 3, 0}, []uint64{2340, 21445, 1624, 11405, 1719, 1770, 270, 43640, 10683, 6, 1485, 10240, 7168, 5120, 0, 1, 0, 25460, 6144, 0, 630, 4165, 17752, 1805, uint64(-319 & 0xFFFFFFFFFFFFFFFF), 276, uint64(-286 & 0xFFFFFFFFFFFFFFFF), 12680, 3387, uint64(-6 & 0xFFFFFFFFFFFFFFFF)}, 0},
 }
 
 // Tests for the known bugs in bug.go.  These are run only when asked

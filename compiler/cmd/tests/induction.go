@@ -365,3 +365,101 @@ func inductionBottom(n int, z uint) int {
 	print(sum)
 	return 0
 }
+
+// Indexes multiplied by a variable, so that the reduced values go up by
+// a variable.  The loops' tests can't be replaced by tests of these, as
+// the variable might be negative or zero.  If it is zero the values
+// don't change, and the loops must still stop.
+// n = 10, k = 3, z = 0
+func inductionVariable(n int, k int, z int) int {
+	inductionFactor(n, k)
+	inductionFactor(n, z)
+	inductionFactor(n, -k)
+	return 0
+}
+
+// The indexes of 'x' are within 9*k of 32.
+func inductionFactor(n int, k int) {
+	x := inductionBytes(64)
+	words := make([]int, 64)
+	for i := range words {
+		words[i] = i * i
+	}
+	sum := 0
+	for i := 0; i < n; i++ {
+		sum += int(x[32+i*k]) * i
+	}
+	print(sum)
+	// The value goes up by k times the size of an element.
+	sum = 0
+	for i := 0; i < n; i++ {
+		sum += words[k*i+32]
+	}
+	print(sum)
+	// Subtracted, with a start that isn't a literal.
+	sum = 0
+	for i := n / 3; i < n; i++ {
+		sum += words[32-i*k]
+	}
+	print(sum)
+	// Counting down by twos.
+	sum = 0
+	for i := n - 1; 0 <= i; i -= 2 {
+		sum += words[32+i*k]
+	}
+	print(sum)
+	// Multiplied by constants before and after 'k'.
+	sum = 0
+	for i := 0; i < n; i++ {
+		sum ^= (i * 5) * k
+		sum += (i * k) << 4
+	}
+	print(sum)
+	// Sums, whose coefficients are 2*k and k+1.  The second isn't a
+	// constant times a variable.
+	sum = 0
+	for i := 0; i < n; i++ {
+		sum += (i*k + k*i) * i
+		sum ^= i*k + i
+	}
+	print(sum)
+	// Two factors.
+	sum = 0
+	for i := 0; i < n; i++ {
+		sum ^= i * k * n
+	}
+	print(sum)
+	// The factor changes in an outer loop.
+	sum = 0
+	for j := 0; j < 3; j++ {
+		for i := 0; i < n/2; i++ {
+			sum += words[32+i*(k-j)] * i
+		}
+	}
+	print(sum)
+	// Two jumps back, with different steps.  No element of 'x' is zero;
+	// the break keeps the loop's test at the top, as otherwise both of the
+	// jumps are to a copy of the test, which has the only jump back.
+	sum = 0
+	for i := 0; i < n; {
+		if x[i] == 0 {
+			break
+		}
+		sum += words[32+i*k]
+		if x[i]&3 == 0 {
+			i += 3
+			continue
+		}
+		i++
+	}
+	print(sum)
+	// Used after the loop.
+	last := 0
+	for i := 0; i < n; i++ {
+		last = i * k
+		if 10 < last*last {
+			break
+		}
+	}
+	print(last)
+}

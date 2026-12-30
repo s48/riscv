@@ -96,8 +96,9 @@ the branch.
   g++ has two pointer increments.
   - Done for innermost loops with constant coefficients, along with
     linear-function test replacement and loop-invariant code motion
-    (see `COMPLETED.md`). Not yet done: loop-invariant coefficients
-    (`a[j*n+i]` in a `j` loop) and outer loops.
+    (see `COMPLETED.md`), and for coefficients that are variables
+    (`a[j*n+i]` in a `j` loop, 2026-12-30). Not yet done: outer loops,
+    and coefficients that are products of variables.
 - **Bounds checks in loops.** Each `x[i]` is checked (`bltu`), two per
   iteration here. Removing them needs facts about the loop's range and
   the slice's length. The `-runtimechecks=false` flag (2026-12-23)
@@ -161,13 +162,10 @@ instructions per multiply-accumulate, against g++'s 13.7, 11.7 and
     the address of `shape[1]`, and the load after it, couldn't move.
     Done 2026-12-28 for literal indexes that are in range (see
     `COMPLETED.md`).
-- **Induction variables with loop-invariant coefficients.** Once the
-  dimensions are loaded outside the loop, the indexes are linear in
-  the loop's index with coefficients that are variables, not
-  literals, which `ReduceInductionVariables` doesn't yet handle (see
-  "Induction variables" above). It didn't matter for the innermost
-  loops here, as their index is the last dimension, with a
-  coefficient of 1.
+- **Induction variables with loop-invariant coefficients.** Done for
+  innermost loops (2026-12-30; see `COMPLETED.md`), which doesn't
+  matter for the ones here, as their index is the last dimension, with
+  a coefficient of 1. The ones that would matter are in outer loops.
 - **Division checks.** `ConvPerChannel` divides by `filtersPerGroup`
   once per output, and each division is checked for zero, even with
   `-runtimechecks=false`. This is outside the inner loops, so it
@@ -259,14 +257,17 @@ instructions, unchecked, against 66,449 and 74,702 for g++ -O2 on the
 C++.
 - **Induction variables with loop-invariant coefficients**, again (see
   above). `averagePool`'s inner loop goes along a row of the image, so
-  its index goes up by the depth, a variable. Each iteration does a
-  `mul` and two `add`s for the address, where g++ adds the depth to a
-  pointer: 9 instructions to g++'s 5. The loop runs 8,000 times a call,
-  so this is most of the difference. Unlike the convolutions, this is an
-  innermost loop.
+  its index goes up by the depth, a variable. Done 2026-12-30 (see
+  `COMPLETED.md`): the loop is 6 instructions to g++'s 5, and a call is
+  77,375.
 - **Counters that needn't be kept in a loop.** The other instruction in
   that loop is `filterCount++`. g++ adds the number of iterations once,
   after the loop.
+- **Literals moved back into loops.** The simplifier rewrites
+  `x + (n+2)` as `(x+n) + 2`, even if `n+2` was computed outside the
+  loop that `x` changes in. It was seen in the `factorLoops` test, where
+  the step of a reduced value is `n+2`: each step is an `add` and an
+  `addi`.
 - **Small procedures with branches.** `softmax` makes 2,760 calls a run
   to `saturatingRoundingDoublingHighMul`, which is over the inliner's
   limit. g++ inlines it. At about 20 instructions each, with the call,

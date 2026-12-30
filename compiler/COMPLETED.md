@@ -79,6 +79,30 @@ the branch.
     multiply-accumulate loop is the same, but it duplicates the code
     that follows the loop for each output and keeps more of the outer
     loops' values on the stack.
+  - Done 2026-12-30: coefficients that are variables, for innermost
+    loops. The index of `averagePool`'s inner loop goes up by the depth,
+    which is loaded outside the loop, so each iteration multiplied by it
+    and added twice where it now has one `add`. A coefficient is a
+    constant, or a constant times one variable bound outside the loop,
+    its factor. The step is computed once, before the loop, by a copy of
+    the multiplication. The loop's tests aren't replaced by tests of
+    such a value, as the factor might be negative or zero, so the index
+    stays. The test is `inductionVariable`. Per call, unchecked, before
+    and after:
+
+                                       default              with -unroll
+        averagePool               90,368     77,375      96,833     80,897
+        depthwiseConvolution   1,460,466  1,476,338   1,460,466  1,476,338
+
+    The other benchmarks and the TLS programs didn't change.
+    `depthwiseConvolution` saves a `mul` in each iteration but gets a
+    `j`, from where a block is placed (removed since; see "Blocks that
+    leave a loop, placed in it" below), and does more reloading, as the
+    new parameter needs a register in a loop that has none to spare.
+    With a profile it goes from 1,397,392 to 1,382,000, and
+    `averagePool` from 88,558 to 75,629. The size of the code changed in
+    seven other tests, by 1 to 11 instructions, for setting up the
+    values and the steps.
 - **Sign extension of 32-bit arithmetic.** An `int32` add or multiply
   is `add`/`mul` followed by `sext.w`, where `addw`/`mulw` would do
   both. Four `sext.w` per iteration here.
@@ -305,6 +329,24 @@ instructions per multiply-accumulate, against g++'s 13.7, 11.7 and
     `shape[1]`, and the load after it, can't move. Go rejects a
     constant index that is out of range for an array, so `arrayIndex`
     with a literal index can't trap.
+- **Blocks that leave a loop, placed in it.** Without a profile, the
+  block of reloads done when `depthwiseConvolution`'s innermost loop
+  exits was placed between the loop's test and the code that the test
+  falls into, which cost a `j` in each iteration. Done 2026-12-30
+  (`gatherLoops` in transform's `backend/assemble.go`): before
+  `rotateLoops`, each loop's blocks are put together, with any others
+  that were between them after the last. A profile's block order doesn't
+  use this. Per call, unchecked, before and after:
+
+                                     default                  with -unroll
+      convolution            1,351,155  1,351,155    1,153,694  1,139,774
+      pointwiseConvolution     747,465    747,465      595,922    593,874
+      depthwiseConvolution   1,476,338  1,440,242    1,476,338  1,440,242
+      softmax                  103,915    103,531      103,372    103,180
+      keywordSpotting       32,854,472 32,282,292   24,096,100 24,096,226
+
+  The other three benchmarks didn't change. The TLS client's code went
+  from 134,704 bytes to 134,656.
 
 ## Simplification
 
