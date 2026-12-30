@@ -177,9 +177,9 @@ func unrollFilter(n int) int {
 	return 0
 }
 
-// Loops that can't be unrolled, as the counter's first value isn't the
-// same each time, it doesn't always go up by the same amount, or there is
-// a loop in it.
+// Loops that can't be replaced by copies, as the counter's first value
+// isn't the same each time, it doesn't always go up by the same amount, or
+// there is a loop in it.
 // n = 3 -> 123, 145, 24
 func unrollNot(n int) int {
 	i := 0
@@ -236,7 +236,7 @@ func unrollLimit(n int) int {
 	return 0
 }
 
-// The same loop, done once more, which isn't unrolled.
+// The same loop, done once more, which isn't replaced by copies.
 func unrollOverLimit(n int) int {
 	sum := 0
 	for i := 0; i < 61; i++ {
@@ -262,7 +262,7 @@ func unrollClosureLimit(n int) int {
 	return 0
 }
 
-// The same loop, done once more, which isn't unrolled.
+// The same loop, done once more, which isn't replaced by copies.
 // n = 3 -> 37, 41, 37, 41
 func unrollOverClosureLimit(n int) int {
 	var fs [4]func() int

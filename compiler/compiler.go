@@ -27,6 +27,12 @@ var printListing = flag.Bool("listing", false, "Print listing.")
 var AddRuntimeChecks = flag.Bool("runtimechecks", true,
 	"Check indexes, slice bounds, and for negative shift counts.")
 
+// Whether to unroll loops.  This makes code faster but larger, so whether it
+// is worth doing depends on the program.  Loops that are done at most once
+// are always replaced by their bodies, which doesn't make the code larger.
+var UnrollLoops = flag.Bool("unroll", false,
+	"Unroll loops, which makes the code larger.")
+
 // The state of compiling a module, which CompileModule's phases share.
 // What link needs of it is then put in a moduleObjectT, and the rest is
 // discarded.  The modules of a program are put in one relocatable
@@ -271,7 +277,7 @@ func (module *moduleT) convert(sourceDir string, entryPointName string) {
 	module.findSpecializable(entryPointName == "")
 	module.specializeCalls()
 	for _, proc := range module.procs {
-		for cps.UnrollLoop(proc.Val) {
+		for cps.UnrollLoop(proc.Val, *UnrollLoops) {
 			front.SimplifyTopLevel(proc.Val)
 		}
 		if cps.RotateLoops(proc.Val) {
@@ -289,8 +295,13 @@ func (module *moduleT) convert(sourceDir string, entryPointName string) {
 				front.SimplifyTopLevel(proc.Val)
 			}
 		}
-		if cps.UnrollLoopsByFactor(proc.Val) {
+		if *UnrollLoops && cps.UnrollLoopsByFactor(proc.Val) {
 			front.SimplifyTopLevel(proc.Val)
+			// The limits for the unrolled loops are also computed just
+			// outside them.
+			if cps.HoistLoopInvariants(proc.Val) {
+				front.SimplifyTopLevel(proc.Val)
+			}
 		}
 	}
 	module.takeForwarders(forwarders)

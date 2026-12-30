@@ -3,7 +3,9 @@
 # See file LICENSE for notices and license.
 
 # Builds the C++ benchmarks in bin/: <name>-clang.elf and <name>-gcc.elf
-# for the emulator (rv64im, -O2), and <name>-native to check the results.
+# for the emulator (rv64im, -O2), <name>-gcc-unroll.elf, which is the
+# same with -funroll-loops, to compare with the Go compiler's -unroll, and
+# <name>-native to check the results.
 # fc is the fully-connected kernel, conv, pw and dw are the 3x3,
 # pointwise and depthwise convolutions, pool is average pooling, softmax
 # is softmax, ad is the anomaly-detection model and kws is the
@@ -34,8 +36,9 @@ build() {
   # clang++ uses the riscv gcc toolchain's C++ headers.
   clang++ --target=riscv64-unknown-elf --gcc-toolchain=/opt/riscv $ARCH $CXXFLAGS \
     $EMULATOR -mno-relax -nostdlib -fuse-ld=lld -Wl,-T,link.ld -o bin/$name-clang.elf start.S "$@"
-  $GXX $ARCH $CXXFLAGS $EMULATOR -mno-relax -nostdlib -T link.ld -Wl,--no-warn-rwx-segments \
-    -o bin/$name-gcc.elf start.S clz.cc "$@"
+  GXXFLAGS="$ARCH $CXXFLAGS $EMULATOR -mno-relax -nostdlib -T link.ld -Wl,--no-warn-rwx-segments"
+  $GXX $GXXFLAGS -o bin/$name-gcc.elf start.S clz.cc "$@"
+  $GXX $GXXFLAGS -funroll-loops -o bin/$name-gcc-unroll.elf start.S clz.cc "$@"
   g++ $CXXFLAGS -DNATIVE -o bin/$name-native "$@"
 }
 

@@ -391,6 +391,63 @@ instructions per multiply-accumulate, against g++'s 13.7, 11.7 and
     doesn't change, as its tests are of integers that aren't literals.
   - The TLS client's code grew from 140,844 bytes to 149,476, and
     compiling it takes about 2% longer.
+- **Unrolling loops in groups** (done, 2026-12-29). When the number of
+  times that a loop is done isn't known, or isn't a multiple of a factor, a
+  new loop does up to eight iterations for each test for as long as there
+  are enough left, and the original loop does the rest (transform's
+  `cps/unroll_groups.go`). The test must be `<`, with nothing conditional
+  between it and the jump back. A loop that starts at a literal has one
+  more test, and any other loop over integers has two, as its limit might
+  wrap around when steps are subtracted from it.
+  - It isn't done with a factor of less than four, which is for loops of
+    more than 30 calls. Their copies save too little. Unrolling the filter
+    loop of `depthwiseConvolution` by three made it 5% slower unchecked.
+  - Unrolling is now done only with the compiler's `-unroll` flag, as it
+    makes the code larger and there is little point in it for TLS. Loops
+    that are done at most once are always replaced, which makes the code
+    smaller. Without the flag the TLS client is 135,092 bytes, and with it
+    184,320.
+  - Instructions per call without and with `-unroll`, before the next
+    change:
+
+    | | unchecked | with `-unroll` | checked | with `-unroll` |
+    |---|---|---|---|---|
+    | `fullyConnected` | 149,526 | 108,833 | 215,515 | 202,474 |
+    | `anomalyDetection` | 2,168,152 | 1,509,424 | 3,238,510 | 3,017,454 |
+    | `convolution` | 1,374,696 | 1,185,307 | 1,775,372 | 1,899,576 |
+    | `pointwiseConvolution` | 753,626 | 604,199 | 1,048,604 | 1,034,340 |
+    | `depthwiseConvolution` | 1,489,747 | 1,489,747 | 1,624,257 | 1,624,257 |
+    | `averagePool` | 90,368 | 97,152 | 98,563 | 105,351 |
+    | `softmax` | 104,043 | 103,450 | 110,004 | 109,587 |
+    | `keywordSpotting` | 32,854,474 | 24,158,333 | 42,854,898 | 38,966,021 |
+
+  - Loops that are done only a few times can get slower. Each time that
+    `averagePool` enters its inner loop, which is done five times and so
+    never gets to a group, takes four more instructions, and these are 6,400
+    of the 6,784 that unrolling adds. The rest are reloads of spilled
+    variables. The checked `convolution` was slower because eight variables
+    were spilled around its inner loop. None of them needed to be, and with
+    the next change it is faster.
+- **An exact test for merging in the register allocator** (done,
+  2026-12-29). Two chains were merged, or a link put in a chain, only if
+  the Briggs or the George test showed that the result could be colored.
+  These only look at the neighbors, and a variable that is live throughout
+  an unrolled loop has many, few of them live at the same time. In the
+  unrolled `averagePool` links were spilled where at most 21 of the 26
+  registers allowed were in use. When both tests fail the coloring's
+  removal of chains is now tried to see if it would succeed
+  (`staysColorable` in transform's `regs/reg_merge.go`).
+  - Unchecked and with `-unroll`, `convolution` went from 1,185,307 to
+    1,153,694 instructions, `depthwiseConvolution` from 1,489,747 to
+    1,460,466, `pointwiseConvolution` from 604,199 to 595,922, and
+    `keywordSpotting` from 24,158,333 to 24,096,100. The checked
+    `convolution` went from 1,899,576 to 1,718,695 with `-unroll`, and from
+    1,775,372 to 1,764,070 without it.
+  - The garbage collector's tests run about 2% fewer instructions. Most of
+    the tests don't change, and only `groupExits` is more than 0.1% slower,
+    by up to 1%.
+  - The TLS client's code shrank from 135,092 bytes to 134,704. Compiling
+    and running `averagePool` takes about 1% longer, and 5% with `-unroll`.
 - **Load and store offsets** (done, 2026-12-29). A load or a store at a
   fixed distance from a pointer, such as of a field or an element with a
   constant index, uses the instruction's 12-bit offset instead of

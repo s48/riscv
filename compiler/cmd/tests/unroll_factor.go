@@ -124,11 +124,13 @@ func factorExits(n int) int {
 	return 0
 }
 
-// Loops that can't be unrolled.  The first is done a prime number of times.
-// The next two are done as many times as their limits say only if they
-// don't wrap, which they do here.  (The first trip of each is done before
-// the loop, as its test is at the bottom, which leaves 320.)  The last is
-// done a number of times that isn't known.
+// Loops whose number of iterations isn't a multiple of a factor, so that they
+// are unrolled in groups (see unroll_groups.go).  The first is done a prime
+// number of times.  The next two are done as many times as their limits say
+// only if they don't wrap, which they do here, so these must not be treated
+// as known.  (The first trip of each is done before the loop, as its test is
+// at the bottom, which would leave 320.)  The last is done a number of times
+// that isn't known.
 // n = 3 -> 1547468745952154275, 1, 1, 7675903290902621504,
 // 5614002483089614293
 func factorNot(n int) int {

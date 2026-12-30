@@ -59,6 +59,19 @@ would make this repeatable on the TLS code.
   definition and use took it to 354, but that isn't a general
   approach. The real fix is a pass just before register allocation
   that reorders calls to reduce pressure.
+- **The register allocator** (noted 2026-12-29) never reconsiders a link
+  that it has spilled. Merging now refuses a link only if the coloring
+  algorithm would then fail (see `COMPLETED.md`), so what is left to
+  improve is which links are spilled. Two things that were tried:
+  - A link for a variable that is live across a loop but not used in it is
+    as long as the whole loop, so that it comes after shorter links with
+    similar counts. Counting its length as zero, or putting it before
+    others with similar counts, made `depthwiseConvolution` 2-3% slower
+    and the other kernels no better. Why hasn't been looked at.
+  - Before the change to merging, giving spilled links the registers that
+    are free after coloring didn't help. Using any free register added
+    moves and made most of the kernels up to 5% slower, and using one only
+    if no move was needed into it changed nothing.
 - **The block-copy routines** (`copyDoublewords`, `zeroDoublewords`)
   move each word through `t0` alone, so that call sites clobber
   nothing more than before. On real hardware, loading several words
@@ -342,19 +355,15 @@ C++.
   - A literal that a loop uses in a register is loaded each time around,
     where a parameter stays in a register. This is why the lengths that
     indexes are checked against aren't built in.
-- **Unrolling loops** (loops done a small, known number of times are
-  replaced by copies, and those done a known multiple of some factor are
-  unrolled by that factor, 2026-12-29; see `COMPLETED.md`). Still to do:
-  - Unrolling by a factor when the number of trips isn't known or isn't a
-    multiple of one, as in `anomalyDetection`, where it is a parameter of
-    the kernel. The copies shouldn't each test the counter, which matters
-    most on pipelined processors, where every branch can cost more than
-    its one instruction. Instead the unrolled loop would test once that
-    there are enough trips left for all of its copies, and a second copy
-    of the original loop would do the leftovers.
-  - Finding the number of trips when the test is of integers that aren't
-    literals, as in the checked `keywordSpotting`. The distance between
-    them can be known, but they might wrap around.
+- **Unrolling loops** (with the `-unroll` flag, loops done a small, known
+  number of times are replaced by copies, and others are unrolled by a
+  factor, with a second loop for the leftovers if there can be any,
+  2026-12-29; see `COMPLETED.md`). Still to do:
+  - Not unrolling loops that are done only a few times, which can make them
+    slower, as in `averagePool`. A profile has the number of trips, but
+    isn't attached until just before register allocation, after unrolling.
+  - Unrolling in groups when a conditional is between the test and the jump
+    back, as in a loop with its test at the top and a `break`.
   - In an unrolled loop the test uses the last copy's pointer, which takes
     an `addi` that would not be needed if the limit were changed instead.
   - Rotating loops that have a `break` or a `return`. What follows such a
