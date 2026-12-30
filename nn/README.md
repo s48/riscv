@@ -113,16 +113,16 @@ the difference between the costs of two numbers of layers.
 |---|---|---|---|---|
 | 1: 10x4 convolution, 1 channel into 64 | 5,475,875 | 12,085,150 | 11,237,665 | 6,336,529 |
 | 2: 3x3 depthwise convolution | 1,388,910 | 3,029,863 | 2,616,285 | 1,886,410 |
-| 3: 1x1 convolution | 4,542,266 | 5,049,156 | 5,678,090 | 6,614,310 |
-| 4-9: 2 and 3, three more times | 17,792,591 | 24,236,776 | 24,883,476 | 25,501,218 |
+| 3: 1x1 convolution | 3,262,268 | 5,049,156 | 5,678,090 | 6,614,310 |
+| 4-9: 2 and 3, three more times | 13,952,597 | 24,236,776 | 24,883,476 | 25,501,218 |
 | 10: average pooling | 67,358 | 66,553 | 106,426 | 80,237 |
-| 11: fully connected | 6,564 | 7,477 | 8,305 | 10,450 |
-| 12: softmax | 1,954 | 1,631 | 2,059 | 2,085 |
-| `keywordSpotting` | 29,275,481 | 44,476,606 | 44,532,306 | 40,431,190 |
+| 11: fully connected | 4,644 | 7,477 | 8,305 | 9,106 |
+| 12: softmax | 1,927 | 1,631 | 2,059 | 2,058 |
+| `keywordSpotting` | 24,153,542 | 44,476,606 | 44,532,306 | 40,429,819 |
 
 The Go compiler makes copies of the kernels with the model's parameters
-and shapes built in (see `compiler/specialize.go`), and then unrolls the
-loops that are done only a few times. The C++ compilers
+and shapes built in (see `compiler/specialize.go`), and then unrolls
+loops, replacing those that are done only a few times. The C++ compilers
 can't, as the kernels are compiled separately from the model, as they are
 in TensorFlow Lite Micro. In one file with the model, g++ -O3 does the
 same and also unrolls loops: 24.9 million instructions, or 29.6 million

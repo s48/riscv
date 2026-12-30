@@ -205,6 +205,29 @@ func (primop *dataIndexPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, re
 	return uses(intIn, intIn), uses(intOut)
 }
 
+// If this is an unchecked dataIndex of a literal index, combines it with any
+// others that index from its output, so that dataIndex(dataIndex(p, 1), 2)
+// becomes dataIndex(p, 3).  Unrolling loops makes these.  The uses of the
+// output can be changed only once the code below has been simplified.
+func (primop *dataIndexPrimopT) Simplify(call *cps.CallNodeT) {
+	cps.SimplifyNext(call)
+	if len(call.Inputs) != 2 || !cps.IsLiteralNode(call.Inputs[1]) {
+		return
+	}
+	pointer := call.Outputs[0]
+	for _, ref := range slices.Clone(pointer.Refs) {
+		user := ref.Parent()
+		if user.Primop == call.Primop && len(user.Inputs) == 2 &&
+			ref.Index() == 0 && cps.IsLiteralNode(user.Inputs[1]) &&
+			elementSizeAt(user.Outputs[0]) == elementSizeAt(pointer) {
+
+			index := valueAsInt(call.Inputs[1]) + valueAsInt(user.Inputs[1])
+			cps.ReplaceInput(user.Inputs[1], makeIntLiteral(index))
+			cps.ReplaceInput(ref, cps.CopyNodeTree(call.Inputs[0]))
+		}
+	}
+}
+
 // Without the length, the address is data + index*size, which is linear
 // arithmetic.  With it, the call may trap.
 func (primop *dataIndexPrimopT) Expression(call *cps.CallNodeT) (cps.ExpressionT, int64) {

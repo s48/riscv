@@ -343,29 +343,42 @@ C++.
     where a parameter stays in a register. This is why the lengths that
     indexes are checked against aren't built in.
 - **Unrolling loops** (loops done a small, known number of times are
-  replaced by copies, 2026-12-29; see `COMPLETED.md`). Still to do:
-  - Unrolling by a factor, for loops that are done too many times to be
-    replaced. The loop where the 1x1 convolutions in `keywordSpotting`
-    spend their time is done 64 times, and 3 of its 8 instructions are
-    for the loop itself.
-    The copies in the unrolled loop shouldn't each test the counter,
-    which matters most on pipelined processors, where every branch can
-    cost more than its one instruction. Instead the unrolled loop tests
-    once that there are enough trips left for all of its copies, and a
-    second copy of the original loop does the leftovers. The second loop
-    isn't needed when the number of trips is known and is a multiple of
-    the factor, as with the 64 here.
+  replaced by copies, and those done a known multiple of some factor are
+  unrolled by that factor, 2026-12-29; see `COMPLETED.md`). Still to do:
+  - Unrolling by a factor when the number of trips isn't known or isn't a
+    multiple of one, as in `anomalyDetection`, where it is a parameter of
+    the kernel. The copies shouldn't each test the counter, which matters
+    most on pipelined processors, where every branch can cost more than
+    its one instruction. Instead the unrolled loop would test once that
+    there are enough trips left for all of its copies, and a second copy
+    of the original loop would do the leftovers.
+  - Finding the number of trips when the test is of integers that aren't
+    literals, as in the checked `keywordSpotting`. The distance between
+    them can be known, but they might wrap around.
+  - In an unrolled loop the test uses the last copy's pointer, which takes
+    an `addi` that would not be needed if the limit were changed instead.
   - Rotating loops that have a `break` or a `return`. What follows such a
     loop is in a lambda that is bound in the loop's header, and
     `RotateLoops` leaves loops with lambdas in their headers as they are.
     The unroller moves these lambdas to before the loop (`moveLambdas`),
     which could be done for all loops.
+    Such a loop can be unrolled by a factor without being rotated, but if
+    its test is at the top then the trip that only does the test counts as
+    one, so a loop of 64 has 65 and is unrolled by five and one of 96 has
+    97 and isn't unrolled.
   - Only the size of the copies is limited, and not how much a procedure
     grows in all or how often it runs.
   - A frame whose spill slots go past 2047 bytes makes the compiler panic
     ("sFormat imm12 out of range"), as the saved registers are stored
     after them with offsets from `sp`. Seen only in a prototype with a
     limit of 2000 calls.
+- **Common subexpression elimination** (noted 2026-12-29). Transform's
+  `cps/cse.go`, a first step towards eliminating partial redundancies, is
+  never called, as it didn't help much with the compiler's previous use.
+  It might now: the depthwise convolution in `keywordSpotting`, whose
+  filter loops are unrolled, computes `y-1`, `y+1` and `y*5` several times
+  each before its inner loops. Values would be live for longer, and that
+  procedure already spills many, so it has to be measured.
 - **Simplifying again after each pass** (compile time; noted and
   measured 2026-12-28). `foldConstantReads`, the inliner,
   `specializeCalls`, loop rotation, moving loop-invariant code and

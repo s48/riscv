@@ -289,6 +289,9 @@ func (module *moduleT) convert(sourceDir string, entryPointName string) {
 				front.SimplifyTopLevel(proc.Val)
 			}
 		}
+		if cps.UnrollLoopsByFactor(proc.Val) {
+			front.SimplifyTopLevel(proc.Val)
+		}
 	}
 	module.takeForwarders(forwarders)
 	for _, proc := range module.procs {

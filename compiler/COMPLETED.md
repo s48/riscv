@@ -365,6 +365,32 @@ instructions per multiply-accumulate, against g++'s 13.7, 11.7 and
     with it. `anomalyDetection` didn't change, as its loops are long.
   - The TLS client's code grew from 142,172 bytes to 151,900, and
     compiling it takes about 6% longer (3.6 seconds to 3.9).
+- **Unrolling loops by a factor** (done, 2026-12-29). A loop that is done
+  too many times to be replaced by copies does up to eight iterations for
+  each test, if the number of times that it is done is known and is a
+  multiple of the factor (transform's `cps/unroll_factor.go`). It is done
+  after induction variables are reduced, when each array has one pointer
+  that is stepped, so that the copies use offsets from it. Unrolling the
+  1x1 convolution's loop by four before that, by hand, only went from 8
+  instructions per trip to 7.25, as each copy got its own pointers.
+  - The number of trips is worked out from the tree (`cps/trip_count.go`)
+    and not kept from before the test was replaced, as a later pass might
+    make a saved number wrong. Each parameter of the loop is matched with
+    the argument that the jump back passes for it, to find one that is
+    stepped and tested. Its first value and the limit needn't be known,
+    only the distance between them.
+    If there are several the smallest count is used.
+  - The test can be anywhere that every trip goes through, and there can be
+    other conditionals and `break`s. A parameter of the code after a
+    conditional that is always passed the same variable is replaced by it
+    (`substituteSameArgument` in transform's `cps/simplify.go`), so that a
+    counter that is stepped before an `if` is still seen to be one.
+  - `keywordSpotting` went from 29.28 to 24.15 million instructions
+    unchecked, against 24.9 for g++ -O3 in one file with the model. The
+    1x1 loop is 44 instructions for eight trips. The checked version
+    doesn't change, as its tests are of integers that aren't literals.
+  - The TLS client's code grew from 140,844 bytes to 149,476, and
+    compiling it takes about 2% longer.
 - **Load and store offsets** (done, 2026-12-29). A load or a store at a
   fixed distance from a pointer, such as of a field or an element with a
   constant index, uses the instruction's 12-bit offset instead of
