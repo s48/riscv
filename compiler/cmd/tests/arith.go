@@ -599,3 +599,123 @@ func byteRune(n int) int {
 	print(int(u + s[0]))
 	return 0
 }
+
+// Signed division and remainder by powers of two use shifts, and round
+// towards zero as DIV and REM do.  Each result is compared with the one for
+// a divisor that isn't known at compile time.  The values include the
+// smallest and largest of their types, and those on either side of the
+// multiples of the divisor.
+// one = 1 -> 0, 0, 0, 0, -3, -1, 0, -5, -2, -1073741824
+func signedPowers(one int) int {
+	print(powers64(one))
+	print(powers32(one))
+	print(powers16(one))
+	print(powers8(one))
+	x := -13 * one
+	print(x / 4)
+	print(x % 4)
+	print((x + 13) % 4)
+	print((x + 3) / 2)
+	print(int(int8(x+3)) % 8)
+	print(int(int32(-1<<31*one) / 2))
+	return 0
+}
+
+// Values near the multiple 'm' of 'power' in the 64-bit integers, for
+// i from 0 to 4.
+func nearMultiple(power int, m int, i int) int {
+	return power*m + i - 2
+}
+
+// The number of wrong quotients and remainders.
+func powers64(one int) int {
+	wrong := 0
+	for m := -3; m <= 3; m++ {
+		for i := 0; i < 5; i++ {
+			// Those for 1<<62 include the smallest and largest integers,
+			// as its multiples wrap.
+			x := nearMultiple(one<<1, m, i)
+			if x/(1<<1) != x/(one<<1) || x%(1<<1) != x%(one<<1) {
+				wrong++
+			}
+			x = nearMultiple(one<<2, m, i)
+			if x/(1<<2) != x/(one<<2) || x%(1<<2) != x%(one<<2) {
+				wrong++
+			}
+			x = nearMultiple(one<<11, m, i)
+			if x/(1<<11) != x/(one<<11) || x%(1<<11) != x%(one<<11) {
+				wrong++
+			}
+			x = nearMultiple(one<<12, m, i)
+			if x/(1<<12) != x/(one<<12) || x%(1<<12) != x%(one<<12) {
+				wrong++
+			}
+			x = nearMultiple(one<<31, m, i)
+			if x/(1<<31) != x/(one<<31) || x%(1<<31) != x%(one<<31) {
+				wrong++
+			}
+			x = nearMultiple(one<<62, m, i)
+			if x/(1<<62) != x/(one<<62) || x%(1<<62) != x%(one<<62) {
+				wrong++
+			}
+			if x/(1<<1) != x/(one<<1) || x%(1<<31) != x%(one<<31) {
+				wrong++
+			}
+		}
+	}
+	return wrong
+}
+
+func powers32(one int) int {
+	wrong := 0
+	for m := -3; m <= 3; m++ {
+		for i := 0; i < 5; i++ {
+			x := int32(nearMultiple(one<<30, m, i))
+			d := int32(one << 30)
+			if x/(1<<30) != x/d || x%(1<<30) != x%d {
+				wrong++
+			}
+			d = int32(one << 1)
+			if x/(1<<1) != x/d || x%(1<<1) != x%d {
+				wrong++
+			}
+			d = int32(one << 12)
+			if x/(1<<12) != x/d || x%(1<<12) != x%d {
+				wrong++
+			}
+		}
+	}
+	return wrong
+}
+
+func powers16(one int) int {
+	wrong := 0
+	for n := -1 << 15; n < 1<<15; n += 97 {
+		x := int16(n)
+		d := int16(one << 14)
+		if x/(1<<14) != x/d || x%(1<<14) != x%d {
+			wrong++
+		}
+		d = int16(one << 5)
+		if x/(1<<5) != x/d || x%(1<<5) != x%d {
+			wrong++
+		}
+	}
+	return wrong
+}
+
+func powers8(one int) int {
+	wrong := 0
+	for n := -1 << 7; n < 1<<7; n++ {
+		x := int8(n)
+		d := int8(one << 6)
+		if x/(1<<6) != x/d || x%(1<<6) != x%d {
+			wrong++
+		}
+		d = int8(one << 1)
+		if x/(1<<1) != x/d || x%(1<<1) != x%d {
+			wrong++
+		}
+	}
+	return wrong
+}

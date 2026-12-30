@@ -116,7 +116,8 @@ the branch.
     a loop header that ends with a branch is placed after the block
     that jumps back to it. Entering the loop is a `j`
     to the header, where testing before the loop would be a branch
-    past it.
+    past it. `rotateLoops` was deleted on 2026-12-30, when ordering blocks
+    by their counts replaced it (see "Block layout without a profile").
 
 The rest of this section was seen in the convolution benchmarks
 (`../nn`, 2026-12-26): `convolution` (3x3), `pointwiseConvolution`
@@ -346,7 +347,42 @@ instructions per multiply-accumulate, against g++'s 13.7, 11.7 and
       keywordSpotting       32,854,472 32,282,292   24,096,100 24,096,226
 
   The other three benchmarks didn't change. The TLS client's code went
-  from 134,704 bytes to 134,656.
+  from 134,704 bytes to 134,656. Replaced later the same day by the next
+  item.
+- **Block layout without a profile.** Blocks were placed in the order that
+  `cps.FindLoopBlocks` gives them, changed by `gatherLoops` and
+  `rotateLoops`. That puts a join before the arms that jump to it, so that
+  one arm of `if c {x = 1} else {x = 2}` did two jumps and the other a
+  branch and a jump. Done 2026-12-30: the blocks are now always ordered by
+  their counts (`orderByCounts` in transform's `backend/block_order.go`),
+  which without a profile are estimates (`estimateCounts`). A loop is
+  assumed to be left on one trip in ten, and the arms of a conditional are
+  otherwise equally likely. `gatherLoops` and `rotateLoops` were deleted.
+  Taking the arm that leaves a loop to be as
+  likely as the other made `factorExits` 8% slower.
+- **Dividing by a power of two.** Done 2026-12-30. Unsigned `/` and `%`
+  become `>>` and `&` in the simplifier (`arith_rules.go`), where they
+  combine with others. Signed ones are shifts and an add
+  (`generatePowerDivision` in `arith_primop.go`), as Go rounds towards
+  zero: `/` is up to four instructions and `%` up to six, instead of a `div`
+  or `rem` and loading the divisor. That is more instructions but should
+  take less time on real hardware, where a division takes many cycles. It
+  adds 2,776 instructions to a call of `softmax`.
+
+  Per call, unchecked, before and after block layout, dividing with shifts,
+  and not counting lambdas' `let`s (see "Inlining small procedures" below):
+
+                                     default                  with -unroll
+      fullyConnected           149,526    149,460      108,639    108,572
+      anomalyDetection       2,168,152  2,166,470    1,509,424  1,507,742
+      convolution            1,351,155  1,328,888    1,139,774  1,125,251
+      pointwiseConvolution     747,465    737,142      593,874    583,551
+      depthwiseConvolution   1,440,242  1,377,903    1,440,242  1,377,903
+      averagePool               77,375     75,768       80,897     79,162
+      softmax                  103,531     74,981      103,180     74,581
+      keywordSpotting       32,282,292 31,787,099   24,096,226 23,521,248
+
+  The TLS client's code went from 134,656 bytes to 133,720.
 
 ## Simplification
 
@@ -522,6 +558,12 @@ instructions per multiply-accumulate, against g++'s 13.7, 11.7 and
   `cps/inline.go`). The limit was 12 until 2026-12-26, when it was
   raised so that the convolution kernels' `Offset`, 13 calls, is
   inlined.
+  - Since 2026-12-30 a `let` or `letrec` that binds only jump lambdas isn't
+    counted, as it makes no code (`CodeSize` in transform's
+    `cps/cost.go`). That lets `saturatingRoundingDoublingHighMul`, 17
+    before, be inlined. By itself it took `softmax` from 103,531
+    instructions to 79,947 and left the TLS client's code the same size.
+    Raising the limit to 20 instead made that code 7,792 bytes larger.
 - **Constant folding.** Integer arithmetic is folded, and identities
   such as `1*x` are removed, by the rewrite rules in `arith_rules.go`
   (2026-12-12).

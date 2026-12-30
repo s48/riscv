@@ -163,6 +163,14 @@ const arithmeticRules = `
 ((>> 0 (U x)) 0
  (not (signed U)))
 
+; Unsigned division by a power of two.  Signed division rounds towards
+; zero, where a shift rounds down, so it takes more than a shift (see
+; signedPowerDivisor in arith_primop.go).
+((/ (T x) 'a) (>> x '(log2 a))
+ (and (not (signed T)) (powerOfTwo a)))
+((% (T x) 'a) (& x '(- a 1))
+ (and (not (signed T)) (powerOfTwo a)))
+
 ; Subtracting a literal is adding its negation, which leaves fewer
 ; forms to reassociate.
 ((- x 'a) (+ x '(negate a)))

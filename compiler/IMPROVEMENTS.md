@@ -29,12 +29,10 @@ would make this repeatable on the TLS code.
 
 ## Code generation
 
-- **Multiplying and dividing by powers of two.** These compile to `mul`
-  and `divu`, which were 5.6% of `collectStress`'s instructions, where
-  shifts would do (and `andi` for `%` with an unsigned operand).
-  - `bitmapWord`'s `/8/64*8` is three of them.
-  - On real hardware `divu` takes many cycles, so instruction counts
-    understate the cost.
+- **Multiplying by powers of two** compiles to `mul`, where a shift would
+  do. It and `divu` were 5.6% of `collectStress`'s instructions;
+  `bitmapWord`'s `/8/64*8` was three of them.
+  - Dividing by them is done (2026-12-30; see `COMPLETED.md`).
 - **Package variable reads and writes** are `auipc`, `addi`, then the
   load or store, three instructions. With the `R_RISCV_PCREL_LO12_I`
   or `_S` relocation on the load or store itself they would be two.
@@ -205,9 +203,9 @@ instructions per multiply-accumulate, against g++'s 13.7, 11.7 and
   branches each would save by falling through, and the chains are
   placed with the most often run first. Loops come out rotated without
   a separate step. Over all the tests, 1.9% fewer instructions run
-  with a profile than without one. Without a profile, blocks are still placed in the
-  order that `cps.FindLoopBlocks` gives them, changed only by the
-  assembler's `rotateLoops` (`backend/assemble.go`).
+  with a profile than without one. Since 2026-12-30 blocks are ordered in the same way
+  without a profile, using estimated counts (see `COMPLETED.md`). What
+  follows was seen before that.
   - Layout counts the jumps and branches executed, which is what the
     emulator measures. It doesn't try to make each conditional's usual
     case fall through, which real hardware would reward (see "Wait for
@@ -248,7 +246,7 @@ instructions per multiply-accumulate, against g++'s 13.7, 11.7 and
     benchmarks slower except `depthwiseConvolution` (`fullyConnected`
     went from 149,539 to 165,730), and leaving a header in place when
     the block that jumps back to it ends with a branch changed none of
-    them. Without a profile, `rotateLoops` is still all there is.
+    them.
 
 The rest of this section was seen in the `averagePool` and `softmax`
 benchmarks (`../nn`, 2026-12-28), translated from TensorFlow Lite
@@ -273,9 +271,10 @@ C++.
   limit. g++ inlines it. At about 20 instructions each, with the call,
   they are about half of the total. Most of the calls have a constant or
   two equal arguments, which would settle some of the tests if they were
-  inlined.
-- **Dividing by a power of two**, again (see the start of this section).
-  That procedure divides by 2^31 with a `div`, where g++ uses shifts.
+  inlined. Done 2026-12-30: it was one over the limit, and two of the calls
+  counted were `let`s that bind only jump lambdas, which make no code (see
+  "Inlining small procedures" in `COMPLETED.md`). A call of `softmax` is
+  now 74,981 instructions.
 - **Filters with one input channel.** The first layer of
   `keywordSpotting` is the only large one that is slower than g++'s
   (12,950,872 instructions to 12,085,150). Its input has one channel, so

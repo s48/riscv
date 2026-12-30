@@ -72,11 +72,11 @@ results natively.
 
 | Instructions per call | `fullyConnected` (256 inputs, 64 outputs) | `anomalyDetection` (one inference) |
 |---|---|---|
-| Go, this compiler, unchecked | 108,639 | 1,509,424 |
+| Go, this compiler, unchecked | 108,572 | 1,507,742 |
 | C++, g++ 16.1 -O2 | 149,821 | 2,438,114 |
 | C++, g++ 16.1 -O2 -funroll-loops | 107,064 | 1,751,249 |
 | C++, clang++ 14 -O2 | 166,511 | 2,709,529 |
-| Go, this compiler, checked | 201,504 | 3,010,716 |
+| Go, this compiler, checked | 201,437 | 3,009,034 |
 
 (C++ 2026-12-26 and, with `-funroll-loops`, 2026-12-29, Go 2026-12-30; `compiler/COMPLETED.md` and `compiler/IMPROVEMENTS.md` say
 where the difference is.)
@@ -89,11 +89,11 @@ versions are `conv`, `pw` and `dw` in `c/bin`.
 
 | Instructions per call | `convolution` | `pointwiseConvolution` | `depthwiseConvolution` |
 |---|---|---|---|
-| Go, this compiler, unchecked | 1,139,774 | 593,874 | 1,440,242 |
+| Go, this compiler, unchecked | 1,125,251 | 583,551 | 1,377,903 |
 | C++, g++ 16.1 -O2 | 1,370,052 | 769,128 | 1,619,577 |
 | C++, g++ 16.1 -O2 -funroll-loops | 1,143,478 | 602,746 | 1,606,424 |
 | C++, clang++ 14 -O2 | 1,442,960 | 864,453 | 1,379,026 |
-| Go, this compiler, checked | 1,704,775 | 987,099 | 1,590,155 |
+| Go, this compiler, checked | 1,690,252 | 976,776 | 1,527,816 |
 
 (C++ 2026-12-26 and, with `-funroll-loops`, 2026-12-29, Go 2026-12-30.)
 
@@ -104,11 +104,11 @@ of the one in MLPerf Tiny's keyword-spotting model, and `softmax` is of
 
 | Instructions per call | `averagePool` | `softmax` |
 |---|---|---|
-| Go, this compiler, unchecked | 80,897 | 103,180 |
+| Go, this compiler, unchecked | 79,162 | 74,581 |
 | C++, g++ 16.1 -O2 | 66,449 | 74,702 |
 | C++, g++ 16.1 -O2 -funroll-loops | 80,847 | 74,738 |
 | C++, clang++ 14 -O2 | 106,370 | 90,761 |
-| Go, this compiler, checked | 95,492 | 109,077 |
+| Go, this compiler, checked | 93,757 | 80,592 |
 
 (C++ 2026-12-28 and, with `-funroll-loops`, 2026-12-29, Go 2026-12-30.)
 
@@ -120,14 +120,14 @@ the difference between the costs of two numbers of layers.
 
 | Instructions per call | Go, unchecked | g++ | g++ -funroll-loops | clang++ | Go, checked |
 |---|---|---|---|---|---|
-| 1: 10x4 convolution, 1 channel into 64 | 5,475,951 | 12,085,150 | 13,437,767 | 11,237,665 | 6,320,656 |
-| 2: 3x3 depthwise convolution | 1,373,365 | 3,029,863 | 3,004,073 | 2,616,285 | 1,806,599 |
-| 3: 1x1 convolution | 3,262,268 | 5,049,156 | 3,728,173 | 5,678,090 | 6,206,311 |
-| 4-9: 2 and 3, three more times | 13,905,962 | 24,236,776 | 20,196,457 | 24,883,476 | 24,037,787 |
-| 10: average pooling | 72,164 | 66,553 | 80,950 | 106,426 | 86,639 |
-| 11: fully connected | 4,645 | 7,477 | 5,503 | 8,305 | 9,105 |
-| 12: softmax | 1,908 | 1,631 | 1,600 | 2,059 | 2,046 |
-| `keywordSpotting` | 24,096,226 | 44,476,606 | 40,454,523 | 44,532,306 | 38,469,109 |
+| 1: 10x4 convolution, 1 channel into 64 | 5,151,410 | 12,085,150 | 13,437,767 | 11,237,665 | 5,996,115 |
+| 2: 3x3 depthwise convolution | 1,303,402 | 3,029,863 | 3,004,073 | 2,616,285 | 1,742,181 |
+| 3: 1x1 convolution | 3,270,143 | 5,049,156 | 3,728,173 | 5,678,090 | 6,214,186 |
+| 4-9: 2 and 3, three more times | 13,719,698 | 24,236,776 | 20,196,457 | 24,883,476 | 23,868,158 |
+| 10: average pooling | 70,563 | 66,553 | 80,950 | 106,426 | 85,038 |
+| 11: fully connected | 4,632 | 7,477 | 5,503 | 8,305 | 9,092 |
+| 12: softmax | 1,437 | 1,631 | 1,600 | 2,059 | 1,561 |
+| `keywordSpotting` | 23,521,248 | 44,476,606 | 40,454,523 | 44,532,306 | 37,916,297 |
 
 The Go compiler makes copies of the kernels with the model's parameters
 and shapes built in (see `compiler/specialize.go`), and then unrolls

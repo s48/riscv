@@ -197,3 +197,19 @@ func moreIdentities(x int, y int) int {
 	print(0 >> n)
 	return 0
 }
+
+// Unsigned division and remainder by powers of two are a shift and an '&',
+// which combine with the others: (x / 8) / 64 is x >> 9.  The divisor of
+// 2^63 is one that would be negative if it were signed.
+// x = 1<<63 + 1005 -> 1<<60 + 125, 5, 1<<54 + 1, 1, 1005, 29, 13
+func unsignedPowers(x uint) int {
+	print(x / 8)
+	print(x % 8)
+	print(x / 8 / 64)
+	print(x / (1 << 63))
+	print(x % (1 << 63))
+	c := uint8(x)
+	print(uint(c / 8))
+	print(uint(c % 32))
+	return 0
+}

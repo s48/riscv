@@ -32,7 +32,8 @@ func init() {
 	// (For 64 bits DIV already gives the minimum value.)  MUL's low
 	// 64 bits are the same regardless of signedness.
 	//
-	// '/' and '%' check for a zero divisor.
+	// '/' and '%' check for a zero divisor.  Those with a power of two for
+	// a divisor use shifts instead (see signedPowerDivisor).
 	addPrimop(&binopPrimopT{"+", funct37T{0, 0, true}, nil})
 	addPrimop(&binopPrimopT{"-", funct37T{0, 0x20, true}, nil})
 	addPrimop(&binopPrimopT{"^", funct37T{4, 0, false}, nil})
@@ -92,7 +93,8 @@ func (primop *binopPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUse
 		panicf("%s of values with several parts is not supported", primop.name)
 	}
 	_, isImmediate := primop.immediate(call)
-	if isImmediate {
+	_, isPower := primop.signedPowerDivisor(call)
+	if isImmediate || isPower {
 		return uses(intIn, nil), uses(intOut)
 	} else {
 		return uses(intIn, intIn), uses(intOut)
@@ -131,6 +133,49 @@ func (primop *binopPrimopT) immediate(call *cps.CallNodeT) (int, bool) {
 	return 0, false
 }
 
+// Returns n, and whether there is one, such that 'call' is a signed '/' or
+// '%' by the literal 2^n, with 1 <= n.  These use shifts, as a division
+// takes many cycles even when its divisor is simple.  The unsigned ones
+// have already been made into other operations by the simplifier.
+func (primop *binopPrimopT) signedPowerDivisor(call *cps.CallNodeT) (int, bool) {
+	literal, isLiteral := call.Inputs[1].(*cps.LiteralNodeT)
+	if primop.signed == nil || !isLiteral || !isSignedType(call.Outputs[0].Type.(nativeTypeT)) {
+		return 0, false
+	}
+	n, isPower := cps.PowerOfTwo(literal.Constant())
+	return n, isPower && 1 <= n
+}
+
+// The quotient or remainder of a signed x divided by 2^n, which Go rounds
+// towards zero.  An arithmetic shift rounds down instead, which differs if
+// x is negative, so 2^n - 1 is first added to a negative x.  That is the
+// top n bits of a word of copies of x's sign bit.  It is still in rTemp
+// when the remainder needs it: (x+bias) % 2^n is the low n bits of x+bias,
+// and x's remainder is that less the bias.  A narrow x is sign-extended, so
+// this is done with all 64 bits, and the result fits in x's type.
+func (primop *binopPrimopT) generatePowerDivision(insts *riscvInstsT, call *cps.CallNodeT, n int) {
+	x := call.Inputs[0]
+	out := call.Outputs[0]
+	if n == 1 {
+		insts.iFormat(63, x, 5, rTemp, 0x13) // srli t0, x, 63: just the sign bit
+	} else {
+		insts.iFormat(0x400|63, x, 5, rTemp, 0x13) // srai t0, x, 63
+		insts.iFormat(64-n, rTemp, 5, rTemp, 0x13) // srli t0, t0, 64-n
+	}
+	insts.rFormat(0, rTemp, x, 0, out, 0x33) // add out, x, t0
+	if primop.name == "/" {
+		insts.iFormat(0x400|n, out, 5, out, 0x13) // srai out, out, n
+		return
+	}
+	if n <= 11 {
+		insts.iFormat(1<<n-1, out, 7, out, 0x13) // andi out, out, 2^n - 1
+	} else {
+		insts.iFormat(64-n, out, 1, out, 0x13) // slli out, out, 64-n
+		insts.iFormat(64-n, out, 5, out, 0x13) // srli out, out, 64-n
+	}
+	insts.rFormat(0x20, rTemp, out, 0, out, 0x33) // sub out, out, t0
+}
+
 // Go panics on division by zero; we trap with an ebreak.  Only a
 // program testing this check should ever divide by zero, so it also
 // catches compiler bugs.  A divisor that is a nonzero constant needs no
@@ -141,6 +186,11 @@ func (primop *binopPrimopT) immediate(call *cps.CallNodeT) (int, bool) {
 // result that wraps uses the W forms, opcodes 0x3B and 0x1B (ADDIW),
 // which need no re-extension.
 func (primop *binopPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {
+	n, isPower := primop.signedPowerDivisor(call)
+	if isPower {
+		primop.generatePowerDivision(insts, call, n)
+		return
+	}
 	if primop.signed != nil && !isNonzeroConstant(call.Inputs[1]) {
 		insts.branch(1, call.Inputs[1], r0, 8) // bne: skip the ebreak if not zero
 		insts.iFormat(1, r0, 0, r0, 0x73)      // ebreak
