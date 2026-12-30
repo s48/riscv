@@ -74,6 +74,18 @@ type CpuT struct {
 	Hooks map[uint64]func(cpu *CpuT)
 	// The number of instructions executed.
 	Retired uint64
+	// How many of those were vector instructions, and an estimate of how
+	// much work they did.  An instruction counts as the number of registers
+	// in its largest group, or one if they are smaller than a register.  A
+	// load or store with a stride counts as its number of elements.  These
+	// aren't cycles.
+	VectorRetired uint64
+	VectorWork    uint64
+	// Leave the elements of vector registers that a program says it doesn't
+	// care about as they were, instead of setting them to ones (see
+	// vector.go).
+	KeepAgnostic bool
+	vector       vectorStateT
 	// The counts of a profiled run, or nil if the run is not profiled
 	// (see StartProfiling), and the executable's ProfileMapSection, which
 	// WriteProfile copies into the profile.
@@ -195,6 +207,9 @@ func (cpu *CpuT) execute() {
 	case 0x03:
 		cpu.executeLoad(inst)
 		cpu.Pc += 4
+	case 0x07:
+		cpu.executeVectorMemory(inst, false)
+		cpu.Pc += 4
 	case 0x0F:
 		// Fence uses the I format with the immediate divided into three fields.
 		//  fm:4 pred:4 succ:4 xs1:5 funct3:000 xd:5 op:0001111
@@ -218,6 +233,9 @@ func (cpu *CpuT) execute() {
 	case 0x23:
 		cpu.executeStore(inst)
 		cpu.Pc += 4
+	case 0x27:
+		cpu.executeVectorMemory(inst, true)
+		cpu.Pc += 4
 	case 0x33:
 		if (inst>>25)&0x7F == 1 {
 			cpu.executeMulDiv(inst)
@@ -235,6 +253,9 @@ func (cpu *CpuT) execute() {
 		} else {
 			cpu.executeArithmetic64(inst)
 		}
+		cpu.Pc += 4
+	case 0x57:
+		cpu.executeVector(inst)
 		cpu.Pc += 4
 	case 0x63:
 		offset, taken := cpu.executeBranch(inst)
@@ -683,6 +704,9 @@ func init() {
 	addCsr(0x340, "mscratch", 0)
 	// entropy source, from the Zkr extension (see seedValue)
 	addCsr(seedCsr, "seed", 0)
+	// floating-point control and status, which programs may clear when they
+	// start, even if they don't use floating point
+	addCsr(0x003, "fcsr", 0)
 }
 
 // The read (63) and write (64) system calls, with the Linux convention:
@@ -795,6 +819,10 @@ func (cpu *CpuT) executeCsrReadWrite(inst uint32) {
 		cpu.setRd(inst, cpu.seedValue())
 		return
 	}
+	isVector := isVectorCsr(csr.number)
+	if isVector {
+		value = cpu.readVectorCsr(csr.number)
+	}
 	switch funct3 {
 	case 1:
 		result = rs1
@@ -812,7 +840,11 @@ func (cpu *CpuT) executeCsrReadWrite(inst uint32) {
 		result = value & ^imm5
 	}
 	cpu.setRd(inst, value)
-	cpu.csrValues[csr] = result
+	if !isVector {
+		cpu.csrValues[csr] = result
+	} else if result != value {
+		cpu.writeVectorCsr(csr.number, result)
+	}
 }
 
 func (cpu *CpuT) executeLoad(inst uint32) {

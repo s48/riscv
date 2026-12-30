@@ -423,6 +423,48 @@ C++.
   - The limit is a placeholder. Ultimately each primop should have a
     cost, as a procedure call costs much more than, say, a type
     conversion.
+- **Using the whole program's calls** (noted 2026-12-30). The entire
+  program is compiled, so what is inlined and what is kept could depend
+  on how often each procedure is used. So far only an unexported
+  procedure's uses count: it is erased if it has none, and inlined
+  whatever its size if its only use is a call (`inlinePackageProcs` in
+  `compiler.go`). Imports are compiled before the packages that use them,
+  so an exported procedure's uses aren't known when it is compiled.
+
+  In the finished programs, where "unused" is what can't be reached from
+  the start or the initialization procedures:
+
+                                     code   unused          called from one place
+      TLS client                  131,920   82 (18,416)     22 (19,504)
+      TLS server                  131,456   85 (20,712)     19 (16,744)
+      keywordSpotting, unchecked   15,892   26  (9,960)      6  (3,688)
+
+  Code is in bytes. The others are the number of procedures and, in
+  parentheses, their bytes. There are three things to do, in this order:
+  - Leave out unused procedures. This would save the most and is the
+    simplest, as it can be done when linking, without counting uses
+    beforehand. Most are exported procedures that the program doesn't
+    call, such as `x509.BuildSignedEd25519`, and kernels, such as
+    `kernels.Softmax`, all of whose calls go to specialized copies.
+  - Inline procedures that are called from one place, which removes the
+    call and the original. Most of these are large or rarely called, so it
+    would save more space than time, and it could cause more spilling, as
+    the caller and the callee would share the registers. Some are
+    specialized copies, such as `kws01.Softmax(6)`, which are made after
+    inlining is done. Those need only another look after specializing, so
+    they could be done first. The exported ones need the count below.
+  - Make the size limit depend on the number of uses. Inlining a procedure
+    everywhere adds about (uses - 1) * size, less the calls that are
+    removed, so one that is called two or three times could have a higher
+    limit than 16. Raising the limit to 20 for all of them made the TLS
+    client's code 7,792 bytes larger.
+
+  Counting the uses of exported procedures takes a pass over all of the
+  type-checked source, from the entry point, before the first package is
+  compiled. The numbers of calls would be approximate, as inlining,
+  specializing and unrolling copy calls and simplifying removes them.
+  Whether a procedure is used as a value has to be exact, as its code is
+  then needed even if every call to it is inlined.
 - **Constant folding.** Integer arithmetic is folded, and identities
   such as `1*x` are removed, by the rewrite rules in `arith_rules.go`
   (2026-12-12). Still to do:
