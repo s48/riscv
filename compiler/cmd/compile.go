@@ -253,10 +253,10 @@ var tests = []*testT{
 
 	// unroll_factor.go
 	{"factorLoops", []uint64{3}, []uint64{745, 510, 69, 6486286574594944422, uint64(-8607922256047366194 & 0xFFFFFFFFFFFFFFFF), 2737949888699107049, uint64(-6468018695603485239 & 0xFFFFFFFFFFFFFFFF), uint64(-5396929241862612365 & 0xFFFFFFFFFFFFFFFF), uint64(-2247630818512981405 & 0xFFFFFFFFFFFFFFFF)}, 756},
-	{"factorExits", []uint64{3}, []uint64{uint64(-3019467518913453132 & 0xFFFFFFFFFFFFFFFF), 40, 41, 42, 43, 44, 45, 46, uint64(-1 & 0xFFFFFFFFFFFFFFFF), 43, 420, 44}, 370},
+	{"factorExits", []uint64{3}, []uint64{uint64(-3019467518913453132 & 0xFFFFFFFFFFFFFFFF), 40, 41, 42, 43, 44, 45, 46, uint64(-1 & 0xFFFFFFFFFFFFFFFF), 43, 420, 44}, 408},
 	{"factorNot", []uint64{3}, []uint64{1547468745952154275, 1, 1, 7675903290902621504, 5614002483089614293}, 198},
 	{"factorDown", []uint64{3}, []uint64{uint64(-4423621922671684890 & 0xFFFFFFFFFFFFFFFF)}, 386},
-	{"factorTests", []uint64{3}, []uint64{195, 2838056212856689372, 96, uint64(-3257832511935978366 & 0xFFFFFFFFFFFFFFFF)}, 423},
+	{"factorTests", []uint64{3}, []uint64{195, 2838056212856689372, 96, uint64(-3257832511935978366 & 0xFFFFFFFFFFFFFFFF)}, 469},
 	{"factorFound", []uint64{3}, []uint64{uint64(-6 & 0xFFFFFFFFFFFFFFFF), 36}, 29},
 	{"factorCounts", []uint64{3}, []uint64{8664953890481370376, 2673130688887710120, 2380048488382480280, 1286819575591535, uint64(-4976705740277397147 & 0xFFFFFFFFFFFFFFFF), uint64(-5619746377622253230 & 0xFFFFFFFFFFFFFFFF), 101}, 200},
 	{"factorTwo", []uint64{3}, []uint64{uint64(-7139288617282960595 & 0xFFFFFFFFFFFFFFFF), uint64(-974774942386700772 & 0xFFFFFFFFFFFFFFFF), 1, 8857493649877138578, 2, uint64(-9148201289782951544 & 0xFFFFFFFFFFFFFFFF)}, 458},
@@ -271,8 +271,10 @@ var tests = []*testT{
 	{"unrollFilter", []uint64{3}, []uint64{195}, 78},
 	{"unrollNot", []uint64{3}, []uint64{123, 145, 24}, 64},
 	{"unrollClosures", []uint64{3}, []uint64{0, 3, 6, 9}, 0},
-	{"unrollLimit", []uint64{3}, []uint64{15698754097455526835}, 146},
-	{"unrollOverLimit", []uint64{3}, []uint64{10174453776975173728}, 19},
+	{"unrollLimit", []uint64{3}, []uint64{17223817895549304641}, 176},
+	{"unrollOverLimit", []uint64{3}, []uint64{411405605223388024}, 13},
+	{"unrollClosureLimit", []uint64{3}, []uint64{37, 33, 37, 41}, 447},
+	{"unrollOverClosureLimit", []uint64{3}, []uint64{37, 41, 37, 41}, 93},
 
 	// licm.go
 	{"hoistedReads", []uint64{10, 0}, []uint64{120, 75, 10, 0, 90}, 0},

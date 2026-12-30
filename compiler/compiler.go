@@ -535,7 +535,7 @@ func (module *moduleT) bindImports(bindings front.BindingsT) {
 		if proc.specialTemplate != nil {
 			module.specializable[vart] = &specializableT{
 				inputs:   proc.specialInputs,
-				loopSize: proc.loopSize,
+				loopTime: proc.loopTime,
 				copyProc: func() *cps.CallNodeT {
 					return cps.PrintTemplate(proc.specialTemplate, module.packageVariable, module.fileSet)
 				},

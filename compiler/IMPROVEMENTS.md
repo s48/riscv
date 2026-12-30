@@ -372,6 +372,12 @@ C++.
     ("sFormat imm12 out of range"), as the saved registers are stored
     after them with offsets from `sp`. Seen only in a prototype with a
     limit of 2000 calls.
+- **Better estimates of size and time** (noted 2026-12-29). Inlining,
+  unrolling and specializing use `CodeSize` and `LoopTime` in transform's
+  `cps/cost.go`, which only count calls, including those that will make
+  closures for the lambdas. Each primop should say how much code it is and
+  how long it takes. The closures made where package procedures are used as
+  values, and the loads of a closure's variables, aren't counted.
 - **Common subexpression elimination** (noted 2026-12-29). Transform's
   `cps/cse.go`, a first step towards eliminating partial redundancies, is
   never called, as it didn't help much with the compiler's previous use.

@@ -229,7 +229,7 @@ func unrollClosures(n int) int {
 // The largest number of times that this loop can be done and be unrolled.
 func unrollLimit(n int) int {
 	sum := 0
-	for i := 0; i < 50; i++ {
+	for i := 0; i < 60; i++ {
 		sum = (sum ^ n) * i
 	}
 	print(sum)
@@ -239,10 +239,41 @@ func unrollLimit(n int) int {
 // The same loop, done once more, which isn't unrolled.
 func unrollOverLimit(n int) int {
 	sum := 0
-	for i := 0; i < 51; i++ {
+	for i := 0; i < 61; i++ {
 		sum = (sum ^ n) * i
 	}
 	print(sum)
+	return 0
+}
+
+// The largest number of times that this loop can be done and be unrolled,
+// counting the code that makes the closures.
+// n = 3 -> 37, 33, 37, 41
+func unrollClosureLimit(n int) int {
+	var fs [4]func() int
+	for i := 0; i < 21; i++ {
+		x := i * n
+		y := i ^ n
+		fs[i&3] = func() int { return x - y }
+	}
+	for i := 0; i < 4; i++ {
+		print(fs[i]())
+	}
+	return 0
+}
+
+// The same loop, done once more, which isn't unrolled.
+// n = 3 -> 37, 41, 37, 41
+func unrollOverClosureLimit(n int) int {
+	var fs [4]func() int
+	for i := 0; i < 22; i++ {
+		x := i * n
+		y := i ^ n
+		fs[i&3] = func() int { return x - y }
+	}
+	for i := 0; i < 4; i++ {
+		print(fs[i]())
+	}
 	return 0
 }
 

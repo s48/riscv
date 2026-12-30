@@ -117,8 +117,8 @@ the difference between the costs of two numbers of layers.
 | 4-9: 2 and 3, three more times | 13,952,597 | 24,236,776 | 24,883,476 | 25,501,218 |
 | 10: average pooling | 67,358 | 66,553 | 106,426 | 80,237 |
 | 11: fully connected | 4,644 | 7,477 | 8,305 | 9,106 |
-| 12: softmax | 1,927 | 1,631 | 2,059 | 2,058 |
-| `keywordSpotting` | 24,153,542 | 44,476,606 | 44,532,306 | 40,429,819 |
+| 12: softmax | 1,912 | 1,631 | 2,059 | 2,054 |
+| `keywordSpotting` | 24,153,527 | 44,476,606 | 44,532,306 | 40,429,815 |
 
 The Go compiler makes copies of the kernels with the model's parameters
 and shapes built in (see `compiler/specialize.go`), and then unrolls

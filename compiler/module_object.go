@@ -87,11 +87,11 @@ type objectProcT struct {
 	// inlineSmallProcs), or nil.
 	template []cps.NodeTemplateT
 	// If later packages may specialize the procedure instead, its template
-	// for that, the inputs that are worth building in, and the size of its
-	// loops (see specializableT).  Otherwise the template is nil.
+	// for that, the inputs that are worth building in, and how long its
+	// loops take (see specializableT).  Otherwise the template is nil.
 	specialTemplate []cps.NodeTemplateT
 	specialInputs   []inputPlaceT
-	loopSize        int
+	loopTime        int
 }
 
 // A package variable: its symbol, its name, for the listing, whether
@@ -243,7 +243,7 @@ func (module *moduleT) makeObject() *moduleObjectT {
 
 			specialTemplate: specializable.template,
 			specialInputs:   specializable.inputs,
-			loopSize:        specializable.loopSize,
+			loopTime:        specializable.loopTime,
 		})
 		if packageObject(proc.Var) != nil {
 			object.procNames[front.PackageBinding(proc.Var).Name] = i

@@ -18,8 +18,8 @@
 //
 // Knowing a value that is used in a loop often doesn't help, though: a
 // loop that goes up to a known length does as much each time around as one
-// that goes up to a variable.  So a copy is kept only if its loops are
-// smaller than the original's.
+// that goes up to a variable.  So a copy is kept only if its loops take
+// less time than the original's (see cps.LoopTime).
 //
 // The copies belong to the package that has the calls, as no other
 // package knows of its values.  Calls with the same values share a copy.
@@ -57,13 +57,13 @@ type inputPlaceT struct {
 }
 
 // What is needed to specialize a procedure: the inputs that are worth
-// building in, the size of its loops (see findLoops), and how to make a
+// building in, how long its loops take (see cps.LoopTime), and how to make a
 // copy of it.  'template' is for the packages compiled later, and is nil if
 // the procedure is another package's or if later packages can't specialize
 // it.
 type specializableT struct {
 	inputs   []inputPlaceT
-	loopSize int
+	loopTime int
 	copyProc func() *cps.CallNodeT
 	template []cps.NodeTemplateT
 
@@ -99,14 +99,14 @@ func (module *moduleT) findSpecializable(isImported bool) {
 			continue
 		}
 		val := proc.Val
-		loopSize := findLoops(val)
+		loopTime := cps.LoopTime(val)
 		inputs := loopInputs(val)
 		if len(inputs) == 0 {
 			continue
 		}
 		specializable := &specializableT{
 			inputs:   inputs,
-			loopSize: loopSize,
+			loopTime: loopTime,
 			copyProc: func() *cps.CallNodeT { return cps.CopyNodeTree(val).(*cps.CallNodeT) },
 		}
 		if isImported && canTemplate(proc) {
@@ -116,8 +116,8 @@ func (module *moduleT) findSpecializable(isImported bool) {
 	}
 }
 
-// The inputs of 'proc' that are used in one of its loops, which findLoops
-// has found, or that a value used in one is computed from.
+// The inputs of 'proc' that are used in one of its loops, which
+// cps.LoopTime has found, or that a value used in one is computed from.
 func loopInputs(proc *cps.CallNodeT) []inputPlaceT {
 	inputs := []inputPlaceT{}
 	for i, param := range proc.Outputs[1:] {
@@ -142,26 +142,7 @@ func loopInputs(proc *cps.CallNodeT) []inputPlaceT {
 	return inputs
 }
 
-// Finds the loops in 'proc' and in the procedures in it, for isInLoop, and
-// returns their size, which is the number of calls in them.  A call in
-// nested loops is counted once, as only whether specializing makes the
-// loops smaller matters, and not by how much.
-func findLoops(proc *cps.CallNodeT) int {
-	for _, lambda := range cps.AllLambdas(proc) {
-		if lambda.CallType == cps.ProcLambda {
-			cps.FindLoopBlocks(lambda, cps.MakeLoopBlock)
-		}
-	}
-	size := 0
-	cps.WalkCalls(proc, func(call *cps.CallNodeT) {
-		if isInLoop(call) {
-			size += 1
-		}
-	})
-	return size
-}
-
-// Whether 'call' is in a loop in its procedure, whose loops findLoops has
+// Whether 'call' is in a loop in its procedure, whose loops cps.LoopTime has
 // found.
 func isInLoop(call *cps.CallNodeT) bool {
 	return 0 < call.Block.(*cps.LoopBlockT).LoopDepth
@@ -369,7 +350,7 @@ func (module *moduleT) constantData(pointer cps.NodeT) ([]byte, int) {
 // to module.procs.  The parameters that the copy doesn't use, which include
 // those whose values are built in, are removed, except for a method's
 // receiver, whose place in the call is fixed.  Returns false, with nothing
-// made, if the copy's loops are no smaller than the callee's.
+// made, if the copy's loops are no faster than the callee's.
 func (module *moduleT) makeSpecialCopy(callee *cps.VariableT, special *specialCopyT) bool {
 	specializable := module.specializable[callee]
 	proc := specializable.copyProc()
@@ -396,11 +377,11 @@ func (module *moduleT) makeSpecialCopy(callee *cps.VariableT, special *specialCo
 	}
 	front.SimplifyTopLevel(proc)
 
-	size := findLoops(proc)
-	isKept := size < specializable.loopSize
+	time := cps.LoopTime(proc)
+	isKept := time < specializable.loopTime
 	if module.debug.Contains("specialize") {
 		fmt.Printf("%s:%s, loops %d -> %d, kept %t\n",
-			binding.Name, description, specializable.loopSize, size, isKept)
+			binding.Name, description, specializable.loopTime, time, isKept)
 	}
 	if !isKept {
 		cps.Erase(proc)
