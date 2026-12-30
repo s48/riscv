@@ -257,3 +257,59 @@ func TestVectorMemory(t *testing.T) {
 	expectPanic(t, "unaligned load", cpu, load(0, 0, word), "not a multiple")
 	expectPanic(t, "indexed load", cpu, load(1, 8, word), "not implemented")
 }
+
+// Whether the CPU can do the instruction without panicking.
+func canRun(cpu *CpuT, inst uint32) (ran bool) {
+	defer func() { ran = recover() == nil }()
+	runInst(cpu, inst)
+	return
+}
+
+// Every vector instruction that the emulator can do should have a name.
+// cmd/disasmcheck can't tell when one is missing, as it takes an instruction
+// that is never disassembled to be one that isn't implemented.
+func TestVectorDisassembled(t *testing.T) {
+	cpu := NewCpu()
+	count := 0
+	check := func(inst uint32) {
+		// The narrower type is for the instructions that widen, and the wider
+		// one is for those that extend from an eighth of the width.
+		for _, vtype := range []uint32{e32m1, e64m1} {
+			cpu.Registers[Arg1] = 2
+			runInst(cpu, setVector(vtype))
+			cpu.Registers[Arg0] = testData
+			if !canRun(cpu, inst) {
+				continue
+			}
+			count += 1
+			text := Disassemble(0, inst, nil)
+			if strings.HasPrefix(text, ".word") {
+				t.Errorf("%08X can be run but is disassembled as %s", inst, text)
+			}
+			return
+		}
+	}
+
+	// The top seven bits are the operation and whether there is a mask.  The
+	// fields for the inputs are sometimes part of the operation.
+	for top := range uint32(1 << 7) {
+		for _, form := range []uint32{formOPIVV, formOPMVV, formOPIVI, formOPIVX, formOPMVX} {
+			for vs1 := range uint32(32) {
+				for _, vs2 := range []uint32{0, 16} {
+					check(top<<25 | vs2<<20 | vs1<<15 | form<<12 | 8<<7 | 0x57)
+				}
+			}
+		}
+	}
+	// The top twelve bits are the kind of load or store.
+	for top := range uint32(1 << 12) {
+		for width := range uint32(8) {
+			check(top<<20 | Arg0<<15 | width<<12 | 8<<7 | 0x07)
+			check(top<<20 | Arg0<<15 | width<<12 | 8<<7 | 0x27)
+		}
+	}
+	if count == 0 {
+		t.Errorf("no vector instructions could be run")
+	}
+	t.Logf("%d instructions were run", count)
+}

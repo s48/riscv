@@ -4,7 +4,8 @@
 // Most of the code, and this wordy comment, are courtesy of Claude.
 //
 // Disassembler for the instructions that cpu.go knows how to execute,
-// which is RV64IM plus the fence and system instructions.
+// which is RV64IM plus the fence and system instructions.  The vector
+// instructions are in disassemble_vector.go.
 //
 // The output matches objdump, so the two can be diffed: operands are
 // separated by commas, pseudo-instructions are used where objdump uses
@@ -12,17 +13,18 @@
 // shift counts, and branch and jump targets, which are hex.  Anything
 // that doesn't decode comes back as a .word directive.
 //
-// There are three places where we knowingly differ.  Objdump prints the
+// There are four places where we knowingly differ.  Objdump prints the
 // floating point CSRs using the aliases from the F extension, which the
 // emulator doesn't implement, so "csrrw a0,fflags,a1" comes out here
 // rather than "fsflags a0,a1".  A CSR that neither cpu.go nor the table
 // at the end of this file names is printed as a number rather than
-// objdump's name.  And an empty fence predecessor or successor set is
-// printed as "0" rather than objdump's "unknown".
+// objdump's name.  An empty fence predecessor or successor set is
+// printed as "0" rather than objdump's "unknown".  And a vector instruction
+// that the emulator doesn't implement comes out as a .word directive.
 //
 // cmd/disasmcheck runs a large synthetic sweep against the real
 // toolchain's objdump and checks that every difference falls into one
-// of the three categories above.
+// of the four categories above.
 //
 // Compressed (16-bit) instructions are not handled, as the emulator
 // doesn't execute them either.
@@ -67,6 +69,8 @@ func Disassemble(pc uint64, inst uint32, labels labelMapT) string {
 	switch inst & 0x7F {
 	case 0x03:
 		return disassembleLoad(inst)
+	case 0x07:
+		return disassembleVectorMemory(inst, false)
 	case 0x0F:
 		return disassembleFence(inst)
 	case 0x13:
@@ -78,6 +82,8 @@ func Disassemble(pc uint64, inst uint32, labels labelMapT) string {
 		return disassembleArithmeticImm64(inst)
 	case 0x23:
 		return disassembleStore(inst)
+	case 0x27:
+		return disassembleVectorMemory(inst, true)
 	case 0x33:
 		if (inst>>25)&0x7F == 1 {
 			return disassembleMulDiv(inst)
@@ -93,6 +99,8 @@ func Disassemble(pc uint64, inst uint32, labels labelMapT) string {
 		} else {
 			return disassembleArithmetic64(inst)
 		}
+	case 0x57:
+		return disassembleVector(inst)
 	case 0x63:
 		return disassembleBranch(pc, inst, labels)
 	case 0x67:

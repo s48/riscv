@@ -604,28 +604,31 @@ type vectorOpT struct {
 	compute func(x int64, y int64, old int64) int64
 	// Does the instruction.
 	execute func(cpu *CpuT, op *vectorOpT, inst uint32)
+	// Returns the assembly source, given which of the forms the instruction
+	// has.
+	disassemble func(op *vectorOpT, form string, inst uint32) string
 }
 
 // The operations, by their funct6.
 var opiOps = map[uint32]*vectorOpT{
-	0x00: {"vadd", "vxi", true, addElements, executeElements},
-	0x07: {"vmax", "vx", true, maxElements, executeElements},
-	0x17: {"vmerge", "vxi", true, nil, executeMerge}, // vmv.v if it isn't masked
-	0x19: {"vmsne", "vxi", true, notEqualElements, executeCompare},
-	0x27: {"vmvr", "i", true, nil, executeMoveRegisters},
+	0x00: {"vadd", "vxi", true, addElements, executeElements, disassembleElements},
+	0x07: {"vmax", "vx", true, maxElements, executeElements, disassembleElements},
+	0x17: {"vmerge", "vxi", true, nil, executeMerge, disassembleMerge}, // vmv.v if it isn't masked
+	0x19: {"vmsne", "vxi", true, notEqualElements, executeCompare, disassembleElements},
+	0x27: {"vmvr", "i", true, nil, executeMoveRegisters, disassembleMoveRegisters},
 }
 
 var opmOps = map[uint32]*vectorOpT{
-	0x00: {"vredsum", "v", true, addElements, executeReduction},
-	0x07: {"vredmax", "v", true, maxElements, executeReduction},
-	0x10: {"vmv.x.s", "vx", true, nil, executeMoveScalar}, // and vmv.s.x
-	0x12: {"vext", "v", true, nil, executeExtend},
-	0x14: {"vid", "v", true, nil, executeIndex},
-	0x17: {"vcompress", "v", true, nil, executeCompress},
-	0x25: {"vmul", "vx", true, multiplyElements, executeElements},
-	0x2D: {"vmacc", "vx", true, multiplyAddElements, executeElements},
-	0x31: {"vwadd", "vx", true, addElements, executeWiden},
-	0x35: {"vwadd.w", "vx", true, addElements, executeWidenSecond},
+	0x00: {"vredsum", "v", true, addElements, executeReduction, disassembleReduction},
+	0x07: {"vredmax", "v", true, maxElements, executeReduction, disassembleReduction},
+	0x10: {"vmv", "vx", true, nil, executeMoveScalar, disassembleMoveScalar}, // vmv.x.s and vmv.s.x
+	0x12: {"vext", "v", true, nil, executeExtend, disassembleExtend},
+	0x14: {"vid", "v", true, nil, executeIndex, disassembleIndex},
+	0x17: {"vcompress", "v", true, nil, executeCompress, disassembleCompress},
+	0x25: {"vmul", "vx", true, multiplyElements, executeElements, disassembleElements},
+	0x2D: {"vmacc", "vx", true, multiplyAddElements, executeElements, disassembleMultiplyAdd},
+	0x31: {"vwadd", "vx", true, addElements, executeWiden, disassembleElements},
+	0x35: {"vwadd", "vx", true, addElements, executeWidenSecond, disassembleWidenSecond},
 }
 
 func addElements(x int64, y int64, old int64) int64         { return x + y }
@@ -641,14 +644,26 @@ func notEqualElements(x int64, y int64, old int64) int64 {
 }
 
 func (cpu *CpuT) executeVector(inst uint32) {
-	funct3 := (inst >> 12) & 7
+	if (inst>>12)&7 == formVset {
+		cpu.executeVectorSet(inst)
+		return
+	}
+	op, _ := findVectorOp(inst)
+	if op == nil {
+		cpu.vectorPanic("not implemented")
+	}
+	cpu.vector.largestGroup = 1
+	op.execute(cpu, op, inst)
+	cpu.countVector(cpu.vector.largestGroup)
+}
+
+// Returns an arithmetic instruction's operation, or nil if it isn't
+// implemented, and which of the operation's forms it has.
+func findVectorOp(inst uint32) (*vectorOpT, string) {
 	funct6 := inst >> 26
 	var op *vectorOpT
 	form := ""
-	switch funct3 {
-	case formVset:
-		cpu.executeVectorSet(inst)
-		return
+	switch (inst >> 12) & 7 {
 	case formOPIVV:
 		op, form = opiOps[funct6], "v"
 	case formOPIVX:
@@ -661,11 +676,9 @@ func (cpu *CpuT) executeVector(inst uint32) {
 		op, form = opmOps[funct6], "x"
 	}
 	if op == nil || !containsForm(op, form) {
-		cpu.vectorPanic("not implemented")
+		return nil, ""
 	}
-	cpu.vector.largestGroup = 1
-	op.execute(cpu, op, inst)
-	cpu.countVector(cpu.vector.largestGroup)
+	return op, form
 }
 
 func containsForm(op *vectorOpT, form string) bool {

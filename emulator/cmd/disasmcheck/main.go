@@ -3,16 +3,18 @@
 // It generates a large synthetic sweep of 32-bit instruction words --
 // systematic funct3/funct7 combinations for every opcode disassemble.go
 // knows about, field edge cases (all-zero and all-ones registers and
-// immediates), and a handful of specific pseudo-instruction encodings --
+// immediates), a handful of specific pseudo-instruction encodings, and
+// nearly every combination of the fields that select a vector instruction --
 // assembles them with the real assembler, disassembles the result with
 // the real objdump, and compares that against emulator.Disassemble.
 //
-// Every difference found is required to fall into one of the three
+// Every difference found is required to fall into one of the four
 // categories documented at the top of disassemble.go (the floating
-// point CSR aliases, unnamed CSRs, and unknown fence flag sets); any
-// other difference is reported as a failure.
+// point CSR aliases, unnamed CSRs, unknown fence flag sets, and vector
+// instructions that the emulator doesn't implement); any other difference
+// is reported as a failure.
 //
-// This needs a RISC-V binutils install (as, objcopy, objdump) on the
+// This needs a RISC-V binutils install (as, objdump) on the
 // machine; without one, nothing has verified the disassembler, so
 // that's a failure too, not a skip.
 //
@@ -22,17 +24,20 @@ package main
 import (
 	"bufio"
 	"fmt"
+	"maps"
 	"math/rand"
 	"os"
 	"os/exec"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/s48/riscv/emulator"
 )
 
-// The opcodes disassemble.go knows how to decode.  This mirrors the
-// switch in cpu.go's execute and Disassemble.
+// The opcodes disassemble.go knows how to decode, other than those of the
+// vector instructions.  This mirrors the switch in cpu.go's execute and
+// Disassemble.
 var opcodes = []uint32{0x03, 0x0F, 0x13, 0x17, 0x1B, 0x23, 0x33, 0x37, 0x3B, 0x63, 0x67, 0x6F, 0x73}
 
 // A handful of specific encodings, mostly to exercise pseudo-instructions
@@ -130,6 +135,61 @@ func generateInstructions() []uint32 {
 	}
 
 	insts = append(insts, specialCases...)
+	insts = append(insts, generateVectorInstructions(r)...)
+	return insts
+}
+
+const (
+	vectorLoad       = 0x07
+	vectorStore      = 0x27
+	vectorArithmetic = 0x57
+)
+
+func isVectorInstruction(inst uint32) bool {
+	switch inst & 0x7F {
+	case vectorLoad, vectorStore, vectorArithmetic:
+		return true
+	}
+	return false
+}
+
+// Which instruction a vector encoding is depends on more fields than for
+// the other opcodes, and there are few enough values to try all of them.
+// The fields that only name a register get random values, except that the
+// second input of an arithmetic instruction is tried with both zero and
+// a random one, as zero sometimes makes it a different instruction.
+func generateVectorInstructions(r *rand.Rand) []uint32 {
+	var insts []uint32
+	add := func(i uint32) { insts = append(insts, i) }
+	reg := func() uint32 { return uint32(r.Intn(32)) }
+
+	// Loads and stores.  The top twelve bits are the number of segments,
+	// the mode, whether there is a mask, and the kind of load or store or
+	// a register.
+	for _, op := range []uint32{vectorLoad, vectorStore} {
+		for width := uint32(0); width < 8; width++ {
+			for top := uint32(0); top < 1<<12; top++ {
+				add(op | reg()<<7 | width<<12 | reg()<<15 | top<<20)
+			}
+		}
+	}
+
+	// Arithmetic.  The top seven bits are the operation and whether there
+	// is a mask.
+	for form := uint32(0); form < 7; form++ {
+		for top := uint32(0); top < 1<<7; top++ {
+			for rs1 := uint32(0); rs1 < 32; rs1++ {
+				for _, rs2 := range []uint32{0, reg()} {
+					add(vectorArithmetic | reg()<<7 | form<<12 | rs1<<15 | rs2<<20 | top<<25)
+				}
+			}
+		}
+	}
+
+	// Setting the vector type, which is in the top twelve bits.
+	for top := uint32(0); top < 1<<12; top++ {
+		add(vectorArithmetic | reg()<<7 | 7<<12 | reg()<<15 | top<<20)
+	}
 	return insts
 }
 
@@ -186,13 +246,27 @@ func main() {
 		os.Exit(1)
 	}
 
+	// The names of all of the instructions that we can disassemble.
+	ourMnemonics := map[string]bool{}
+	for _, mine := range ours {
+		ourMnemonics[mine.mnemonic] = true
+	}
+
 	exceptions := map[string]int{}
+	checkedVector := map[string]bool{}
+	unimplemented := map[string]bool{}
 	var failures []string
 	for i, inst := range insts {
 		mine, real := ours[i], theirs[i]
-		if category, ok := classify(mine, real); ok {
+		category, ok := classify(mine, real, ourMnemonics)
+		if ok {
 			if category != "" {
 				exceptions[category]++
+			}
+			if category == unimplementedVector {
+				unimplemented[real.mnemonic] = true
+			} else if isVectorInstruction(inst) && !strings.HasPrefix(mine.mnemonic, ".") {
+				checkedVector[mine.mnemonic] = true
 			}
 			continue
 		}
@@ -204,11 +278,15 @@ func main() {
 		}
 	}
 
-	for _, category := range []string{"fp CSR alias", "unnamed CSR", "unknown fence flags"} {
+	for _, category := range []string{"fp CSR alias", "unnamed CSR", "unknown fence flags", unimplementedVector} {
 		if n := exceptions[category]; n > 0 {
 			fmt.Printf("%d instructions differed only by the documented %s exception\n", n, category)
 		}
 	}
+
+	fmt.Printf("%d vector instructions are not implemented, and these %d are:\n",
+		len(unimplemented), len(checkedVector))
+	fmt.Printf("  %s\n", strings.Join(slices.Sorted(maps.Keys(checkedVector)), " "))
 
 	if len(failures) == 0 {
 		fmt.Printf("PASS: all %d instructions matched objdump\n", len(insts))
@@ -221,12 +299,14 @@ func main() {
 	os.Exit(1)
 }
 
+const unimplementedVector = "unimplemented vector instruction"
+
 // classify decides whether a difference between our disassembly and
-// objdump's is a real bug, or one of the three documented, accepted
+// objdump's is a real bug, or one of the four documented, accepted
 // exceptions (see the comment at the top of disassemble.go).  It
 // returns ok==true, with the exception's name (or "" if the two
 // outputs actually agree), when the difference is accepted.
-func classify(mine, real decodedT) (category string, ok bool) {
+func classify(mine, real decodedT, ourMnemonics map[string]bool) (category string, ok bool) {
 	if mine.mnemonic == real.mnemonic && mine.operands == real.operands {
 		return "", true
 	}
@@ -234,6 +314,15 @@ func classify(mine, real decodedT) (category string, ok bool) {
 	// Both sides failed to decode it.
 	if strings.HasPrefix(mine.mnemonic, ".word") && strings.HasPrefix(real.mnemonic, ".insn") {
 		return "", true
+	}
+
+	// Exception 4: a vector instruction that isn't implemented.  It isn't
+	// one if we disassembled the same instruction with other operands.  The
+	// floating point loads and stores have the same opcodes.
+	if strings.HasPrefix(mine.mnemonic, ".word") &&
+		isVectorInstruction(mine.word) &&
+		!ourMnemonics[real.mnemonic] {
+		return unimplementedVector, true
 	}
 
 	// Exception 1: the floating point CSR aliases.  Our mnemonic is
@@ -276,15 +365,6 @@ func classify(mine, real decodedT) (category string, ok bool) {
 		}
 	}
 
-	// Also exception 3 (an empty fence flag set printed as "unknown"):
-	// objdump's binutils doesn't recognize the Zihintpause encoding of
-	// "pause" as a named instruction at all, and falls back to the
-	// generic fence decoding, where the empty successor set shows up
-	// as the same "unknown".
-	if mine.mnemonic == "pause" && real.mnemonic == "fence" && real.operands == "w,unknown" {
-		return "unknown fence flags", true
-	}
-
 	// Exception 2 & 3: same mnemonic, operands line up positionally
 	// except for an unnamed CSR (printed as "0x..." here, by name in
 	// objdump) or an empty fence flag set (printed as "0" here,
@@ -323,7 +403,6 @@ func classify(mine, real decodedT) (category string, ok bool) {
 // A located RISC-V binutils install.
 type toolchainT struct {
 	as      string
-	objcopy string
 	objdump string
 }
 
@@ -337,15 +416,14 @@ func findToolchain() (toolchainT, error) {
 	for _, dir := range dirs {
 		for _, prefix := range prefixes {
 			as := findTool(dir, prefix, "as")
-			objcopy := findTool(dir, prefix, "objcopy")
 			objdump := findTool(dir, prefix, "objdump")
-			if as != "" && objcopy != "" && objdump != "" {
-				return toolchainT{as, objcopy, objdump}, nil
+			if as != "" && objdump != "" {
+				return toolchainT{as, objdump}, nil
 			}
 		}
 	}
 	return toolchainT{}, fmt.Errorf(
-		"no RISC-V binutils install found (looked for *-as/-objcopy/-objdump" +
+		"no RISC-V binutils install found (looked for *-as/-objdump" +
 			" on PATH and in /opt/riscv/bin); this check needs one to compare against")
 }
 
@@ -375,18 +453,20 @@ func objdumpDisassemble(tools toolchainT, insts []uint32) ([]decodedT, error) {
 
 	asmPath := dir + "/test.s"
 	objPath := dir + "/test.o"
-	binPath := dir + "/test.bin"
 
+	// The words have to be instructions and not data, as objdump doesn't
+	// disassemble data.
 	var asm strings.Builder
 	for _, inst := range insts {
-		fmt.Fprintf(&asm, "\t.word 0x%08x\n", inst)
+		fmt.Fprintf(&asm, "\t.insn 4, 0x%08x\n", inst)
 	}
 	if err := os.WriteFile(asmPath, []byte(asm.String()), 0644); err != nil {
 		return nil, err
 	}
 
 	// zicsr/zifencei/zihintpause cover the CSR, fence.i and pause
-	// encodings; the base rv64im covers the rest.
+	// encodings, and v the vector ones; the base rv64im covers the rest.
+	// The object file records these, and objdump then uses only them.
 	run := func(name string, args ...string) error {
 		cmd := exec.Command(name, args...)
 		out, err := cmd.CombinedOutput()
@@ -395,14 +475,11 @@ func objdumpDisassemble(tools toolchainT, insts []uint32) ([]decodedT, error) {
 		}
 		return nil
 	}
-	if err := run(tools.as, "-march=rv64imzicsr_zifencei_zihintpause", "-o", objPath, asmPath); err != nil {
-		return nil, err
-	}
-	if err := run(tools.objcopy, "-O", "binary", objPath, binPath); err != nil {
+	if err := run(tools.as, "-march=rv64imv_zicsr_zifencei_zihintpause", "-o", objPath, asmPath); err != nil {
 		return nil, err
 	}
 
-	cmd := exec.Command(tools.objdump, "-D", "-b", "binary", "-m", "riscv:rv64", "-EL", binPath)
+	cmd := exec.Command(tools.objdump, "-d", "-z", objPath)
 	out, err := cmd.Output()
 	if err != nil {
 		return nil, fmt.Errorf("objdump: %w", err)
@@ -414,6 +491,8 @@ func objdumpDisassemble(tools toolchainT, insts []uint32) ([]decodedT, error) {
 	// gdbRegNames, uses "fp"; normalize so the comparison isn't just
 	// noting that difference over and over.
 	fpRe := regexp.MustCompile(`\bs0\b`)
+
+	targetRe := regexp.MustCompile(`\b([0-9a-f]+) <.*>`)
 
 	var result []decodedT
 	scanner := bufio.NewScanner(strings.NewReader(string(out)))
@@ -429,6 +508,9 @@ func objdumpDisassemble(tools toolchainT, insts []uint32) ([]decodedT, error) {
 		if i := strings.Index(text, "#"); i >= 0 {
 			text = text[:i]
 		}
+		// Branch and jump targets look like "361a <.text+0x361a>", where
+		// disassemble.go has "0x361a".
+		text = targetRe.ReplaceAllString(text, "0x$1")
 		text = fpRe.ReplaceAllString(text, "fp")
 		text = strings.Join(strings.Fields(text), " ")
 		result = append(result, decode(0, text))
