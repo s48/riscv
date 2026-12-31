@@ -197,6 +197,13 @@ func TestVectorOverlaps(t *testing.T) {
 		add     = 0x00
 		compare = 0x19
 		wideAdd = 0x31
+		narrow  = 0x2C // vnsrl
+		slideUp = 0x0E
+		down    = 0x0F // vslidedown
+		gather  = 0x0C
+		wideMac = 0x3D // vwmacc
+		unary   = 0x14 // vmsbf with vs1 = 1, and viota with 16
+		logic   = 0x19 // vmand
 	)
 	for _, test := range []struct {
 		name    string
@@ -218,6 +225,20 @@ func TestVectorOverlaps(t *testing.T) {
 		{"output is the mask", e8m1, masked(vectorInst(add, formOPIVV, 0, 4, 8)), "overlaps the mask"},
 		{"mask output is the mask", e8m1, masked(vectorInst(compare, formOPIVV, 0, 4, 8)), ""},
 		{"input is the mask", e8m1, masked(vectorInst(add, formOPIVV, 4, 0, 8)), "two element widths"},
+		{"output at the start of a wide input", e16m2, vectorInst(narrow, formOPIVX, 4, 4, 1), ""},
+		{"output at the end of a wide input", e16m2, vectorInst(narrow, formOPIVX, 6, 4, 1), "overlaps an input"},
+		{"wide input is the second input", e8m1, vectorInst(narrow, formOPIVV, 8, 4, 4), "two element widths"},
+		{"slide up to the same group", e8m1, vectorInst(slideUp, formOPIVI, 4, 4, 1), "overlaps an input"},
+		{"slide down to the same group", e8m1, vectorInst(down, formOPIVI, 4, 4, 1), ""},
+		{"gather to the source", e8m1, vectorInst(gather, formOPIVV, 4, 4, 5), "overlaps an input"},
+		{"gather to the indexes", e8m1, vectorInst(gather, formOPIVV, 5, 4, 5), "overlaps an input"},
+		{"wide multiply-add at the end of the output", e16m2, vectorInst(wideMac, formOPMVV, 4, 6, 8), "two element widths"},
+		{"wide multiply-add", e16m2, vectorInst(wideMac, formOPMVV, 4, 8, 8), ""},
+		{"vmsbf to its input", e8m1, vectorInst(unary, formOPMVV, 4, 4, 1), "overlaps an input"},
+		{"vmsbf to its mask", e8m1, masked(vectorInst(unary, formOPMVV, 0, 4, 1)), "overlaps the mask"},
+		{"viota to its input", e8m1, vectorInst(unary, formOPMVV, 4, 4, 16), "overlaps an input"},
+		{"mask logic to its inputs", e8m1, vectorInst(logic, formOPMVV, 4, 4, 4), ""},
+		{"mask logic with a mask", e8m1, masked(vectorInst(logic, formOPMVV, 4, 5, 6)), "with a mask"},
 		{"not implemented", e8m1, vectorInst(0x3F, formOPIVV, 1, 2, 3), "not implemented"},
 		{"floating point", e8m1, vectorInst(add, 1, 1, 2, 3), "not implemented"},
 	} {
@@ -228,6 +249,46 @@ func TestVectorOverlaps(t *testing.T) {
 			expectPanic(t, test.name, cpu, test.inst, test.message)
 		}
 	}
+}
+
+// With no elements to do, instructions leave vector registers alone but still
+// set integer registers.
+func TestVectorEmpty(t *testing.T) {
+	const (
+		scalar  = 0x10 // vcpop with vs1 = 16, and vfirst with 17
+		slideUp = 0x0E
+	)
+	cpu := vectorCpu(e8m1|tailBit|maskBit, 0)
+	runInst(cpu, vectorInst(scalar, formOPMVV, Arg0, 4, 16))
+	if cpu.Registers[Arg0] != 0 {
+		t.Errorf("vcpop of nothing is %d", cpu.Registers[Arg0])
+	}
+	runInst(cpu, vectorInst(scalar, formOPMVV, Arg0, 4, 17))
+	if int64(cpu.Registers[Arg0]) != -1 {
+		t.Errorf("vfirst of nothing is %d", int64(cpu.Registers[Arg0]))
+	}
+	runInst(cpu, vectorInst(slideUp, formOPIVI, 4, 8, 1))
+	checkBytes(t, "empty vslideup", cpu, 4, 0, 32, -1)
+}
+
+// The elements before the offset are not agnostic, whatever vtype says.
+func TestVectorSlideUp(t *testing.T) {
+	const slideUp = 0x0E
+	cpu := vectorCpu(e8m1|tailBit|maskBit, 16)
+	for i := range 32 {
+		cpu.vector.setMaskBit(0, i, false)
+	}
+	runInst(cpu, masked(vectorInst(slideUp, formOPIVI, 4, 8, 3)))
+	checkBytes(t, "before the offset", cpu, 4, 0, 3, -1)
+	checkBytes(t, "after the offset", cpu, 4, 3, 32, 0xFF)
+
+	// An offset that is negative as a signed number.
+	cpu = vectorCpu(e8m1, 16)
+	cpu.Registers[Arg0] = ^uint64(0)
+	runInst(cpu, vectorInst(slideUp, formOPIVX, 4, 8, Arg0))
+	checkBytes(t, "a large offset", cpu, 4, 0, 32, -1)
+	runInst(cpu, vectorInst(0x0F, formOPIVX, 4, 8, Arg0))
+	checkBytes(t, "a large vslidedown", cpu, 4, 0, 16, 0)
 }
 
 func TestVectorMemory(t *testing.T) {

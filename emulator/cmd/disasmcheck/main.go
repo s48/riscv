@@ -155,9 +155,9 @@ func isVectorInstruction(inst uint32) bool {
 
 // Which instruction a vector encoding is depends on more fields than for
 // the other opcodes, and there are few enough values to try all of them.
-// The fields that only name a register get random values, except that the
-// second input of an arithmetic instruction is tried with both zero and
-// a random one, as zero sometimes makes it a different instruction.
+// The fields that only name a register get random values, except for those
+// of an arithmetic instruction.  It can have a different name if rs2 is
+// zero or if all three registers are the same, so these are tried as well.
 func generateVectorInstructions(r *rand.Rand) []uint32 {
 	var insts []uint32
 	add := func(i uint32) { insts = append(insts, i) }
@@ -182,6 +182,7 @@ func generateVectorInstructions(r *rand.Rand) []uint32 {
 				for _, rs2 := range []uint32{0, reg()} {
 					add(vectorArithmetic | reg()<<7 | form<<12 | rs1<<15 | rs2<<20 | top<<25)
 				}
+				add(vectorArithmetic | rs1<<7 | form<<12 | rs1<<15 | rs1<<20 | top<<25)
 			}
 		}
 	}

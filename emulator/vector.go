@@ -30,7 +30,9 @@ package emulator
 import (
 	"encoding/binary"
 	"fmt"
+	"iter"
 	"math/bits"
+	"strings"
 )
 
 // The size of a vector register, 256 bits, which is what the SpacemiT K1
@@ -289,11 +291,14 @@ func (cpu *CpuT) vectorGroup(register int, width int) *vectorGroupT {
 
 // Like vectorGroup, but only the first element is used, so the group is a
 // single register.
-func (cpu *CpuT) vectorScalar(register int) *vectorGroupT {
+func (cpu *CpuT) vectorScalar(register int, width int) *vectorGroupT {
 	if !cpu.vector.valid {
 		cpu.vectorPanic("vtype is not valid")
 	}
-	return cpu.checkGroup(&vectorGroupT{register, cpu.vector.width, 8})
+	if 8 < width {
+		cpu.vectorPanic("an operand has %d-byte elements", width)
+	}
+	return cpu.checkGroup(&vectorGroupT{register, width, 8})
 }
 
 // A register that is used as a mask, with one bit for each element.
@@ -334,6 +339,20 @@ func (cpu *CpuT) checkOverlaps(inst uint32, dest *vectorGroupT, sources ...*vect
 			continue
 		}
 		cpu.vectorPanic("the output, v%d, overlaps an input, v%d", dest.register, source.register)
+	}
+	cpu.checkSources(inst, sources...)
+}
+
+// The same, but for instructions where the output may not overlap any of the
+// inputs, as the elements come from other places in the inputs.
+func (cpu *CpuT) checkDisjoint(inst uint32, dest *vectorGroupT, sources ...*vectorGroupT) {
+	if isMasked(inst) && dest.register == 0 {
+		cpu.vectorPanic("the output overlaps the mask")
+	}
+	for _, source := range sources {
+		if dest.overlaps(source) {
+			cpu.vectorPanic("the output, v%d, overlaps an input, v%d", dest.register, source.register)
+		}
 	}
 	cpu.checkSources(inst, sources...)
 }
@@ -577,7 +596,8 @@ func (cpu *CpuT) moveBytes(data []byte, width int, address uint64, isStore bool)
 //
 //	OPIVV, OPMVV	the group rs1
 //	OPIVX, OPMVX	the integer register rs1
-//	OPIVI		the signed number in the rs1 field
+//	OPIVI		the number in the rs1 field, which is signed for some
+//			operations and unsigned for others
 //
 // The same funct6 is a different operation for OPI and OPM.
 const (
@@ -589,19 +609,34 @@ const (
 	formVset  = 7
 )
 
+// Which of an operation's inputs have signed elements.  This is 'signed' for
+// the operations where it doesn't make a difference.
+type signsT int
+
+const (
+	signed signsT = iota
+	unsigned
+	signedFirst  // and the second is unsigned
+	signedSecond // and the first is unsigned
+)
+
+func (signs signsT) first() bool  { return signs == signed || signs == signedFirst }
+func (signs signsT) second() bool { return signs == signed || signs == signedSecond }
+
 type vectorOpT struct {
 	name string
 	// Those of the forms that the operation has: "v" for a vector as the
-	// second input, "x" for an integer register, and "i" for a number.
+	// second input, "x" for an integer register, "i" for a signed number, and
+	// "u" for an unsigned one.
 	forms string
-	// Whether the elements are signed, when it makes a difference.
-	signed bool
+	signs signsT
 	// Computes an element of the output from those of the inputs, x and y,
 	// and the element's old value, each extended to 64 bits.  The result's
 	// low bits, as many as there are in an element of the output, are stored
-	// and the rest are ignored.  A comparison's output is a mask, and its
-	// result is one if the element's bit is to be set and zero if not.
-	compute func(x int64, y int64, old int64) int64
+	// and the rest are ignored.  If the output is a mask then that is one
+	// bit, which for a comparison is one if it is true.  The vector state is
+	// for the width in vtype and for fixed point.
+	compute computeT
 	// Does the instruction.
 	execute func(cpu *CpuT, op *vectorOpT, inst uint32)
 	// Returns the assembly source, given which of the forms the instruction
@@ -611,36 +646,99 @@ type vectorOpT struct {
 
 // The operations, by their funct6.
 var opiOps = map[uint32]*vectorOpT{
-	0x00: {"vadd", "vxi", true, addElements, executeElements, disassembleElements},
-	0x07: {"vmax", "vx", true, maxElements, executeElements, disassembleElements},
-	0x17: {"vmerge", "vxi", true, nil, executeMerge, disassembleMerge}, // vmv.v if it isn't masked
-	0x19: {"vmsne", "vxi", true, notEqualElements, executeCompare, disassembleElements},
-	0x27: {"vmvr", "i", true, nil, executeMoveRegisters, disassembleMoveRegisters},
+	0x00: {"vadd", "vxi", signed, addElements, executeElements, disassembleElements},
+	0x02: {"vsub", "vx", signed, subtractElements, executeElements, disassembleElements},
+	0x03: {"vrsub", "xi", signed, reverseSubtractElements, executeElements, disassembleElements},
+	0x04: {"vminu", "vx", unsigned, minUnsignedElements, executeElements, disassembleElements},
+	0x05: {"vmin", "vx", signed, minElements, executeElements, disassembleElements},
+	0x06: {"vmaxu", "vx", unsigned, maxUnsignedElements, executeElements, disassembleElements},
+	0x07: {"vmax", "vx", signed, maxElements, executeElements, disassembleElements},
+	0x09: {"vand", "vxi", signed, andElements, executeElements, disassembleElements},
+	0x0A: {"vor", "vxi", signed, orElements, executeElements, disassembleElements},
+	0x0B: {"vxor", "vxi", signed, xorElements, executeElements, disassembleElements},
+	0x0C: {"vrgather", "vxu", signed, nil, executeGather, disassembleElements},
+	0x0E: {"vslideup", "xu", signed, nil, executeSlideUp, disassembleElements},
+	0x0F: {"vslidedown", "xu", signed, nil, executeSlideDown, disassembleElements},
+	0x17: {"vmerge", "vxi", signed, nil, executeMerge, disassembleMerge}, // vmv.v if it isn't masked
+	0x18: {"vmseq", "vxi", signed, equalElements, executeCompare, disassembleElements},
+	0x19: {"vmsne", "vxi", signed, notEqualElements, executeCompare, disassembleElements},
+	0x1A: {"vmsltu", "vx", unsigned, lessUnsignedElements, executeCompare, disassembleElements},
+	0x1B: {"vmslt", "vx", signed, lessElements, executeCompare, disassembleElements},
+	0x1C: {"vmsleu", "vxi", unsigned, lessOrEqualUnsignedElements, executeCompare, disassembleElements},
+	0x1D: {"vmsle", "vxi", signed, lessOrEqualElements, executeCompare, disassembleElements},
+	0x1E: {"vmsgtu", "xi", unsigned, greaterUnsignedElements, executeCompare, disassembleElements},
+	0x1F: {"vmsgt", "xi", signed, greaterElements, executeCompare, disassembleElements},
+	0x20: {"vsaddu", "vxi", unsigned, addSaturatedUnsignedElements, executeElements, disassembleElements},
+	0x21: {"vsadd", "vxi", signed, addSaturatedElements, executeElements, disassembleElements},
+	0x22: {"vssubu", "vx", unsigned, subtractSaturatedUnsignedElements, executeElements, disassembleElements},
+	0x23: {"vssub", "vx", signed, subtractSaturatedElements, executeElements, disassembleElements},
+	0x25: {"vsll", "vxu", signed, shiftLeftElements, executeElements, disassembleElements},
+	0x27: {"vsmul", "vx", signed, multiplyFractionElements, executeElements, disassembleElements},
+	0x28: {"vsrl", "vxu", unsigned, shiftRightUnsignedElements, executeElements, disassembleElements},
+	0x29: {"vsra", "vxu", signed, shiftRightElements, executeElements, disassembleElements},
+	0x2A: {"vssrl", "vxu", unsigned, shiftRightRoundedUnsignedElements, executeElements, disassembleElements},
+	0x2B: {"vssra", "vxu", signed, shiftRightRoundedElements, executeElements, disassembleElements},
+	0x2C: {"vnsrl", "vxu", unsigned, narrowUnsignedElements, executeNarrow, disassembleWideFirst},
+	0x2D: {"vnsra", "vxu", signed, narrowElements, executeNarrow, disassembleWideFirst},
+	0x2E: {"vnclipu", "vxu", unsigned, clipUnsignedElements, executeNarrow, disassembleWideFirst},
+	0x2F: {"vnclip", "vxu", signed, clipElements, executeNarrow, disassembleWideFirst},
+	0x30: {"vwredsumu", "v", unsigned, addElements, executeWidenReduction, disassembleReduction},
+	0x31: {"vwredsum", "v", signed, addElements, executeWidenReduction, disassembleReduction},
+}
+
+// Those whose funct6 is that of an operation above, which doesn't have these
+// forms.
+var otherOpiOps = map[uint32]*vectorOpT{
+	0x0E: {"vrgatherei16", "v", signed, nil, executeGather16, disassembleElements},
+	0x27: {"vmvr", "u", signed, nil, executeMoveRegisters, disassembleMoveRegisters},
 }
 
 var opmOps = map[uint32]*vectorOpT{
-	0x00: {"vredsum", "v", true, addElements, executeReduction, disassembleReduction},
-	0x07: {"vredmax", "v", true, maxElements, executeReduction, disassembleReduction},
-	0x10: {"vmv", "vx", true, nil, executeMoveScalar, disassembleMoveScalar}, // vmv.x.s and vmv.s.x
-	0x12: {"vext", "v", true, nil, executeExtend, disassembleExtend},
-	0x14: {"vid", "v", true, nil, executeIndex, disassembleIndex},
-	0x17: {"vcompress", "v", true, nil, executeCompress, disassembleCompress},
-	0x25: {"vmul", "vx", true, multiplyElements, executeElements, disassembleElements},
-	0x2D: {"vmacc", "vx", true, multiplyAddElements, executeElements, disassembleMultiplyAdd},
-	0x31: {"vwadd", "vx", true, addElements, executeWiden, disassembleElements},
-	0x35: {"vwadd", "vx", true, addElements, executeWidenSecond, disassembleWidenSecond},
-}
-
-func addElements(x int64, y int64, old int64) int64         { return x + y }
-func maxElements(x int64, y int64, old int64) int64         { return max(x, y) }
-func multiplyElements(x int64, y int64, old int64) int64    { return x * y }
-func multiplyAddElements(x int64, y int64, old int64) int64 { return x*y + old }
-
-func notEqualElements(x int64, y int64, old int64) int64 {
-	if x != y {
-		return 1
-	}
-	return 0
+	0x00: {"vredsum", "v", signed, addElements, executeReduction, disassembleReduction},
+	0x01: {"vredand", "v", signed, andElements, executeReduction, disassembleReduction},
+	0x02: {"vredor", "v", signed, orElements, executeReduction, disassembleReduction},
+	0x03: {"vredxor", "v", signed, xorElements, executeReduction, disassembleReduction},
+	0x04: {"vredminu", "v", unsigned, minUnsignedElements, executeReduction, disassembleReduction},
+	0x05: {"vredmin", "v", signed, minElements, executeReduction, disassembleReduction},
+	0x06: {"vredmaxu", "v", unsigned, maxUnsignedElements, executeReduction, disassembleReduction},
+	0x07: {"vredmax", "v", signed, maxElements, executeReduction, disassembleReduction},
+	0x0E: {"vslide1up", "x", signed, nil, executeSlideUpOne, disassembleElements},
+	0x0F: {"vslide1down", "x", signed, nil, executeSlideDownOne, disassembleElements},
+	0x10: {"vmv", "vx", signed, nil, executeMoveScalar, disassembleMoveScalar}, // and vcpop and vfirst
+	0x12: {"vext", "v", signed, nil, executeExtend, disassembleExtend},
+	0x14: {"vid", "v", signed, nil, executeMaskUnary, disassembleMaskUnary}, // and others, mostly on masks
+	0x17: {"vcompress", "v", signed, nil, executeCompress, disassembleCompress},
+	0x18: {"vmandn", "v", signed, andNotElements, executeMaskLogic, disassembleMaskLogic},
+	0x19: {"vmand", "v", signed, andElements, executeMaskLogic, disassembleMaskLogic},
+	0x1A: {"vmor", "v", signed, orElements, executeMaskLogic, disassembleMaskLogic},
+	0x1B: {"vmxor", "v", signed, xorElements, executeMaskLogic, disassembleMaskLogic},
+	0x1C: {"vmorn", "v", signed, orNotElements, executeMaskLogic, disassembleMaskLogic},
+	0x1D: {"vmnand", "v", signed, nandElements, executeMaskLogic, disassembleMaskLogic},
+	0x1E: {"vmnor", "v", signed, norElements, executeMaskLogic, disassembleMaskLogic},
+	0x1F: {"vmxnor", "v", signed, xnorElements, executeMaskLogic, disassembleMaskLogic},
+	0x24: {"vmulhu", "vx", unsigned, multiplyHighElements(unsigned), executeElements, disassembleElements},
+	0x25: {"vmul", "vx", signed, multiplyElements, executeElements, disassembleElements},
+	0x26: {"vmulhsu", "vx", signedFirst, multiplyHighElements(signedFirst), executeElements, disassembleElements},
+	0x27: {"vmulh", "vx", signed, multiplyHighElements(signed), executeElements, disassembleElements},
+	0x29: {"vmadd", "vx", signed, multiplyOldAddElements, executeElements, disassembleMultiplyAdd},
+	0x2B: {"vnmsub", "vx", signed, multiplyOldSubtractElements, executeElements, disassembleMultiplyAdd},
+	0x2D: {"vmacc", "vx", signed, multiplyAddElements, executeElements, disassembleMultiplyAdd},
+	0x2F: {"vnmsac", "vx", signed, multiplySubtractElements, executeElements, disassembleMultiplyAdd},
+	0x30: {"vwaddu", "vx", unsigned, addElements, executeWiden, disassembleElements},
+	0x31: {"vwadd", "vx", signed, addElements, executeWiden, disassembleElements},
+	0x32: {"vwsubu", "vx", unsigned, subtractElements, executeWiden, disassembleElements},
+	0x33: {"vwsub", "vx", signed, subtractElements, executeWiden, disassembleElements},
+	0x34: {"vwaddu", "vx", unsigned, addElements, executeWidenSecond, disassembleWideFirst},
+	0x35: {"vwadd", "vx", signed, addElements, executeWidenSecond, disassembleWideFirst},
+	0x36: {"vwsubu", "vx", unsigned, subtractElements, executeWidenSecond, disassembleWideFirst},
+	0x37: {"vwsub", "vx", signed, subtractElements, executeWidenSecond, disassembleWideFirst},
+	0x38: {"vwmulu", "vx", unsigned, multiplyElements, executeWiden, disassembleElements},
+	0x3A: {"vwmulsu", "vx", signedFirst, multiplyElements, executeWiden, disassembleElements},
+	0x3B: {"vwmul", "vx", signed, multiplyElements, executeWiden, disassembleElements},
+	0x3C: {"vwmaccu", "vx", unsigned, multiplyAddElements, executeWidenMultiplyAdd, disassembleMultiplyAdd},
+	0x3D: {"vwmacc", "vx", signed, multiplyAddElements, executeWidenMultiplyAdd, disassembleMultiplyAdd},
+	0x3E: {"vwmaccus", "x", signedFirst, multiplyAddElements, executeWidenMultiplyAdd, disassembleMultiplyAdd},
+	0x3F: {"vwmaccsu", "vx", signedSecond, multiplyAddElements, executeWidenMultiplyAdd, disassembleMultiplyAdd},
 }
 
 func (cpu *CpuT) executeVector(inst uint32) {
@@ -661,33 +759,39 @@ func (cpu *CpuT) executeVector(inst uint32) {
 // implemented, and which of the operation's forms it has.
 func findVectorOp(inst uint32) (*vectorOpT, string) {
 	funct6 := inst >> 26
-	var op *vectorOpT
-	form := ""
 	switch (inst >> 12) & 7 {
 	case formOPIVV:
-		op, form = opiOps[funct6], "v"
+		return findOpiOp(funct6, "v"), "v"
 	case formOPIVX:
-		op, form = opiOps[funct6], "x"
+		return findOpiOp(funct6, "x"), "x"
 	case formOPIVI:
-		op, form = opiOps[funct6], "i"
+		op := findOpiOp(funct6, "i")
+		if op != nil {
+			return op, "i"
+		}
+		return findOpiOp(funct6, "u"), "u"
 	case formOPMVV:
-		op, form = opmOps[funct6], "v"
+		return withForm(opmOps[funct6], "v"), "v"
 	case formOPMVX:
-		op, form = opmOps[funct6], "x"
+		return withForm(opmOps[funct6], "x"), "x"
 	}
-	if op == nil || !containsForm(op, form) {
-		return nil, ""
-	}
-	return op, form
+	return nil, ""
 }
 
-func containsForm(op *vectorOpT, form string) bool {
-	for _, c := range op.forms {
-		if string(c) == form {
-			return true
-		}
+func findOpiOp(funct6 uint32, form string) *vectorOpT {
+	op := withForm(opiOps[funct6], form)
+	if op == nil {
+		op = withForm(otherOpiOps[funct6], form)
 	}
-	return false
+	return op
+}
+
+// Returns the operation if it has the form, and nil if not.
+func withForm(op *vectorOpT, form string) *vectorOpT {
+	if op == nil || !strings.Contains(op.forms, form) {
+		return nil
+	}
+	return op
 }
 
 // An instruction's second input, which is a group or, if that is nil, the
@@ -703,19 +807,28 @@ func (cpu *CpuT) secondInput(op *vectorOpT, inst uint32) *secondInputT {
 	switch (inst >> 12) & 7 {
 	case formOPIVV, formOPMVV:
 		return &secondInputT{group: cpu.vectorGroup(int(field), width)}
-	case formOPIVI:
-		value := uint64(signExtend(uint64(field), 5))
-		return &secondInputT{value: extendElement(value, width, op.signed)}
 	default:
-		return &secondInputT{value: extendElement(cpu.Registers[field], width, op.signed)}
+		return &secondInputT{value: extendElement(cpu.secondScalar(op, inst), width, op.signs.second())}
 	}
+}
+
+// The value of a second input that isn't a group, as 64 bits.
+func (cpu *CpuT) secondScalar(op *vectorOpT, inst uint32) uint64 {
+	field := (inst >> 15) & 0x1F
+	if (inst>>12)&7 != formOPIVI {
+		return cpu.Registers[field]
+	}
+	if strings.Contains(op.forms, "u") {
+		return uint64(field)
+	}
+	return uint64(signExtend(uint64(field), 5))
 }
 
 func (vector *vectorStateT) secondElement(op *vectorOpT, input *secondInputT, i int) int64 {
 	if input.group == nil {
 		return input.value
 	}
-	return vector.element(input.group, i, op.signed)
+	return vector.element(input.group, i, op.signs.second())
 }
 
 // The output and both inputs have elements of the width in vtype.
@@ -737,6 +850,26 @@ func executeWidenSecond(cpu *CpuT, op *vectorOpT, inst uint32) {
 	cpu.computeElements(op, inst, width*2, width*2)
 }
 
+// Like executeWiden, but the output's old elements are also an input.
+func executeWidenMultiplyAdd(cpu *CpuT, op *vectorOpT, inst uint32) {
+	width := cpu.vector.width
+	old := cpu.vectorGroup(vdField(inst), width*2)
+	first := cpu.vectorGroup(vs2Field(inst), width)
+	cpu.checkSources(inst, old, first)
+	second := cpu.secondInput(op, inst)
+	if second.group != nil {
+		cpu.checkSources(inst, old, second.group)
+	}
+	cpu.computeElements(op, inst, width*2, width)
+}
+
+// The first input's elements are twice as wide as those of the output and the
+// second input.
+func executeNarrow(cpu *CpuT, op *vectorOpT, inst uint32) {
+	width := cpu.vector.width
+	cpu.computeElements(op, inst, width, width*2)
+}
+
 // Computes each element of an output with elements of 'destWidth' bytes from
 // a first input with elements of 'firstWidth' bytes, and a second one with
 // those of the width in vtype.
@@ -750,10 +883,10 @@ func (cpu *CpuT) computeElements(op *vectorOpT, inst uint32, destWidth int, firs
 	}
 	for i := range vector.vl {
 		if cpu.isActive(inst, dest, i) {
-			x := vector.element(first, i, op.signed)
+			x := vector.element(first, i, op.signs.first())
 			y := vector.secondElement(op, second, i)
-			old := vector.element(dest, i, op.signed)
-			vector.setElement(dest, i, op.compute(x, y, old))
+			old := vector.element(dest, i, true)
+			vector.setElement(dest, i, op.compute(vector, x, y, old))
 		}
 	}
 	cpu.finishTail(dest, vector.vl)
@@ -787,30 +920,41 @@ func executeCompare(cpu *CpuT, op *vectorOpT, inst uint32) {
 	}
 	for i := range vector.vl {
 		if cpu.isActive(inst, dest, i) {
-			x := vector.element(first, i, op.signed)
+			x := vector.element(first, i, op.signs.first())
 			y := vector.secondElement(op, second, i)
-			vector.setMaskBit(dest.register, i, op.compute(x, y, 0) != 0)
+			vector.setMaskBit(dest.register, i, op.compute(vector, x, y, 0) != 0)
 		}
 	}
 	cpu.finishTail(dest, vector.vl)
 }
 
-// Combines the first element of vs1 and all of those in vs2 into the first
-// element of vd.  vs1 and vd are single registers, which can be the same as
-// any others.
+// The result has the same width as the elements that are combined.
 func executeReduction(cpu *CpuT, op *vectorOpT, inst uint32) {
+	cpu.reduceElements(op, inst, cpu.vector.width)
+}
+
+// The result is twice as wide as the elements that are combined.
+func executeWidenReduction(cpu *CpuT, op *vectorOpT, inst uint32) {
+	cpu.reduceElements(op, inst, cpu.vector.width*2)
+}
+
+// Combines the first element of vs1 and all of those in vs2 into the first
+// element of vd.  vs1 and vd are single registers with elements of
+// 'resultWidth' bytes.  vd can be the same as any others.
+func (cpu *CpuT) reduceElements(op *vectorOpT, inst uint32, resultWidth int) {
 	vector := &cpu.vector
-	dest := cpu.vectorScalar(vdField(inst))
-	start := cpu.vectorScalar(vs1Field(inst))
+	dest := cpu.vectorScalar(vdField(inst), resultWidth)
+	start := cpu.vectorScalar(vs1Field(inst), resultWidth)
 	source := cpu.vectorGroup(vs2Field(inst), vector.width)
 	cpu.checkSources(inst, source, start)
 	if vector.vl == 0 {
 		return
 	}
-	result := vector.element(start, 0, op.signed)
+	isSigned := op.signs.first()
+	result := vector.element(start, 0, isSigned)
 	for i := range vector.vl {
 		if !isMasked(inst) || vector.maskBit(0, i) {
-			result = op.compute(vector.element(source, i, op.signed), result, 0)
+			result = op.compute(vector, vector.element(source, i, isSigned), result, 0)
 		}
 	}
 	vector.setElement(dest, 0, result)
@@ -837,7 +981,7 @@ func executeMerge(cpu *CpuT, op *vectorOpT, inst uint32) {
 		if !isMasked(inst) || vector.maskBit(0, i) {
 			vector.setElement(dest, i, vector.secondElement(op, second, i))
 		} else {
-			vector.setElement(dest, i, vector.element(first, i, op.signed))
+			vector.setElement(dest, i, vector.element(first, i, true))
 		}
 	}
 	cpu.finishTail(dest, vector.vl)
@@ -860,26 +1004,59 @@ func executeMoveRegisters(cpu *CpuT, op *vectorOpT, inst uint32) {
 		vector.elementBytes(source, 0, count*vectorBytes))
 }
 
-// vmv.x.s, which copies the first element of vs2 to an integer register, and
-// vmv.s.x, which copies an integer register to the first element of vd.
+// vmv.s.x, which copies an integer register to the first element of vd, and
+// those that set an integer register, where the rs1 field says which.
 func executeMoveScalar(cpu *CpuT, op *vectorOpT, inst uint32) {
 	vector := &cpu.vector
 	if (inst>>12)&7 == formOPMVX {
 		if isMasked(inst) || vs2Field(inst) != 0 {
 			cpu.vectorPanic("not vmv.s.x")
 		}
-		dest := cpu.vectorScalar(vdField(inst))
+		dest := cpu.vectorScalar(vdField(inst), vector.width)
 		if vector.vl != 0 {
 			vector.setElement(dest, 0, int64(cpu.Registers[vs1Field(inst)]))
 			cpu.finishTail(dest, 1)
 		}
 		return
 	}
-	if isMasked(inst) || vs1Field(inst) != 0 {
-		cpu.vectorPanic("not vmv.x.s")
+	switch vs1Field(inst) {
+	case 0x00: // vmv.x.s, which copies the first element of vs2
+		if isMasked(inst) {
+			cpu.vectorPanic("vmv.x.s with a mask")
+		}
+		source := cpu.vectorScalar(vs2Field(inst), vector.width)
+		cpu.setRd(inst, uint64(vector.element(source, 0, true)))
+	case 0x10: // vcpop, which counts the bits that are set in vs2
+		count := 0
+		for range cpu.setBits(inst) {
+			count += 1
+		}
+		cpu.setRd(inst, uint64(count))
+	case 0x11: // vfirst, which finds the first of them, or -1
+		first := -1
+		for i := range cpu.setBits(inst) {
+			first = i
+			break
+		}
+		cpu.setRd(inst, uint64(first))
+	default:
+		cpu.vectorPanic("not implemented")
 	}
-	source := cpu.vectorScalar(vs2Field(inst))
-	cpu.setRd(inst, uint64(vector.element(source, 0, true)))
+}
+
+// The indexes of the bits that are set in the mask vs2, without those that the
+// instruction's own mask leaves out.
+func (cpu *CpuT) setBits(inst uint32) iter.Seq[int] {
+	vector := &cpu.vector
+	source := cpu.vectorMask(vs2Field(inst))
+	return func(yield func(int) bool) {
+		for i := range vector.vl {
+			isIncluded := !isMasked(inst) || vector.maskBit(0, i)
+			if isIncluded && vector.maskBit(source.register, i) && !yield(i) {
+				return
+			}
+		}
+	}
 }
 
 // vzext and vsext, whose input has elements of a half, a quarter or an eighth
@@ -905,11 +1082,73 @@ func executeExtend(cpu *CpuT, op *vectorOpT, inst uint32) {
 	cpu.finishTail(dest, vector.vl)
 }
 
-// vid, which sets each element to its index.
-func executeIndex(cpu *CpuT, op *vectorOpT, inst uint32) {
+// These have a single input, vs2, which is a mask, or none.  The rs1 field says
+// which instruction it is.
+func executeMaskUnary(cpu *CpuT, op *vectorOpT, inst uint32) {
+	switch vs1Field(inst) {
+	case 0x01: // vmsbf, which sets the bits before the first one in vs2
+		cpu.maskUpToFirst(inst, true, false)
+	case 0x02: // vmsof, which sets only the same bit as the first one
+		cpu.maskUpToFirst(inst, false, true)
+	case 0x03: // vmsif, which sets both of these
+		cpu.maskUpToFirst(inst, true, true)
+	case 0x10: // viota, which counts the bits in vs2 before each element
+		cpu.countBitsBefore(inst)
+	case 0x11: // vid, which sets each element to its index
+		cpu.setToIndexes(inst)
+	default:
+		cpu.vectorPanic("not implemented")
+	}
+}
+
+// Sets the bits of the output that are before the first one that is set in
+// vs2 to 'before', the same one to 'at', and the rest to zero.  If there are
+// none in vs2 then all of the output's are before it.  Any that the mask
+// leaves out are not looked at.
+func (cpu *CpuT) maskUpToFirst(inst uint32, before bool, at bool) {
 	vector := &cpu.vector
-	if vs1Field(inst) != 0x11 || vs2Field(inst) != 0 {
-		cpu.vectorPanic("only vid is implemented")
+	dest := cpu.vectorMask(vdField(inst))
+	source := cpu.vectorMask(vs2Field(inst))
+	cpu.checkDisjoint(inst, dest, source)
+	if vector.vl == 0 {
+		return
+	}
+	found := false
+	for i := range vector.vl {
+		if !cpu.isActive(inst, dest, i) {
+			continue
+		}
+		isFirst := !found && vector.maskBit(source.register, i)
+		found = found || isFirst
+		vector.setMaskBit(dest.register, i, (isFirst && at) || (!found && before))
+	}
+	cpu.finishTail(dest, vector.vl)
+}
+
+func (cpu *CpuT) countBitsBefore(inst uint32) {
+	vector := &cpu.vector
+	dest := cpu.vectorGroup(vdField(inst), vector.width)
+	source := cpu.vectorMask(vs2Field(inst))
+	cpu.checkDisjoint(inst, dest, source)
+	if vector.vl == 0 {
+		return
+	}
+	count := 0
+	for i := range vector.vl {
+		if cpu.isActive(inst, dest, i) {
+			vector.setElement(dest, i, int64(count))
+			if vector.maskBit(source.register, i) {
+				count += 1
+			}
+		}
+	}
+	cpu.finishTail(dest, vector.vl)
+}
+
+func (cpu *CpuT) setToIndexes(inst uint32) {
+	vector := &cpu.vector
+	if vs2Field(inst) != 0 {
+		cpu.vectorPanic("vid with an input")
 	}
 	dest := cpu.vectorGroup(vdField(inst), vector.width)
 	cpu.checkOverlaps(inst, dest)
@@ -924,6 +1163,161 @@ func executeIndex(cpu *CpuT, op *vectorOpT, inst uint32) {
 	cpu.finishTail(dest, vector.vl)
 }
 
+// The output and both inputs are masks.
+func executeMaskLogic(cpu *CpuT, op *vectorOpT, inst uint32) {
+	vector := &cpu.vector
+	if isMasked(inst) {
+		cpu.vectorPanic("mask logic with a mask")
+	}
+	dest := cpu.vectorMask(vdField(inst))
+	first := cpu.vectorMask(vs2Field(inst))
+	second := cpu.vectorMask(vs1Field(inst))
+	if vector.vl == 0 {
+		return
+	}
+	for i := range vector.vl {
+		x := boolElement(vector.maskBit(first.register, i))
+		y := boolElement(vector.maskBit(second.register, i))
+		vector.setMaskBit(dest.register, i, op.compute(vector, x, y, 0)&1 == 1)
+	}
+	cpu.finishTail(dest, vector.vl)
+}
+
+//----------------------------------------------------------------
+// Moving elements to other places in the group
+
+// Element i goes to element i + offset, and those before the offset are left
+// as they were.
+func executeSlideUp(cpu *CpuT, op *vectorOpT, inst uint32) {
+	vector := &cpu.vector
+	dest := cpu.vectorGroup(vdField(inst), vector.width)
+	source := cpu.vectorGroup(vs2Field(inst), vector.width)
+	cpu.checkDisjoint(inst, dest, source)
+	if vector.vl == 0 {
+		return
+	}
+	// The minimum is because the offset can be too large for an int.
+	offset := int(min(cpu.secondScalar(op, inst), uint64(vector.vl)))
+	for i := offset; i < vector.vl; i++ {
+		if cpu.isActive(inst, dest, i) {
+			vector.setElement(dest, i, vector.element(source, i-offset, true))
+		}
+	}
+	cpu.finishTail(dest, vector.vl)
+}
+
+// Element i + offset goes to element i.  Elements that would come from after
+// the end of the group are zero.
+func executeSlideDown(cpu *CpuT, op *vectorOpT, inst uint32) {
+	vector := &cpu.vector
+	dest := cpu.vectorGroup(vdField(inst), vector.width)
+	source := cpu.vectorGroup(vs2Field(inst), vector.width)
+	cpu.checkOverlaps(inst, dest, source)
+	offset := min(cpu.secondScalar(op, inst), uint64(vector.maxLength()))
+	cpu.gatherElements(inst, dest, source, func(i int) uint64 {
+		return uint64(i) + offset
+	})
+}
+
+// Slides up by one and puts an integer register in the first element.
+func executeSlideUpOne(cpu *CpuT, op *vectorOpT, inst uint32) {
+	vector := &cpu.vector
+	dest := cpu.vectorGroup(vdField(inst), vector.width)
+	source := cpu.vectorGroup(vs2Field(inst), vector.width)
+	cpu.checkDisjoint(inst, dest, source)
+	if vector.vl == 0 {
+		return
+	}
+	for i := range vector.vl {
+		if cpu.isActive(inst, dest, i) {
+			value := int64(cpu.secondScalar(op, inst))
+			if i != 0 {
+				value = vector.element(source, i-1, true)
+			}
+			vector.setElement(dest, i, value)
+		}
+	}
+	cpu.finishTail(dest, vector.vl)
+}
+
+// Slides down by one and puts an integer register in the last element, which
+// is the one at vl - 1.
+func executeSlideDownOne(cpu *CpuT, op *vectorOpT, inst uint32) {
+	vector := &cpu.vector
+	dest := cpu.vectorGroup(vdField(inst), vector.width)
+	source := cpu.vectorGroup(vs2Field(inst), vector.width)
+	cpu.checkOverlaps(inst, dest, source)
+	if vector.vl == 0 {
+		return
+	}
+	for i := range vector.vl {
+		if cpu.isActive(inst, dest, i) {
+			value := int64(cpu.secondScalar(op, inst))
+			if i != vector.vl-1 {
+				value = vector.element(source, i+1, true)
+			}
+			vector.setElement(dest, i, value)
+		}
+	}
+	cpu.finishTail(dest, vector.vl)
+}
+
+// vrgather, where the second input has the index in vs2 of each element of
+// the output.
+func executeGather(cpu *CpuT, op *vectorOpT, inst uint32) {
+	vector := &cpu.vector
+	if (inst>>12)&7 == formOPIVV {
+		cpu.gatherIndexed(inst, vector.width)
+		return
+	}
+	dest := cpu.vectorGroup(vdField(inst), vector.width)
+	source := cpu.vectorGroup(vs2Field(inst), vector.width)
+	cpu.checkDisjoint(inst, dest, source)
+	index := cpu.secondScalar(op, inst)
+	cpu.gatherElements(inst, dest, source, func(i int) uint64 { return index })
+}
+
+// The same, but with 16-bit indexes, whatever the width of the elements.
+func executeGather16(cpu *CpuT, op *vectorOpT, inst uint32) {
+	cpu.gatherIndexed(inst, 2)
+}
+
+func (cpu *CpuT) gatherIndexed(inst uint32, indexWidth int) {
+	vector := &cpu.vector
+	dest := cpu.vectorGroup(vdField(inst), vector.width)
+	source := cpu.vectorGroup(vs2Field(inst), vector.width)
+	indexes := cpu.vectorGroup(vs1Field(inst), indexWidth)
+	cpu.checkDisjoint(inst, dest, source, indexes)
+	cpu.gatherElements(inst, dest, source, func(i int) uint64 {
+		return uint64(vector.element(indexes, i, false))
+	})
+}
+
+// Sets element i of 'dest' to element index(i) of 'source', or to zero if
+// that is after the end of the group.
+func (cpu *CpuT) gatherElements(
+	inst uint32,
+	dest *vectorGroupT,
+	source *vectorGroupT,
+	index func(i int) uint64,
+) {
+	vector := &cpu.vector
+	if vector.vl == 0 {
+		return
+	}
+	for i := range vector.vl {
+		if cpu.isActive(inst, dest, i) {
+			value := int64(0)
+			from := index(i)
+			if from < uint64(vector.maxLength()) {
+				value = vector.element(source, int(from), true)
+			}
+			vector.setElement(dest, i, value)
+		}
+	}
+	cpu.finishTail(dest, vector.vl)
+}
+
 // vcompress, which copies the elements of vs2 whose bits are set in the mask
 // vs1 to the start of vd.
 func executeCompress(cpu *CpuT, op *vectorOpT, inst uint32) {
@@ -931,10 +1325,10 @@ func executeCompress(cpu *CpuT, op *vectorOpT, inst uint32) {
 	dest := cpu.vectorGroup(vdField(inst), vector.width)
 	source := cpu.vectorGroup(vs2Field(inst), vector.width)
 	mask := cpu.vectorMask(vs1Field(inst))
-	if isMasked(inst) || dest.overlaps(source) || dest.overlaps(mask) {
-		cpu.vectorPanic("vcompress is masked or its output overlaps an input")
+	if isMasked(inst) {
+		cpu.vectorPanic("vcompress with a mask")
 	}
-	cpu.checkSources(inst, source, mask)
+	cpu.checkDisjoint(inst, dest, source, mask)
 	if vector.vl == 0 {
 		return
 	}

@@ -129,29 +129,53 @@ func secondInputName(form string, inst uint32) string {
 		return vs1Name(inst)
 	case "x":
 		return rs1Name(inst)
-	default:
+	case "i":
 		return decimal(signExtend(uint64(rs1Field(inst)), 5))
+	default:
+		return decimal(int64(rs1Field(inst)))
 	}
 }
 
+// The end of an instruction's name.  Those with signed and unsigned numbers
+// are written the same way.
+func formSuffix(form string) string {
+	if form == "u" {
+		return "i"
+	}
+	return form
+}
+
 func disassembleElements(op *vectorOpT, form string, inst uint32) string {
-	// Adding zero is how to widen without doing anything else.
-	if op.name == "vwadd" && form == "x" && rs1Field(inst) == zero {
-		return formatMasked(inst, "vwcvt.x.x.v", vdName(inst), vs2Name(inst))
+	// Some have their own names when the second input is a particular number.
+	if form == "x" && rs1Field(inst) == zero {
+		name := map[string]string{
+			"vrsub":  "vneg.v",
+			"vwadd":  "vwcvt.x.x.v",
+			"vwaddu": "vwcvtu.x.x.v",
+		}[op.name]
+		if name != "" {
+			return formatMasked(inst, name, vdName(inst), vs2Name(inst))
+		}
+	}
+	if op.name == "vxor" && form == "i" && rs1Field(inst) == 0x1F { // -1
+		return formatMasked(inst, "vnot.v", vdName(inst), vs2Name(inst))
 	}
 	return formatMasked(
 		inst,
-		op.name+".v"+form,
+		op.name+".v"+formSuffix(form),
 		vdName(inst),
 		vs2Name(inst),
 		secondInputName(form, inst))
 }
 
-// The first input is wide, which is shown by a "w".
-func disassembleWidenSecond(op *vectorOpT, form string, inst uint32) string {
+// The first input is wider than the second, which is shown by a "w".
+func disassembleWideFirst(op *vectorOpT, form string, inst uint32) string {
+	if op.name == "vnsrl" && form == "x" && rs1Field(inst) == zero {
+		return formatMasked(inst, "vncvt.x.x.w", vdName(inst), vs2Name(inst))
+	}
 	return formatMasked(
 		inst,
-		op.name+".w"+form,
+		op.name+".w"+formSuffix(form),
 		vdName(inst),
 		vs2Name(inst),
 		secondInputName(form, inst))
@@ -197,8 +221,17 @@ func disassembleMoveScalar(op *vectorOpT, form string, inst uint32) string {
 	if form == "x" && !isMasked(inst) && vs2Field(inst) == 0 {
 		return format("vmv.s.x", vdName(inst), rs1Name(inst))
 	}
-	if form == "v" && !isMasked(inst) && vs1Field(inst) == 0 {
-		return format("vmv.x.s", rdName(inst), vs2Name(inst))
+	if form == "v" {
+		switch vs1Field(inst) {
+		case 0x00:
+			if !isMasked(inst) {
+				return format("vmv.x.s", rdName(inst), vs2Name(inst))
+			}
+		case 0x10:
+			return formatMasked(inst, "vcpop.m", rdName(inst), vs2Name(inst))
+		case 0x11:
+			return formatMasked(inst, "vfirst.m", rdName(inst), vs2Name(inst))
+		}
 	}
 	return unknown(inst)
 }
@@ -213,11 +246,41 @@ func disassembleExtend(op *vectorOpT, form string, inst uint32) string {
 	return formatMasked(inst, fmt.Sprintf("%s.vf%d", name, fraction), vdName(inst), vs2Name(inst))
 }
 
-func disassembleIndex(op *vectorOpT, form string, inst uint32) string {
-	if vs1Field(inst) != 0x11 || vs2Field(inst) != 0 {
+func disassembleMaskUnary(op *vectorOpT, form string, inst uint32) string {
+	kind := vs1Field(inst)
+	if kind == 0x11 && vs2Field(inst) == 0 {
+		return formatMasked(inst, "vid.v", vdName(inst))
+	}
+	name := map[int]string{0x01: "vmsbf.m", 0x02: "vmsof.m", 0x03: "vmsif.m", 0x10: "viota.m"}[kind]
+	if name == "" {
 		return unknown(inst)
 	}
-	return formatMasked(inst, "vid.v", vdName(inst))
+	return formatMasked(inst, name, vdName(inst), vs2Name(inst))
+}
+
+func disassembleMaskLogic(op *vectorOpT, form string, inst uint32) string {
+	if isMasked(inst) {
+		return unknown(inst)
+	}
+	// Some have their own names when the inputs are the same register, and
+	// others when the output is that register as well.
+	if vs1Field(inst) == vs2Field(inst) {
+		switch op.name {
+		case "vmand":
+			return format("vmmv.m", vdName(inst), vs2Name(inst))
+		case "vmnand":
+			return format("vmnot.m", vdName(inst), vs2Name(inst))
+		}
+		if vdField(inst) == vs2Field(inst) {
+			switch op.name {
+			case "vmxor":
+				return format("vmclr.m", vdName(inst))
+			case "vmxnor":
+				return format("vmset.m", vdName(inst))
+			}
+		}
+	}
+	return format(op.name+".mm", vdName(inst), vs2Name(inst), vs1Name(inst))
 }
 
 func disassembleCompress(op *vectorOpT, form string, inst uint32) string {
