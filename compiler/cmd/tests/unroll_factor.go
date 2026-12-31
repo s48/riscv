@@ -4,7 +4,7 @@
 package tests
 
 // Tests of unrolling loops by a factor (see transform's
-// cps/unroll_factor.go).  These loops are done too many times to be
+// loop/unroll_factor.go).  These loops are done too many times to be
 // replaced by copies.  The instruction counts check which were unrolled.
 
 func factorSlice(n int, length int) []int32 {

@@ -10,7 +10,7 @@ import (
 	"os"
 	"strconv"
 
-	"github.com/s48/transform/cps"
+	"github.com/s48/transform/simplify"
 )
 
 var patternUsesFile = flag.String("patternuses", "",
@@ -18,7 +18,7 @@ var patternUsesFile = flag.String("patternuses", "",
 
 // Prints the pattern rules, each preceded by its index.
 func PrintPatternRules() {
-	for i, text := range cps.PatternRuleTexts() {
+	for i, text := range simplify.PatternRuleTexts() {
 		fmt.Printf("%d %s\n", i, text)
 	}
 }
@@ -29,8 +29,8 @@ func writePatternUses(packagePath string, entryPointName string) {
 	if *patternUsesFile == "" {
 		return
 	}
-	uses := cps.PatternUses()
-	ruleCount := len(cps.PatternRuleTexts())
+	uses := simplify.PatternUses()
+	ruleCount := len(simplify.PatternRuleTexts())
 	line := make([]string, 2+ruleCount)
 	line[0] = packagePath
 	line[1] = entryPointName
@@ -54,7 +54,7 @@ func writePatternUses(packagePath string, entryPointName string) {
 }
 
 // Rewrite rules for integer arithmetic.  The notation is described in
-// transform/cps/pattern.go.
+// transform/simplify/pattern.go.
 //
 // Literals are put second in the inputs of commutative operators, which
 // makes code generation easier, and the rules are written with literals
@@ -79,10 +79,10 @@ func init() {
 		"uint":   theUint64Type,
 	}
 	for name, typ := range patternTypes {
-		cps.AddPatternType(name, typ)
+		simplify.AddPatternType(name, typ)
 	}
-	cps.AddPatternRules(arithmeticRules)
-	cps.AddPatternRules(conversionRules)
+	simplify.AddPatternRules(arithmeticRules)
+	simplify.AddPatternRules(conversionRules)
 }
 
 const arithmeticRules = `

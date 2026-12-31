@@ -9,6 +9,7 @@ import (
 	"go/token"
 
 	"github.com/s48/transform/cps"
+	"github.com/s48/transform/simplify"
 )
 
 //----------------------------------------------------------------
@@ -87,7 +88,7 @@ func isNonzeroDivisor(node cps.NodeT) bool {
 	return isNonzeroConstant(node)
 }
 
-func (primop *binopPrimopT) Simplify(call *cps.CallNodeT) { cps.SimplifyArithBinop(call) }
+func (primop *binopPrimopT) Simplify(call *cps.CallNodeT) { simplify.SimplifyArithBinop(call) }
 func (primop *binopPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
 	if len(call.Inputs) != 2 {
 		panicf("%s of values with several parts is not supported", primop.name)
@@ -142,7 +143,7 @@ func (primop *binopPrimopT) signedPowerDivisor(call *cps.CallNodeT) (int, bool) 
 	if primop.signed == nil || !isLiteral || !isSignedType(call.Outputs[0].Type.(nativeTypeT)) {
 		return 0, false
 	}
-	n, isPower := cps.PowerOfTwo(literal.Constant())
+	n, isPower := simplify.PowerOfTwo(literal.Constant())
 	return n, isPower && 1 <= n
 }
 
@@ -401,9 +402,9 @@ type convertIntPrimopT struct {
 
 func (primop *convertIntPrimopT) Name() string { return primop.name }
 
-// For cps.ConversionPrimopT.
-func (primop *convertIntPrimopT) ConvertsTo(call *cps.CallNodeT) cps.PatternTypeT {
-	return call.Outputs[0].Type.(cps.PatternTypeT)
+// For simplify.ConversionPrimopT.
+func (primop *convertIntPrimopT) ConvertsTo(call *cps.CallNodeT) simplify.PatternTypeT {
+	return call.Outputs[0].Type.(simplify.PatternTypeT)
 }
 func (primop *convertIntPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
 	return uses(intIn), uses(intOut)

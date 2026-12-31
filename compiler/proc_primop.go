@@ -5,6 +5,7 @@ package compiler
 
 import (
 	"github.com/s48/transform/cps"
+	"github.com/s48/transform/simplify"
 )
 
 // Primops for procedure values.  Calls to them are procCalls whose
@@ -43,7 +44,7 @@ type methodValuePrimopT struct{}
 
 func (primop *methodValuePrimopT) Name() string                                 { return "methodValue" }
 func (primop *methodValuePrimopT) SideEffects(call *cps.CallNodeT) cps.EffectsT { return cps.Allocates }
-func (primop *methodValuePrimopT) Simplify(call *cps.CallNodeT)                 { cps.SimplifyMethodValue(call) }
+func (primop *methodValuePrimopT) Simplify(call *cps.CallNodeT)                 { simplify.SimplifyMethodValue(call) }
 
 const methodValueSize = 16
 

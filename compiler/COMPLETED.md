@@ -45,11 +45,11 @@ the branch.
   added to the slice's base. Two indexes make six instructions where
   g++ has two pointer increments.
   - Done 2026-12-23 for innermost loops with constant coefficients
-    (`transform/cps/induction.go`, primops' `Expression` methods). Not
+    (`transform/loop/induction.go`, primops' `Expression` methods). Not
     yet done: loop-invariant coefficients (`a[j*n+i]` in a `j` loop)
     and outer loops.
   - Done 2026-12-24: linear-function test replacement
-    (`transform/cps/test_replacement.go`, primops' `Comparison`
+    (`transform/loop/test_replacement.go`, primops' `Comparison`
     methods). A loop whose index is used only by its test and its
     increment tests a reduced pointer instead, and `RemoveUnusedInputs`
     removes the index. The inner loop is g++'s 9 instructions. Not yet
@@ -58,7 +58,7 @@ the branch.
     The end pointer's computation repeats `outC*accumDepth`, which is
     also computed for the start pointer.
   - Done 2026-12-25: loop-invariant code motion
-    (`transform/cps/licm.go`), for all loops, from the most deeply
+    (`transform/loop/licm.go`), for all loops, from the most deeply
     nested outward. A call without side effects whose inputs are bound
     outside a loop moves to just before it. A bound such as `n-1` in a
     loop's condition is now unchanging, so test replacement applies
@@ -140,7 +140,7 @@ instructions per multiply-accumulate, against g++'s 13.7, 11.7 and
     and 2,934,649 checked. `fullyConnected` and `anomalyDetection` are
     unchanged.
 - **Loop-invariant loads.**
-  - Done 2026-12-26 (transform's `cps/licm.go`): a call whose only side
+  - Done 2026-12-26 (transform's `loop/licm.go`): a call whose only side
     effect is reading moves out of a loop in which nothing writes.
     Reading may fault, as through a nil pointer, so a read moves only
     if the loop would have done it: from the header, or from a block
@@ -219,7 +219,7 @@ instructions per multiply-accumulate, against g++'s 13.7, 11.7 and
          `replaceTests` gives up when an increment is used other than
          by the jumps back. Such loops can come from source code as
          well, so this is worth doing however they arise.
-         - Done 2026-12-26 (transform's `cps/test_replacement.go`): a
+         - Done 2026-12-26 (transform's `loop/test_replacement.go`): a
            test of an increment, `i+s op n`, is replaced as `i op n-s`,
            with `n-s` computed before the loop. For an unsigned `i`,
            only `==` is replaced, as `n-s` wraps for `n = 0`. Biasing
@@ -242,7 +242,7 @@ instructions per multiply-accumulate, against g++'s 13.7, 11.7 and
          substitutes `L` into its entry and `L2` into the jump back,
          which leaves the test of the increment at the end of `B`.
       2. The rotation pass. Started 2026-12-26 (transform's
-         `cps/rotate_loop.go`, run before LICM). `exit` is bound at the
+         `loop/rotate_loop.go`, run before LICM). `exit` is bound at the
          start of `L` rather than before its letrec, so that the
          leaving arm keeps the scope it had. It found a bug in jump
          elision (transform's `backend/assemble.go`): an empty block
@@ -311,7 +311,7 @@ instructions per multiply-accumulate, against g++'s 13.7, 11.7 and
                depthwiseConvolution    2,934,649  2,905,062  2,810,742
       3. LICM moves calls to `L`'s first arm, and `needGuard`,
          `makeJump` and `guardT` are deleted (with approval).
-         - Done 2026-12-26 (transform's `cps/licm.go`). The guard is
+         - Done 2026-12-26 (transform's `loop/licm.go`). The guard is
            gone. A read moves if its block is one that every
            iteration goes through, now counting a leave from the
            header as the end of an iteration, and if the letrec that
@@ -428,7 +428,7 @@ instructions per multiply-accumulate, against g++'s 13.7, 11.7 and
 - **Unrolling loops** (done, 2026-12-29). A loop whose counter starts at
   a literal, changes by a literal, and is compared with a literal is
   replaced by a copy for each time that it is done (transform's
-  `cps/unroll.go`), before loops are rotated. The literals often come
+  `loop/unroll.go`), before loops are rotated. The literals often come
   from specializing. A loop done at most once is always replaced. Any
   other is replaced if it has no loops in it and the copies have at most
   300 calls in all, which allows both loops of a 3x3 filter. What follows
@@ -446,12 +446,12 @@ instructions per multiply-accumulate, against g++'s 13.7, 11.7 and
 - **Unrolling loops by a factor** (done, 2026-12-29). A loop that is done
   too many times to be replaced by copies does up to eight iterations for
   each test, if the number of times that it is done is known and is a
-  multiple of the factor (transform's `cps/unroll_factor.go`). It is done
+  multiple of the factor (transform's `loop/unroll_factor.go`). It is done
   after induction variables are reduced, when each array has one pointer
   that is stepped, so that the copies use offsets from it. Unrolling the
   1x1 convolution's loop by four before that, by hand, only went from 8
   instructions per trip to 7.25, as each copy got its own pointers.
-  - The number of trips is worked out from the tree (`cps/trip_count.go`)
+  - The number of trips is worked out from the tree (`loop/trip_count.go`)
     and not kept from before the test was replaced, as a later pass might
     make a saved number wrong. Each parameter of the loop is matched with
     the argument that the jump back passes for it, to find one that is
@@ -461,7 +461,7 @@ instructions per multiply-accumulate, against g++'s 13.7, 11.7 and
   - The test can be anywhere that every trip goes through, and there can be
     other conditionals and `break`s. A parameter of the code after a
     conditional that is always passed the same variable is replaced by it
-    (`substituteSameArgument` in transform's `cps/simplify.go`), so that a
+    (`substituteSameArgument` in transform's `simplify/simplify.go`), so that a
     counter that is stepped before an `if` is still seen to be one.
   - `keywordSpotting` went from 29.28 to 24.15 million instructions
     unchecked, against 24.9 for g++ -O3 in one file with the model. The
@@ -473,7 +473,7 @@ instructions per multiply-accumulate, against g++'s 13.7, 11.7 and
   times that a loop is done isn't known, or isn't a multiple of a factor, a
   new loop does up to eight iterations for each test for as long as there
   are enough left, and the original loop does the rest (transform's
-  `cps/unroll_groups.go`). The test must be `<`, with nothing conditional
+  `loop/unroll_groups.go`). The test must be `<`, with nothing conditional
   between it and the jump back. A loop that starts at a literal has one
   more test, and any other loop over integers has two, as its limit might
   wrap around when steps are subtracted from it.
@@ -568,7 +568,7 @@ instructions per multiply-accumulate, against g++'s 13.7, 11.7 and
   such as `1*x` are removed, by the rewrite rules in `arith_rules.go`
   (2026-12-12).
 - **Copy elimination.**
-  - `cps.RemoveFreshCopies` (transform's `cps/fresh_copy.go`) removes
+  - `simplify.RemoveFreshCopies` (transform's `simplify/fresh_copy.go`) removes
     a `copyAggregate` call when the source is newly made and nothing uses it
     afterwards. The usual case is a composite literal bound to a
     variable, which then uses the literal's object. It handles

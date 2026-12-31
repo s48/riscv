@@ -4,7 +4,7 @@
 package tests
 
 // Tests of unrolling loops whose number of iterations isn't known (see
-// transform's cps/unroll_groups.go).  Each loop is done with every number
+// transform's loop/unroll_groups.go).  Each loop is done with every number
 // of iterations from zero to 20, as what matters is how many are left over
 // from the groups.
 

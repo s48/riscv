@@ -16,7 +16,9 @@ import (
 	"github.com/s48/transform/backend"
 	"github.com/s48/transform/cps"
 	"github.com/s48/transform/front"
+	"github.com/s48/transform/loop"
 	"github.com/s48/transform/regs"
+	"github.com/s48/transform/simplify"
 	"github.com/s48/transform/util"
 )
 
@@ -200,7 +202,7 @@ func compilePackage(
 	compiled compiledModulesT,
 ) *moduleObjectT {
 	module := makeModule(compiled)
-	cps.ResetPatternUses()
+	simplify.ResetPatternUses()
 	module.convert(sourceDir, entryPointName)
 	module.generateProcs()
 	object := module.makeObject()
@@ -277,29 +279,29 @@ func (module *moduleT) convert(sourceDir string, entryPointName string) {
 	module.findSpecializable(entryPointName == "")
 	module.specializeCalls()
 	for _, proc := range module.procs {
-		for cps.UnrollLoop(proc.Val, *UnrollLoops) {
+		for loop.UnrollLoop(proc.Val, *UnrollLoops) {
 			front.SimplifyTopLevel(proc.Val)
 		}
-		if cps.RotateLoops(proc.Val) {
+		if loop.RotateLoops(proc.Val) {
 			front.SimplifyTopLevel(proc.Val)
 		}
-		if cps.HoistLoopInvariants(proc.Val) {
+		if loop.HoistLoopInvariants(proc.Val) {
 			front.SimplifyTopLevel(proc.Val)
 		}
-		if cps.ReduceInductionVariables(proc.Val) {
+		if loop.ReduceInductionVariables(proc.Val) {
 			front.SimplifyTopLevel(proc.Val)
 			// The reduced values' starting values and the replaced tests'
 			// limits are computed just outside their loops, which may be
 			// in other loops.
-			if cps.HoistLoopInvariants(proc.Val) {
+			if loop.HoistLoopInvariants(proc.Val) {
 				front.SimplifyTopLevel(proc.Val)
 			}
 		}
-		if *UnrollLoops && cps.UnrollLoopsByFactor(proc.Val) {
+		if *UnrollLoops && loop.UnrollLoopsByFactor(proc.Val) {
 			front.SimplifyTopLevel(proc.Val)
 			// The limits for the unrolled loops are also computed just
 			// outside them.
-			if cps.HoistLoopInvariants(proc.Val) {
+			if loop.HoistLoopInvariants(proc.Val) {
 				front.SimplifyTopLevel(proc.Val)
 			}
 		}

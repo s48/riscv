@@ -3,7 +3,7 @@
 
 package tests
 
-// Tests of loop unrolling (see transform's cps/unroll.go).  The
+// Tests of loop unrolling (see transform's loop/unroll.go).  The
 // instruction counts check which loops were unrolled, and in unrollExits
 // that the copies of a loop share the code that follows it.
 

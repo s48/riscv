@@ -6,11 +6,11 @@ package tests
 import "errors"
 
 // Tests of the context-dependent simplification in transform's
-// cps/context.go, which removes conditionals whose tests are decided by
+// simplify/context.go, which removes conditionals whose tests are decided by
 // the conditionals they are inside of.  The instruction counts check
 // that the inner tests were removed.  The last two are of removing
 // conditionals whose arms are identical (see simplifyArms in
-// transform's cps/simplify.go).
+// transform's simplify/simplify.go).
 
 // Each inner test repeats an outer one, possibly with its inputs
 // swapped or its result negated.

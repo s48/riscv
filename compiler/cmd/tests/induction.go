@@ -4,7 +4,7 @@
 package tests
 
 // Loops whose indexes are induction variables (see transform's
-// cps/induction.go).  These are run without runtime checks, which is
+// loop/induction.go).  These are run without runtime checks, which is
 // when the index primops are linear arithmetic.
 
 // A slice of 'n' bytes, 1, 2, 3, ...
@@ -206,7 +206,7 @@ func inductionNotAdds(n int, k int) int {
 }
 
 // Loop tests that are replaced by tests of a reduced value (see
-// transform's cps/test_replacement.go): i <= n, counting down to zero,
+// transform's loop/test_replacement.go): i <= n, counting down to zero,
 // i != n, a step of two that passes n, an index that goes down as 'i'
 // goes up, and loops that run zero times, one with a negative bound.
 // The last loop uses 'i' as a value, so its test is left alone.  The
@@ -261,7 +261,7 @@ func inductionTests(n int, k int) int {
 
 // Loops whose bounds and index offsets are computed in the loop and
 // moved out of it by loop-invariant code motion (see transform's
-// cps/licm.go), after which their tests are replaced as in
+// loop/licm.go), after which their tests are replaced as in
 // inductionTests: bounds n-1 written in the loops' conditions, an index
 // n-1-i, and an index b*k+d in an inner loop over d, in which b*k
 // doesn't change, as in FullyConnected.

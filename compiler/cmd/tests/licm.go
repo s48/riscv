@@ -4,7 +4,7 @@
 package tests
 
 // Loops whose reads of memory don't change, which loop-invariant code
-// motion (see transform's cps/licm.go) moves out of loops that write
+// motion (see transform's loop/licm.go) moves out of loops that write
 // nothing.
 
 type hoistT struct {

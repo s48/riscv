@@ -218,7 +218,7 @@ func (atomic *atomicTypeT) IntegerSize() (int, bool) {
 	return atomic.size, isSignedType(atomic)
 }
 
-// For cps.PatternTypeT.  The conversion primops have the types' names.
+// For simplify.PatternTypeT.  The conversion primops have the types' names.
 func (atomic *atomicTypeT) ConversionPrimop() cps.PrimopT {
 	if atomic.nativeKind == boolType {
 		return nil

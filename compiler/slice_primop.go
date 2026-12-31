@@ -10,6 +10,7 @@ import (
 
 	"github.com/s48/transform/backend"
 	"github.com/s48/transform/cps"
+	"github.com/s48/transform/simplify"
 )
 
 // Primops for slices and strings.  A slice is three values, its parts:
@@ -210,7 +211,7 @@ func (primop *dataIndexPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, re
 // becomes dataIndex(p, 3).  Unrolling loops makes these.  The uses of the
 // output can be changed only once the code below has been simplified.
 func (primop *dataIndexPrimopT) Simplify(call *cps.CallNodeT) {
-	cps.SimplifyNext(call)
+	simplify.SimplifyNext(call)
 	if len(call.Inputs) != 2 || !cps.IsLiteralNode(call.Inputs[1]) {
 		return
 	}
@@ -386,7 +387,7 @@ func (primop *slicePointerPrimopT) Simplify(call *cps.CallNodeT) {
 		letInput(call, 0)
 		return
 	}
-	cps.DefaultSimplify(call)
+	simplify.DefaultSimplify(call)
 }
 
 // The output points into the array, or into the object that the data
@@ -861,7 +862,7 @@ func (primop *sliceToArrayPrimopT) Simplify(call *cps.CallNodeT) {
 		dropInput(call, 2)
 		return
 	}
-	cps.DefaultSimplify(call)
+	simplify.DefaultSimplify(call)
 }
 func (primop *sliceToArrayPrimopT) InputKept(call *cps.CallNodeT, i int) bool {
 	return false

@@ -388,7 +388,7 @@ C++.
   how long it takes. The closures made where package procedures are used as
   values, and the loads of a closure's variables, aren't counted.
 - **Common subexpression elimination** (noted 2026-12-29). Transform's
-  `cps/cse.go`, a first step towards eliminating partial redundancies, is
+  `simplify/cse.go`, a first step towards eliminating partial redundancies, is
   never called, as it didn't help much with the compiler's previous use.
   It might now: the depthwise convolution in `keywordSpotting`, whose
   filter loops are unrolled, computes `y-1`, `y+1` and `y*5` several times
@@ -485,10 +485,10 @@ C++.
   implement Go's value semantics for aggregates. Assigning an array or
   struct value, or binding one to a variable, copies it into the
   destination's own object.
-  - `cps.RemoveFreshCopies` (transform's `cps/fresh_copy.go`) removes
+  - `simplify.RemoveFreshCopies` (transform's `simplify/fresh_copy.go`) removes
     such a copy when the source is newly made and nothing uses it
     afterwards (see `COMPLETED.md`).
-  - Copies that are still made, because `cps.RemoveFreshCopies` can't
+  - Copies that are still made, because `simplify.RemoveFreshCopies` can't
     show they're safe to remove:
     - copies in `for` loops, and of values made outside a loop;
     - the results of procedures that are not inlined;

@@ -16,6 +16,7 @@ import (
 	"github.com/s48/transform/cps"
 	"github.com/s48/transform/front"
 	"github.com/s48/transform/regs"
+	"github.com/s48/transform/simplify"
 )
 
 type riscvPrimopT interface {
@@ -92,7 +93,7 @@ func (primop *procCallPrimopT) SideEffects(call *cps.CallNodeT) cps.EffectsT { r
 func (primop *procCallPrimopT) CalledArg(call *cps.CallNodeT) int            { return 0 }
 func (primop *procCallPrimopT) ArgumentStart() int                           { return 1 }
 func (primop *procCallPrimopT) InlineProcedureCall(call *cps.CallNodeT, proc *cps.CallNodeT) {
-	cps.TurnCallIntoLet(call, proc)
+	simplify.TurnCallIntoLet(call, proc)
 }
 
 func (primop *procCallPrimopT) AddEscapeEdges(graph *backend.EscapeGraphT, call *cps.CallNodeT) {
@@ -110,7 +111,7 @@ func (primop *procCallPrimopT) Simplify(call *cps.CallNodeT) {
 			cps.ReplaceInput(call.Inputs[call.CalledArg()], binding.CopyProc())
 		}
 	}
-	cps.SimplifyProcCall(call)
+	simplify.SimplifyProcCall(call)
 }
 
 // A known procedure needs no register, as its code is jumped to
@@ -233,7 +234,7 @@ func (primop *methodCallPrimopT) InlineProcedureCall(call *cps.CallNodeT, proc *
 	}
 	cps.RemoveNullInputs(call, len(call.Inputs)-1)
 	call.Primop = cps.LookupPrimop("procCall")
-	cps.TurnCallIntoLet(call, proc)
+	simplify.TurnCallIntoLet(call, proc)
 }
 
 type jumpLambdaPrimopT struct{}
@@ -248,7 +249,7 @@ func (primop *jumpLambdaPrimopT) generate(insts *riscvInstsT, call *cps.CallNode
 type jumpPrimopT struct{}
 
 func (primop *jumpPrimopT) Name() string                 { return "jump" }
-func (primop *jumpPrimopT) Simplify(call *cps.CallNodeT) { cps.SimplifyJump(call) }
+func (primop *jumpPrimopT) Simplify(call *cps.CallNodeT) { simplify.SimplifyJump(call) }
 
 // The values go to the parameters of the jump lambda.
 func (primop *jumpPrimopT) AddEscapeEdges(graph *backend.EscapeGraphT, call *cps.CallNodeT) {
@@ -265,10 +266,10 @@ func (primop *jumpPrimopT) AddEscapeEdges(graph *backend.EscapeGraphT, call *cps
 type ifPrimopT struct{}
 
 func (primop *ifPrimopT) Name() string                 { return "if" }
-func (primop *ifPrimopT) Simplify(call *cps.CallNodeT) { cps.SimplifyIf(call) }
+func (primop *ifPrimopT) Simplify(call *cps.CallNodeT) { simplify.SimplifyIf(call) }
 
-func (primop *ifPrimopT) SimplifyInContext(call *cps.CallNodeT, context *cps.ContextT) {
-	cps.SimplifyIfInContext(call, context)
+func (primop *ifPrimopT) SimplifyInContext(call *cps.CallNodeT, context *simplify.ContextT) {
+	simplify.SimplifyIfInContext(call, context)
 }
 
 func (primop *ifPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
@@ -294,7 +295,7 @@ func (ifPrimopT) generateJump(
 type letPrimopT struct{}
 
 func (primop *letPrimopT) Name() string                 { return "let" }
-func (primop *letPrimopT) Simplify(call *cps.CallNodeT) { cps.SimplifyLet(call) }
+func (primop *letPrimopT) Simplify(call *cps.CallNodeT) { simplify.SimplifyLet(call) }
 
 func (primop *letPrimopT) AddEscapeEdges(graph *backend.EscapeGraphT, call *cps.CallNodeT) {
 	letEscapeEdges(graph, call)
@@ -303,7 +304,7 @@ func (primop *letPrimopT) AddEscapeEdges(graph *backend.EscapeGraphT, call *cps.
 type letrecPrimopT struct{}
 
 func (primop *letrecPrimopT) Name() string                 { return "letrec" }
-func (primop *letrecPrimopT) Simplify(call *cps.CallNodeT) { cps.SimplifyLetrec(call) }
+func (primop *letrecPrimopT) Simplify(call *cps.CallNodeT) { simplify.SimplifyLetrec(call) }
 
 func (primop *letrecPrimopT) AddEscapeEdges(graph *backend.EscapeGraphT, call *cps.CallNodeT) {
 	letEscapeEdges(graph, call)
@@ -321,7 +322,7 @@ type makeCellPrimopT struct{}
 
 func (primop *makeCellPrimopT) Name() string                                 { return "makeCell" }
 func (primop *makeCellPrimopT) SideEffects(call *cps.CallNodeT) cps.EffectsT { return cps.Allocates }
-func (primop *makeCellPrimopT) Simplify(call *cps.CallNodeT)                 { cps.SimplifyMakeCell(call) }
+func (primop *makeCellPrimopT) Simplify(call *cps.CallNodeT)                 { simplify.SimplifyMakeCell(call) }
 
 type cellRefPrimopT struct{}
 
@@ -542,7 +543,7 @@ type compPrimopT struct {
 
 func (primop *compPrimopT) Name() string { return primop.name }
 func (primop *compPrimopT) Simplify(call *cps.CallNodeT) {
-	cps.SimplifyBooleanOp(call, primop.condPrimop, primop.condNegate)
+	simplify.SimplifyBooleanOp(call, primop.condPrimop, primop.condNegate)
 }
 
 // The inputs, which may be pointers or strings, are only read.
@@ -627,7 +628,7 @@ func (primop *memoryComparePrimopT) Name() string { return "memoryCompare" }
 func (primop *memoryComparePrimopT) SideEffects(call *cps.CallNodeT) cps.EffectsT {
 	return cps.ReadsState
 }
-func (primop *memoryComparePrimopT) Simplify(call *cps.CallNodeT) { cps.DefaultSimplify(call) }
+func (primop *memoryComparePrimopT) Simplify(call *cps.CallNodeT) { simplify.DefaultSimplify(call) }
 func (primop *memoryComparePrimopT) InputKept(call *cps.CallNodeT, i int) bool {
 	return false
 }
@@ -707,10 +708,10 @@ func (primop *compPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {
 type ifLtPrimopT struct{}
 
 func (primop *ifLtPrimopT) Name() string                 { return "if<" }
-func (primop *ifLtPrimopT) Simplify(call *cps.CallNodeT) { cps.SimplifyCond(call, token.LSS) }
+func (primop *ifLtPrimopT) Simplify(call *cps.CallNodeT) { simplify.SimplifyCond(call, token.LSS) }
 
-func (primop *ifLtPrimopT) SimplifyInContext(call *cps.CallNodeT, context *cps.ContextT) {
-	cps.SimplifyCondInContext(call, token.LSS, context)
+func (primop *ifLtPrimopT) SimplifyInContext(call *cps.CallNodeT, context *simplify.ContextT) {
+	simplify.SimplifyCondInContext(call, token.LSS, context)
 }
 
 // The inputs, which may be strings, are only read.
@@ -771,10 +772,10 @@ func (ifLtPrimopT) generateJump(
 type ifEqPrimopT struct{}
 
 func (primop *ifEqPrimopT) Name() string                 { return "if=" }
-func (primop *ifEqPrimopT) Simplify(call *cps.CallNodeT) { cps.SimplifyCond(call, token.EQL) }
+func (primop *ifEqPrimopT) Simplify(call *cps.CallNodeT) { simplify.SimplifyCond(call, token.EQL) }
 
-func (primop *ifEqPrimopT) SimplifyInContext(call *cps.CallNodeT, context *cps.ContextT) {
-	cps.SimplifyCondInContext(call, token.EQL, context)
+func (primop *ifEqPrimopT) SimplifyInContext(call *cps.CallNodeT, context *simplify.ContextT) {
+	simplify.SimplifyCondInContext(call, token.EQL, context)
 }
 
 // The inputs, which may be pointers or strings, are only read.
@@ -1287,7 +1288,7 @@ func simplifyNot(call *cps.CallNodeT) {
 		cps.MarkChanged(call)
 		return
 	}
-	cps.SimplifyNext(call)
+	simplify.SimplifyNext(call)
 	refs := slices.Clone(call.Outputs[0].Refs)
 	for _, ref := range refs {
 		parent := ref.Parent()

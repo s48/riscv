@@ -12,6 +12,7 @@ import (
 
 	"github.com/s48/transform/backend"
 	"github.com/s48/transform/cps"
+	"github.com/s48/transform/simplify"
 )
 
 // Primops for aggregates (arrays and structs): making them, indexing
@@ -65,7 +66,7 @@ func (primop *arrayIndexPrimopT) Simplify(call *cps.CallNodeT) {
 	isInRange := cps.IsLiteralNode(index) &&
 		0 <= valueAsInt(index) && valueAsInt(index) < nodeArrayType(call.Inputs[0]).length
 	if *AddRuntimeChecks && !isInRange {
-		cps.DefaultSimplify(call)
+		simplify.DefaultSimplify(call)
 		return
 	}
 	call.Primop = cps.LookupPrimop("dataIndex")
@@ -753,7 +754,7 @@ func (primop *initializePrimopT) Simplify(call *cps.CallNodeT) {
 			return
 		}
 	}
-	cps.DefaultSimplify(call)
+	simplify.DefaultSimplify(call)
 }
 
 // The value is stored, and so kept if it is a pointer.

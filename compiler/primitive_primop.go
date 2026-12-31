@@ -6,6 +6,7 @@ package compiler
 import (
 	"github.com/s48/transform/backend"
 	"github.com/s48/transform/cps"
+	"github.com/s48/transform/simplify"
 )
 
 // The primops that Go code calls through the primitives package (see
@@ -114,7 +115,7 @@ func (primop *sysReadWritePrimopT) Simplify(call *cps.CallNodeT) {
 		dropInput(call, 3)
 		return
 	}
-	cps.DefaultSimplify(call)
+	simplify.DefaultSimplify(call)
 }
 func (primop *sysReadWritePrimopT) InputKept(call *cps.CallNodeT, i int) bool {
 	return false
