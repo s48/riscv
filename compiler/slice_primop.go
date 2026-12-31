@@ -30,6 +30,7 @@ func init() {
 	addPrimop(&constantPartsPrimopT{})
 	addPrimop(&sliceIndexPrimopT{})
 	addPrimop(&dataIndexPrimopT{})
+	addPrimop(&pointerDifferencePrimopT{})
 	addPrimop(&slicePrimopT{})
 	addPrimop(&checkSliceBoundsPrimopT{})
 	addPrimop(&slicePointerPrimopT{})
@@ -278,6 +279,31 @@ func elementSizeAt(pointer *cps.VariableT) int {
 		return pointerType.contents.sizeBytes()
 	}
 	return typ.sizeBytes()
+}
+
+// pointerDifference(to, from) returns the number of bytes from 'from' to
+// 'to'.  Vectorizing a loop uses this to find how many times the loop is done
+// and whether the slices that it uses overlap.  This is not done with '-'
+// because escape analysis takes an address that is an input to that as
+// escaping.
+type pointerDifferencePrimopT struct{}
+
+func (primop *pointerDifferencePrimopT) Name() string { return "pointerDifference" }
+func (primop *pointerDifferencePrimopT) InputKept(call *cps.CallNodeT, i int) bool {
+	return false
+}
+
+// The output isn't a pointer.
+func (primop *pointerDifferencePrimopT) AddEscapeEdges(
+	graph *backend.EscapeGraphT,
+	call *cps.CallNodeT,
+) {
+}
+func (primop *pointerDifferencePrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
+	return uses(intIn, intIn), uses(intOut)
+}
+func (primop *pointerDifferencePrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {
+	insts.rFormat(0x20, call.Inputs[1], call.Inputs[0], 0, call.Outputs[0], 0x33) // sub
 }
 
 //----------------------------------------------------------------

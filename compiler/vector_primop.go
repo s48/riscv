@@ -11,8 +11,9 @@ import (
 	"github.com/s48/transform/simplify"
 )
 
-// Vector values and the primops that use them, which Go code calls through
-// the primitives package.
+// Vector values and the primops that use them.  Go code calls these through
+// the primitives package, and vectorizing a loop makes calls to them (see
+// transform's loop/vectorize.go).
 //
 // A vector instruction works on the first vl lanes of its registers, where
 // vl is a register that the vsetvli instruction sets.  vsetvli also sets
@@ -178,4 +179,64 @@ func (primop *vectorAddPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, re
 }
 func (primop *vectorAddPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {
 	insts.rFormat(1, call.Inputs[0], call.Inputs[1], 0, call.Outputs[0], 0x57) // vadd.vv, 1 = no mask
+}
+
+//----------------------------------------------------------------
+// Vectorizing loops, for which these are cps.VectorizablePrimopTs.  Only
+// loads, stores, and additions of int32s can be vectorized.
+
+// The compiler assumes that a vector register has 256 bits.
+const int32Lanes = 8
+
+// The vector version of a call that is done by 'primopName' on int32s.
+// 'addressIndex' is the index of its input that is an address, or -1.
+func int32VectorCall(primopName string, addressIndex int) *cps.VectorCallT {
+	return &cps.VectorCallT{
+		Primop:       cps.LookupPrimop(primopName),
+		OutputType:   vectorTypes["Int32VectorT"],
+		AddressIndex: addressIndex,
+		ElementSize:  4,
+		Lanes:        int32Lanes,
+	}
+}
+
+// The status of the address of a different int32 in each lane, each just after
+// the one in the lane before.
+var int32Addresses = cps.VectorStatusT{Kind: cps.SteppedValue, Step: 4}
+
+func (primop *pointerRefPrimopT) VectorCall(
+	call *cps.CallNodeT,
+	inputs []cps.VectorStatusT,
+) *cps.VectorCallT {
+	if len(call.Outputs) == 1 && call.Outputs[0].Type == theInt32Type &&
+		inputs[0] == int32Addresses {
+
+		return int32VectorCall("VectorLoad", 0)
+	}
+	return nil
+}
+
+func (primop *pointerSetPrimopT) VectorCall(
+	call *cps.CallNodeT,
+	inputs []cps.VectorStatusT,
+) *cps.VectorCallT {
+	pointer := nodeType(call.Inputs[0]).(*nativePointerT)
+	if pointer.contents == theInt32Type &&
+		inputs[0] == int32Addresses && inputs[1].Kind == cps.VectorValue {
+
+		return int32VectorCall("VectorStore", 0)
+	}
+	return nil
+}
+
+func (primop *binopPrimopT) VectorCall(
+	call *cps.CallNodeT,
+	inputs []cps.VectorStatusT,
+) *cps.VectorCallT {
+	if primop.name == "+" && call.Outputs[0].Type == theInt32Type &&
+		inputs[0].Kind == cps.VectorValue && inputs[1].Kind == cps.VectorValue {
+
+		return int32VectorCall("VectorAdd", -1)
+	}
+	return nil
 }

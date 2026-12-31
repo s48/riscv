@@ -35,6 +35,11 @@ var AddRuntimeChecks = flag.Bool("runtimechecks", true,
 var UnrollLoops = flag.Bool("unroll", false,
 	"Unroll loops, which makes the code larger.")
 
+// Whether to use vector instructions for loops.  The processor must have
+// 256-bit vector registers.
+var VectorizeLoops = flag.Bool("vectorize", false,
+	"Use vector instructions for loops, where possible.")
+
 // The state of compiling a module, which CompileModule's phases share.
 // What link needs of it is then put in a moduleObjectT, and the rest is
 // discarded.  The modules of a program are put in one relocatable
@@ -293,6 +298,14 @@ func (module *moduleT) convert(sourceDir string, entryPointName string) {
 			// The reduced values' starting values and the replaced tests'
 			// limits are computed just outside their loops, which may be
 			// in other loops.
+			if loop.HoistLoopInvariants(proc.Val) {
+				front.SimplifyTopLevel(proc.Val)
+			}
+		}
+		if *VectorizeLoops && loop.VectorizeLoops(proc.Val, theInt64Type, theUint64Type) {
+			front.SimplifyTopLevel(proc.Val)
+			// The tests for whether the vectorized loops can be used are done
+			// just outside them.
 			if loop.HoistLoopInvariants(proc.Val) {
 				front.SimplifyTopLevel(proc.Val)
 			}

@@ -1,0 +1,340 @@
+// Copyright 2026 Richard Kelsey. All rights reserved.
+// See file LICENSE for notices and license.
+
+package tests
+
+// Tests of vectorizing loops (see transform's loop/vectorize.go).  The
+// expected outputs are from running these natively.  Each result is mixed
+// into the ones before it, so that any element that is wrong changes the
+// final one.
+
+func vectorizeMix(sum int, values []int32) int {
+	for _, value := range values {
+		sum = sum*31 + int(value)
+	}
+	return sum
+}
+
+// Sets 'values' to numbers whose sums include negative ones and ones that
+// wrap around.
+func vectorizeFill(values []int32, seed int) {
+	for i := range values {
+		seed = seed*1103515245 + 12345
+		values[i] = int32(seed >> 8)
+	}
+}
+
+func plainAdd(z []int32, x []int32, y []int32) {
+	for i := range z {
+		z[i] = x[i] + y[i]
+	}
+}
+
+// Every length up to 'n', with room after the end to see if it is changed.
+func vectorizeAdd(n int) int {
+	x := make([]int32, n)
+	y := make([]int32, n)
+	z := make([]int32, n+8)
+	vectorizeFill(x, 1)
+	vectorizeFill(y, 2)
+	sum := 0
+	for count := range n + 1 {
+		vectorizeFill(z, 3)
+		plainAdd(z[:count], x, y)
+		sum = vectorizeMix(sum, z)
+	}
+	print(sum)
+	return 0
+}
+
+// The store is every distance from each of the loads, from 'n' elements
+// behind to 'n' ahead.  The new loop can't be used if it is from one to
+// seven ahead of either.
+func vectorizeOverlap(n int) int {
+	values := make([]int32, 5*n)
+	sum := 0
+	for count := 1; count <= 2*n; count += 5 {
+		for x := range 2*n + 1 {
+			for y := range 2*n + 1 {
+				vectorizeFill(values, 4)
+				plainAdd(values[n:n+count], values[x:], values[y:])
+				sum = vectorizeMix(sum, values)
+			}
+		}
+	}
+	print(sum)
+	return 0
+}
+
+// The distances are known when these are compiled.  The first two can be
+// vectorized without comparing any addresses, and the last can't be.
+func addInPlace(z []int32, n int) {
+	for i := 0; i < n; i++ {
+		z[i] = z[i] + z[i+3]
+	}
+}
+
+func addFarBehind(z []int32, n int) {
+	for i := 0; i < n; i++ {
+		z[i+8] = z[i] + z[i+8]
+	}
+}
+
+func addBehind(z []int32, n int) {
+	for i := 0; i < n; i++ {
+		z[i+7] = z[i] + z[i+7]
+	}
+}
+
+func vectorizeKnown(n int) int {
+	z := make([]int32, n+8)
+	vectorizeFill(z, 5)
+	for count := range n + 1 {
+		addInPlace(z, count)
+		addFarBehind(z, count)
+		addBehind(z, count)
+	}
+	print(vectorizeMix(0, z))
+	return 0
+}
+
+// Different ways of counting.
+
+func addCountDown(z []int32, x []int32, y []int32, n int) {
+	i := 0
+	for left := n; 0 < left; left-- {
+		z[i] = x[i] + y[i]
+		i++
+	}
+}
+
+// This is always done at least once, however small 'n' is.
+func addAtLeastOnce(z []int32, x []int32, y []int32, n int) int {
+	i := 0
+	for {
+		z[i] = x[i] + y[i]
+		i++
+		if n <= i {
+			break
+		}
+	}
+	return i
+}
+
+func addFrom(z []int32, x []int32, y []int32, start int, end int) int {
+	i := start
+	for ; i < end; i++ {
+		z[i] = x[i-start] + y[i]
+	}
+	return i
+}
+
+func addArrays(z *[20]int32, x *[20]int32) {
+	for i := range z {
+		z[i] += x[i]
+	}
+}
+
+func addRows(z []int32, x []int32, rows int, columns int) {
+	for i := range rows {
+		for j := range columns {
+			z[i*columns+j] = z[i*columns+j] + x[j]
+		}
+	}
+}
+
+func vectorizeCounts(n int) int {
+	x := make([]int32, 100)
+	y := make([]int32, 100)
+	z := make([]int32, 100)
+	vectorizeFill(x, 6)
+	vectorizeFill(y, 7)
+	sum := 0
+	for count := range n {
+		addCountDown(z, x, y, count)
+		sum = vectorizeMix(sum, z)
+		sum = sum*31 + addAtLeastOnce(z, y, z, count)
+		sum = vectorizeMix(sum, z)
+		sum = sum*31 + addFrom(z, x, y, count, n)
+		sum = vectorizeMix(sum, z)
+		addRows(z, x, 3, count)
+		sum = vectorizeMix(sum, z)
+	}
+	// The distance from the start to the limit doesn't fit in an int.
+	sum = sum*31 + addAtLeastOnce(z, x, y, -9223372036854775808)
+	sum = vectorizeMix(sum, z)
+	print(sum)
+
+	var a [20]int32
+	var b [20]int32
+	vectorizeFill(a[:], 8)
+	vectorizeFill(b[:], 9)
+	addArrays(&a, &b)
+	print(vectorizeMix(0, a[:]))
+	return 0
+}
+
+// Loops that can't be vectorized, at least not yet.
+
+func notSum(x []int32) int32 {
+	sum := int32(0)
+	for i := range x {
+		sum = sum + x[i]
+	}
+	return sum
+}
+
+func notSameValue(z []int32, x []int32, y int32) {
+	for i := range z {
+		z[i] = x[i] + y
+	}
+}
+
+func notIndex(z []int32, x []int32) {
+	for i := range z {
+		z[i] = x[i] + int32(i)
+	}
+}
+
+func notStride(z []int32, x []int32, n int) {
+	for i := range n {
+		z[i] = x[2*i] + x[i]
+	}
+}
+
+func notStoreStride(z []int32, x []int32, n int) {
+	for i := range n {
+		z[2*i] = x[i] + x[i]
+	}
+}
+
+func notFill(z []int32, y int32) {
+	for i := range z {
+		z[i] = y
+	}
+}
+
+func notBackwards(z []int32, x []int32, n int) {
+	for i := n - 1; 0 <= i; i-- {
+		z[i] = z[i] + x[i]
+	}
+}
+
+func notWide(z []int, x []int) {
+	for i := range z {
+		z[i] = z[i] + x[i]
+	}
+}
+
+// Each trip's first store is to where the one before it did its second.
+func notTwoStores(z []int32, x []int32, n int) {
+	for i := range n {
+		z[i] = x[i] + x[i]
+		z[i+1] = x[i] + x[i+2]
+	}
+}
+
+func notConditional(z []int32, x []int32) {
+	for i := range z {
+		if x[i] < 0 {
+			z[i] = z[i] + x[i]
+		}
+	}
+}
+
+func notEarlyExit(z []int32, x []int32) int {
+	for i := range z {
+		z[i] = z[i] + x[i]
+		if z[i] < x[i] {
+			return i
+		}
+	}
+	return -1
+}
+
+func notUsedAfter(z []int32, x []int32, n int) int32 {
+	i := 0
+	last := int32(0)
+	for {
+		last = z[i] + x[i]
+		z[i] = last
+		i++
+		if n <= i {
+			break
+		}
+	}
+	return last
+}
+
+// The index of the last trip, which isn't the one that the next would have.
+func notLastIndex(z []int32, x []int32) int {
+	last := -1
+	for i := range z {
+		z[i] = z[i] + x[i]
+		last = i
+	}
+	return last
+}
+
+func notCalls(z []int32, x []int32) {
+	for i := range z {
+		z[i] = z[i] + x[i]
+		print(int(z[i]))
+	}
+}
+
+func vectorizeNot(n int) int {
+	x := make([]int32, 2*n)
+	y := make([]int32, 2*n)
+	z := make([]int32, n)
+	vectorizeFill(x, 10)
+	vectorizeFill(z, 11)
+	wide := make([]int, n)
+	for i := range wide {
+		wide[i] = i * 0x123456789
+	}
+	print(int(notSum(x)))
+	notSameValue(z, x, int32(n))
+	notIndex(y, x)
+	sum := vectorizeMix(vectorizeMix(0, y), z)
+	notStride(z, x, n)
+	notBackwards(z, x, n)
+	sum = vectorizeMix(sum, z)
+	notWide(wide, wide)
+	for _, value := range wide {
+		sum = sum*31 + value
+	}
+	notTwoStores(y, x, n)
+	sum = vectorizeMix(vectorizeMix(sum, y), z)
+	notConditional(z, x)
+	sum = vectorizeMix(sum, z)
+	sum = sum*31 + notEarlyExit(z, x)
+	sum = sum*31 + int(notUsedAfter(z, x, n))
+	sum = sum*31 + notLastIndex(z, x)
+	sum = vectorizeMix(sum, z)
+	notStoreStride(y, z, n)
+	sum = vectorizeMix(sum, y)
+	notFill(y, x[0])
+	sum = vectorizeMix(sum, y)
+	print(sum)
+	notCalls(z[:2], x)
+	return 0
+}
+
+// The only thing that keeps this loop from being vectorized is the early exit.
+// Nothing from the loop is used after it, and the two exits have no code in
+// common, as that would be in a lambda that is bound in the loop.
+func vectorizeNotStop(n int) int {
+	x := make([]int32, n)
+	z := make([]int32, n)
+	vectorizeFill(x, 12)
+	for i := range z {
+		if x[i] < -2000000000 {
+			print(vectorizeMix(1, z))
+			return 1
+		}
+		z[i] = z[i] + x[i]
+	}
+	print(vectorizeMix(0, z))
+	return 0
+}

@@ -371,6 +371,19 @@ var uncheckedTests = []*testT{
 // regression.go and its entry to the table above.
 var bugTests = []*testT{}
 
+// Tests of vectorizing loops, which are compiled with
+// compiler.VectorizeLoops set and compiler.AddRuntimeChecks not set, as
+// loops that have checks in them can't be vectorized.  The instruction counts
+// are to notice if different loops are vectorized.
+var vectorizeTests = []*testT{
+	{"vectorizeAdd", []uint64{40}, []uint64{696089676487012676}, 222},
+	{"vectorizeOverlap", []uint64{10}, []uint64{uint64(-7654717683956322174 & 0xFFFFFFFFFFFFFFFF)}, 172},
+	{"vectorizeKnown", []uint64{40}, []uint64{uint64(-8253642581744774399 & 0xFFFFFFFFFFFFFFFF)}, 183},
+	{"vectorizeCounts", []uint64{30}, []uint64{5656127416508266492, 1715472239670536555}, 528},
+	{"vectorizeNot", []uint64{20}, []uint64{uint64(-270643074 & 0xFFFFFFFFFFFFFFFF), 6281895808735560102, 301742784, 1655662680}, 537},
+	{"vectorizeNotStop", []uint64{20}, []uint64{409181780034748213}, 123},
+}
+
 // Tests in trap.go of the run-time checks, each of which must end by
 // trapping (an ebreak).  The outputs are those printed before the trap.
 // Any other test that traps fails.
@@ -452,7 +465,7 @@ func main() {
 	}
 	if *testCase != "" {
 		var theTest *testT
-		for _, test := range slices.Concat(tests, unrollTests, trapTests, varTests, multiTests, nnTests, uncheckedTests, bugTests) {
+		for _, test := range slices.Concat(tests, unrollTests, trapTests, varTests, multiTests, nnTests, uncheckedTests, vectorizeTests, bugTests) {
 			if test.name == *testCase {
 				theTest = test
 				break
@@ -488,7 +501,7 @@ func main() {
 			}
 			record(test.name, runTest(test, false))
 		}
-		for _, test := range uncheckedTests {
+		for _, test := range slices.Concat(uncheckedTests, vectorizeTests) {
 			record(test.name, runTest(test, false))
 		}
 		for _, test := range errorTests {
@@ -558,16 +571,24 @@ func runTest(test *testT, panic bool) (result string) {
 	} else if slices.Contains(nnTests, test) {
 		dir = "../../nn"
 	}
-	if slices.Contains(uncheckedTests, test) {
+	isVectorize := slices.Contains(vectorizeTests, test)
+	if isVectorize || slices.Contains(uncheckedTests, test) {
 		checks := *compiler.AddRuntimeChecks
 		*compiler.AddRuntimeChecks = false
 		defer func() { *compiler.AddRuntimeChecks = checks }()
 	}
 	// The instruction counts are for code compiled as each table's comment
-	// says, or by default without unrolling.
-	hasCount := 0 < test.instructions && !*compiler.UnrollLoops
+	// says, or by default without unrolling and with checks.  They are also
+	// for code compiled without a profile.
+	hasCount := 0 < test.instructions && !*compiler.UnrollLoops &&
+		(*compiler.AddRuntimeChecks || isVectorize)
+	if isVectorize {
+		vectorize := *compiler.VectorizeLoops
+		*compiler.VectorizeLoops = true
+		defer func() { *compiler.VectorizeLoops = vectorize }()
+	}
 	if slices.Contains(unrollTests, test) {
-		hasCount = 0 < test.instructions
+		hasCount = 0 < test.instructions && *compiler.AddRuntimeChecks
 		unroll := *compiler.UnrollLoops
 		*compiler.UnrollLoops = true
 		defer func() { *compiler.UnrollLoops = unroll }()
@@ -582,8 +603,7 @@ func runTest(test *testT, panic bool) (result string) {
 			cpu.Registers[inputs[i]] = input
 		}
 	}
-	// The counts are for checked code without a profile.
-	if hasCount && *compiler.AddRuntimeChecks && *compiler.ProfileFile == "" &&
+	if hasCount && *compiler.ProfileFile == "" &&
 		instCount != test.instructions {
 		return fmt.Sprintf("compiled to %d instructions instead of %d.", instCount, test.instructions)
 	}
