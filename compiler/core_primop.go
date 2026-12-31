@@ -997,7 +997,10 @@ func lambdaInRegSpecs(lambda *cps.CallNodeT) regUsesT {
 func lambdaOutRegSpecs(lambda *cps.CallNodeT) regUsesT {
 	specs := make(regUsesT, len(lambda.Outputs))
 	for i := range specs {
-		specs[i] = intOut // all we have at this point
+		if isVectorType(lambda.Outputs[i].Type) {
+			panicf("passing a vector to a jump is not supported yet")
+		}
+		specs[i] = intOut
 	}
 	return specs
 }
@@ -1196,6 +1199,10 @@ func (insts *riscvInstsT) loadImmediate(value int, dest any) {
 }
 
 func (insts *riscvInstsT) moveLocation(from regs.RegLocationT, to regs.RegLocationT) {
+	if from.Register != nil && from.Register.Class() == vectorRegisters ||
+		to.Register != nil && to.Register.Class() == vectorRegisters {
+		panicf("moving or spilling a vector is not supported yet")
+	}
 	if from.Register != nil && to.Register != nil {
 		insts.move(from.Register, to.Register)
 	} else if from.Constant != nil && to.Register != nil {
@@ -1240,7 +1247,7 @@ func (primop *syscallPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regU
 }
 
 func (primop *syscallPrimopT) ClobberedRegisters(call *cps.CallNodeT) []cps.RegisterT {
-	return []cps.RegisterT{rArg0, rArg7}
+	return systemCallClobbers(rArg0, rArg7)
 }
 
 // The value has already been moved to a0.
@@ -1330,7 +1337,7 @@ func (primop *printPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUse
 }
 
 func (primop *printPrimopT) ClobberedRegisters(call *cps.CallNodeT) []cps.RegisterT {
-	return []cps.RegisterT{rArg0, rArg7}
+	return systemCallClobbers(rArg0, rArg7)
 }
 
 // The value has already been moved to a0.

@@ -57,11 +57,13 @@ var allocatedRegisters = []int{
 }
 
 // s0-s11, which are preserved by procedure calls.
-func isCalleeSaved(i int) bool {
-	return i == 8 || i == 9 || (18 <= i && i <= 27)
+func isCalleeSaved(register cps.RegisterT) bool {
+	i := register.Number()
+	return register.Class() == intRegisters && (i == 8 || i == 9 || (18 <= i && i <= 27))
 }
 
-// Registers whose values are changed by procedure calls: ra, t0-t6, a0-a7.
+// Registers whose values are changed by procedure calls: ra, t0-t6, a0-a7,
+// and all of the vector registers.
 var callerSaved = []cps.RegisterT{}
 
 var intIn = &cps.RegUseSpecT{PhaseOffset: cps.EarlyRegUse, Class: intRegisters}
@@ -70,6 +72,17 @@ var intOut = &cps.RegUseSpecT{PhaseOffset: cps.LateRegUse, Class: intRegisters}
 // An output that is written while the inputs are still being read, so
 // it is in a different register from all of them.
 var intEarlyOut = &cps.RegUseSpecT{PhaseOffset: cps.EarlyRegUse, Class: intRegisters}
+
+// v1-v30 are allocated.  v0 isn't because it is the only one that can hold
+// the mask for a masked instruction, nor is v31, so that there is one for use
+// within a call's code, as rTemp is for integers.
+const numVectorRegs = 32
+
+var vectorRegisters = &cps.RegisterClassT{Name: "v"}
+var vectorRegs = make([]cps.RegisterT, numVectorRegs)
+
+var vectorIn = &cps.RegUseSpecT{PhaseOffset: cps.EarlyRegUse, Class: vectorRegisters}
+var vectorOut = &cps.RegUseSpecT{PhaseOffset: cps.LateRegUse, Class: vectorRegisters}
 
 type regUsesT = []*cps.RegUseSpecT
 
@@ -103,10 +116,16 @@ func init() {
 	}
 	intRegisters.SetRegisters(allocated, 1<<len(allocated)-1)
 	for i := range numIntRegs {
-		if !isCalleeSaved(i) && i != 0 && i != 2 && i != 3 && i != 4 {
+		if !isCalleeSaved(intRegs[i]) && i != 0 && i != 2 && i != 3 && i != 4 {
 			callerSaved = append(callerSaved, intRegs[i])
 		}
 	}
+	for i := range vectorRegs {
+		vectorRegs[i] = &registerT{vectorRegisters, i, "v" + strconv.Itoa(i)}
+	}
+	allocatedVectors := vectorRegs[1 : numVectorRegs-1]
+	vectorRegisters.SetRegisters(allocatedVectors, 1<<len(allocatedVectors)-1)
+	callerSaved = append(callerSaved, vectorRegs...)
 	for i, name := range gdbRegNames {
 		reg(i).name = name
 	}

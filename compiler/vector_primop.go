@@ -1,0 +1,181 @@
+// Copyright 2026 Richard Kelsey. All rights reserved.
+// See file LICENSE for notices and license.
+
+package compiler
+
+import (
+	"slices"
+
+	"github.com/s48/transform/backend"
+	"github.com/s48/transform/cps"
+	"github.com/s48/transform/simplify"
+)
+
+// Vector values and the primops that use them, which Go code calls through
+// the primitives package.
+//
+// A vector instruction works on the first vl lanes of its registers, where
+// vl is a register that the vsetvli instruction sets.  vsetvli also sets
+// vtype, which has the width of the lanes.  So that code can be moved safely,
+// each primop that depends on vl has the number of lanes as an input, its
+// length, even though that isn't in the instruction.
+//
+// For now nothing sets vl to a primop's length if it has some other value.
+// The length must be the output of the last VectorLength before it, which
+// checkVectorLengths checks.  There is only one vtype, as all lanes are
+// int32s.
+//
+// Vectors can be only in registers.  The compiler panics if one has to be
+// moved to another register or to memory, or is an argument to a procedure or
+// a jump.
+
+func init() {
+	addPrimop(&vectorLengthPrimopT{})
+	addPrimop(&vectorLoadPrimopT{})
+	addPrimop(&vectorStorePrimopT{})
+	addPrimop(&vectorAddPrimopT{})
+}
+
+// The registers changed by a system call that changes the integer registers
+// 'changed'.  Linux doesn't preserve the vector registers.
+func systemCallClobbers(changed ...cps.RegisterT) []cps.RegisterT {
+	return slices.Concat(changed, vectorRegs)
+}
+
+//----------------------------------------------------------------
+
+// Implemented by the primops whose instructions depend on vl.
+type usesVectorLengthT interface {
+	// The index of the input that is the number of lanes.
+	lengthInput() int
+}
+
+// Checks that vl has the right value for each call in 'proc', a proc lambda,
+// that depends on it.  The value of vl is not carried across jumps: a jump
+// lambda can be reached from more than one place, with different values in vl,
+// so nothing is known about vl at the start of its body.
+func checkVectorLengths(proc *cps.CallNodeT) {
+	// 'length' is the variable whose value is in vl before 'call', or nil if
+	// what is there isn't known.
+	var check func(call *cps.CallNodeT, length *cps.VariableT)
+	check = func(call *cps.CallNodeT, length *cps.VariableT) {
+		primop, isUser := call.Primop.(usesVectorLengthT)
+		if isUser {
+			ref, isRef := call.Inputs[primop.lengthInput()].(*cps.ReferenceNodeT)
+			if length == nil || !isRef || ref.Variable != length {
+				panicf("the length of %s is not from the last VectorLength before it", call.Primop.Name())
+			}
+		}
+		clobbers, isClobberer := call.Primop.(cps.ClobbersRegistersT)
+		if call.Primop.Name() == "VectorLength" {
+			length = call.Outputs[0]
+		} else if isClobberer && slices.Contains(clobbers.ClobberedRegisters(call), vectorRegs[0]) {
+			length = nil // what changes the vector registers can also change vl
+		}
+		for _, input := range call.Inputs {
+			if cps.IsJumpLambdaNode(input) {
+				check(input.(*cps.CallNodeT), nil)
+			}
+		}
+		for _, next := range call.Next {
+			check(next, length)
+		}
+	}
+	check(proc, nil)
+}
+
+//----------------------------------------------------------------
+
+// The vtype for int32 lanes that each take 32 bits of a register, so that a
+// vector is one register.  The instructions may change the lanes past vl.
+const int32VectorType = 2<<3 | // the lanes' width is 8 << 2 bits
+	1<<6 | // lanes past vl may be changed
+	1<<7 // as may those that a mask leaves out
+
+// VectorLength(count) returns the number of lanes to use when 'count'
+// elements are left to be done.
+type vectorLengthPrimopT struct{}
+
+func (primop *vectorLengthPrimopT) Name() string { return "VectorLength" }
+func (primop *vectorLengthPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
+	return uses(intIn), uses(intOut)
+}
+func (primop *vectorLengthPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {
+	insts.iFormat(int32VectorType, call.Inputs[0], 7, call.Outputs[0], 0x57) // vsetvli
+}
+
+// VectorLoad(from, length) loads the elements that 'from' points to.  In Go
+// 'from' is a slice, whose length and capacity the simplifier removes.
+type vectorLoadPrimopT struct{}
+
+func (primop *vectorLoadPrimopT) Name() string                                 { return "VectorLoad" }
+func (primop *vectorLoadPrimopT) SideEffects(call *cps.CallNodeT) cps.EffectsT { return cps.ReadsState }
+func (primop *vectorLoadPrimopT) lengthInput() int                             { return 1 }
+func (primop *vectorLoadPrimopT) Simplify(call *cps.CallNodeT) {
+	simplifyVectorMemory(call, 2)
+}
+func (primop *vectorLoadPrimopT) InputKept(call *cps.CallNodeT, i int) bool { return false }
+
+// What is loaded has no pointers in it.
+func (primop *vectorLoadPrimopT) AddEscapeEdges(graph *backend.EscapeGraphT, call *cps.CallNodeT) {}
+func (primop *vectorLoadPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
+	return uses(intIn, nil), uses(vectorOut)
+}
+func (primop *vectorLoadPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {
+	insts.vectorMemory(0x07, call.Inputs[0], call.Outputs[0]) // vle32.v
+}
+
+// VectorStore(to, value, length) stores 'value' in the elements that 'to'
+// points to.  As with VectorLoad, 'to' is a slice in Go.
+type vectorStorePrimopT struct{}
+
+func (primop *vectorStorePrimopT) Name() string { return "VectorStore" }
+func (primop *vectorStorePrimopT) SideEffects(call *cps.CallNodeT) cps.EffectsT {
+	return cps.WritesState
+}
+func (primop *vectorStorePrimopT) lengthInput() int { return 2 }
+func (primop *vectorStorePrimopT) Simplify(call *cps.CallNodeT) {
+	simplifyVectorMemory(call, 3)
+}
+func (primop *vectorStorePrimopT) InputKept(call *cps.CallNodeT, i int) bool {
+	return false
+}
+func (primop *vectorStorePrimopT) AddEscapeEdges(
+	graph *backend.EscapeGraphT,
+	call *cps.CallNodeT,
+) {
+}
+func (primop *vectorStorePrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
+	return uses(intIn, vectorIn, nil), nil
+}
+func (primop *vectorStorePrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {
+	insts.vectorMemory(0x27, call.Inputs[0], call.Inputs[1]) // vse32.v
+}
+
+// Removes the length and capacity of the slice that is the first input of
+// 'call', which has 'count' inputs once that is done.
+func simplifyVectorMemory(call *cps.CallNodeT, count int) {
+	if len(call.Inputs) == count {
+		simplify.DefaultSimplify(call)
+		return
+	}
+	dropInput(call, 2)
+	dropInput(call, 1)
+}
+
+// Loads 'vector' from 'address', or stores it there, depending on 'op'.
+func (insts *riscvInstsT) vectorMemory(op uint32, address any, vector any) {
+	insts.rFormat(1, r0, address, 6, vector, op) // 1 = no mask, 6 = 32-bit elements
+}
+
+// VectorAdd(x, y, length) adds the elements in each lane.
+type vectorAddPrimopT struct{}
+
+func (primop *vectorAddPrimopT) Name() string     { return "VectorAdd" }
+func (primop *vectorAddPrimopT) lengthInput() int { return 2 }
+func (primop *vectorAddPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
+	return uses(vectorIn, vectorIn, nil), uses(vectorOut)
+}
+func (primop *vectorAddPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {
+	insts.rFormat(1, call.Inputs[0], call.Inputs[1], 0, call.Outputs[0], 0x57) // vadd.vv, 1 = no mask
+}

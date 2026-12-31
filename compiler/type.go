@@ -140,6 +140,10 @@ func convertNamed(named *types.Named) nativeTypeT {
 	if types.Identical(named, errorType) {
 		return errorNativeType()
 	}
+	vector := namedVectorType(named)
+	if vector != nil {
+		return vector
+	}
 	goStruct, isStruct := named.Underlying().(*types.Struct)
 	if isStruct {
 		record := &nativeStructT{name: named.Obj().Name()}
@@ -185,6 +189,7 @@ const (
 	structType
 	tupleType // only used for return values
 	procType
+	vectorType // see nativeVectorT
 )
 
 type nativeTypeT interface {
@@ -490,3 +495,40 @@ func (proc *nativeProcT) kind() nativeTypeKindT  { return procType }
 func (proc *nativeProcT) sizeBytes() int         { return 8 }
 func (proc *nativeProcT) Underlying() types.Type { return proc }
 func (proc *nativeProcT) String() string         { return "proc" }
+
+// The type of the values in vector registers.
+type nativeVectorT struct {
+	element nativeTypeT // the type of the value in each lane
+}
+
+// The types that the primitives package declares for vectors.  They are
+// pointers there, for its simulation of the vector primops, but not here.
+var vectorTypes = map[string]*nativeVectorT{
+	"Int32VectorT": &nativeVectorT{theInt32Type},
+}
+
+// The vector type that 'named' is, or nil if it isn't one.
+func namedVectorType(named *types.Named) *nativeVectorT {
+	object := named.Obj()
+	if object.Pkg() == nil || object.Pkg().Path() != primitivesPackage {
+		return nil
+	}
+	return vectorTypes[object.Name()]
+}
+
+func isVectorType(typ types.Type) bool {
+	_, isVector := typ.(*nativeVectorT)
+	return isVector
+}
+
+func (vector *nativeVectorT) kind() nativeTypeKindT { return vectorType }
+
+// This is for finding where values go in memory, and vectors are never there.
+func (vector *nativeVectorT) sizeBytes() int {
+	panicf("a %s can't be stored in memory", vector)
+	return 0
+}
+func (vector *nativeVectorT) Underlying() types.Type { return vector }
+func (vector *nativeVectorT) String() string {
+	return "vector(" + vector.element.String() + ")"
+}

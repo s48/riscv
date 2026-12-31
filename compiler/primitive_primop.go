@@ -129,7 +129,7 @@ func (primop *sysReadWritePrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT,
 	return inputs, uses(argSpec(0, cps.LateRegUse))
 }
 func (primop *sysReadWritePrimopT) ClobberedRegisters(call *cps.CallNodeT) []cps.RegisterT {
-	return []cps.RegisterT{reg(10), reg(11), reg(12), rArg7}
+	return systemCallClobbers(reg(10), reg(11), reg(12), rArg7)
 }
 func (primop *sysReadWritePrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {
 	insts.loadImmediate(primop.number, rArg7)

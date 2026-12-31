@@ -117,7 +117,7 @@ func (generator *codeGeneratorT) setProc(proc *cps.CallNodeT, outgoing int) {
 		frame.savedSlot += 1 // the scratch slot is only needed if there are slots
 	}
 	for _, register := range allocation.Registers {
-		if isCalleeSaved(register.Number()) {
+		if isCalleeSaved(register) {
 			frame.saved = append(frame.saved, register)
 		}
 	}

@@ -257,6 +257,8 @@ var tests = []*testT{
 	{"primitiveOps", []uint64{5}, []uint64{24, 16, 1, 8, 52, 0, 5}, 0},
 	{"primitiveBlocks", []uint64{5}, []uint64{266, 0, 68, 52, 5, 0}, 0},
 	{"primitiveCSRs", []uint64{3}, []uint64{0, 0, 3, 3, 0}, 0},
+	// vector.go
+	{"vectorAdd", []uint64{40}, []uint64{0, 0, 0}, 0},
 	{"copyBuiltin", []uint64{3}, []uint64{3, 6, 3, 6, 4, 1, 1, 2, 3, 4, 3, 3, 4, 5, 4, 5, 3, 102, 116, 0, 0, 0, 2, 0, 10, 20, 2, 7, 2, 1}, 0},
 	{"appendBuiltin", []uint64{3}, []uint64{3, 6, 7, 9, 121, 300, 44850, 1, 6, 6, 2, 6, 12, 3, 6, 7, 3, 7, 3, 2, 4, 4}, 0},
 	{"sliceToArray", []uint64{3}, []uint64{10, 1, 9, 18, 50, 20, 0}, 0},
@@ -417,6 +419,9 @@ var errorTests = []*errorTestT{
 	{"tests", "remZeroConst", "error.go:18:10: division by zero"},
 	{"tests", "stringCompareValue", "a string comparison whose value is used"},
 	{"tests", "stringStructCompare", "which contain strings, is not supported"},
+	{"tests", "vectorAcrossCall", "moving or spilling a vector"},
+	{"tests", "vectorAsVariable", "passing a vector to a jump is not supported yet"},
+	{"tests", "vectorOldLength", "the length of VectorAdd is not from the last VectorLength before it"},
 	{"tests", "variadicCall", "a call to a variadic function is not supported at"},
 }
 

@@ -340,6 +340,7 @@ func (module *moduleT) generateProcs() {
 		outgoing := map[*cps.CallNodeT]int{} // the sizes of their outgoing areas
 		for _, proc := range procs {
 			outgoing[proc] = passOnStack(proc)
+			checkVectorLengths(proc)
 		}
 		cps.CheckNode(val)
 		if debug.Contains("preregister") {
@@ -348,7 +349,7 @@ func (module *moduleT) generateProcs() {
 		}
 		backend.MakeVarsForLiterals(procs)
 		counts := module.profileProcs(procs)
-		generator.allocation = regs.AllocateRegisters(procs, counts, intRegisters)
+		generator.allocation = regs.AllocateRegisters(procs, counts, intRegisters, vectorRegisters)
 		if debug.Contains("register") {
 			fmt.Printf("%s after register allocation ================", vart.Name)
 			cps.PpCps(val)

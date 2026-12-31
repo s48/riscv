@@ -112,6 +112,62 @@ func simulatedSeed() uint64 {
 // can't recover from.  The simulation panics.
 func Trap() { panic("Trap") }
 
+// The vector primitives.  A vector has a value in each of its lanes, which is
+// what the vector instructions work on.  Each of these takes the number of
+// lanes to use, which must be from the last call to VectorLength, with no
+// calls to other procedures since then.  The values in the other lanes are
+// not defined.
+//
+// These are for testing the compiler's vector instructions.  For now a vector
+// can't be passed to a procedure or jumped with, as a variable that is
+// changed in a loop is.
+
+// An Int32VectorT is a vector of int32s.  In the simulation it is a pointer
+// to an array that is not changed once it has been returned.
+type Int32VectorT *[int32Lanes]int32
+
+// The compiler assumes that a vector register has 256 bits.
+const int32Lanes = 8
+
+// VectorLength returns the number of lanes to use when 'count' elements,
+// which can't be negative, are left to be done.  It is zero only if 'count'
+// is.
+func VectorLength(count int) int { return min(count, int32Lanes) }
+
+// VectorLoad returns a vector of the first 'length' elements of 'from',
+// which must have that many.  The compiled code doesn't check this.
+func VectorLoad(from []int32, length int) Int32VectorT {
+	result := undefinedLanes()
+	copy(result[:length], from[:length])
+	return result
+}
+
+// VectorStore puts the first 'length' lanes of 'value' in the first 'length'
+// elements of 'to', which must have that many.  The compiled code doesn't
+// check this.
+func VectorStore(to []int32, value Int32VectorT, length int) {
+	copy(to[:length], value[:length])
+}
+
+// VectorAdd returns the sums of the first 'length' lanes of 'x' and 'y'.
+func VectorAdd(x Int32VectorT, y Int32VectorT, length int) Int32VectorT {
+	result := undefinedLanes()
+	for i := range length {
+		result[i] = x[i] + y[i]
+	}
+	return result
+}
+
+// A new vector whose lanes all have a value that is unlikely to be right, for
+// those that are not set.
+func undefinedLanes() Int32VectorT {
+	result := new([int32Lanes]int32)
+	for i := range result {
+		result[i] = -1
+	}
+	return result
+}
+
 // A region of simulated memory: its words, the first of which is at
 // 'Address', which is 8-byte aligned.
 type RegionT struct {
