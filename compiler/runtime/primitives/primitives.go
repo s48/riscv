@@ -114,9 +114,8 @@ func Trap() { panic("Trap") }
 
 // The vector primitives.  A vector has a value in each of its lanes, which is
 // what the vector instructions work on.  Each of these takes the number of
-// lanes to use, which must be from the last call to VectorLength, with no
-// calls to other procedures since then.  The values in the other lanes are
-// not defined.
+// lanes to use, which can be at most the number that a vector has.  Except
+// where it says otherwise, the values in the other lanes are not defined.
 //
 // These are for testing the compiler's vector instructions.  For now a vector
 // can't be passed to a procedure or be in use when one is called.

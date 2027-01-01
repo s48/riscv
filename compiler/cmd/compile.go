@@ -367,6 +367,8 @@ var tests = []*testT{
 		[]uint64{uint64(-9112588865410608080 & 0xFFFFFFFFFFFFFFFF)}, 88},
 	{"vectorVariables", []uint64{12},
 		[]uint64{uint64(-535235916192361031 & 0xFFFFFFFFFFFFFFFF)}, 0},
+	{"vectorLengths", []uint64{20},
+		[]uint64{uint64(-4930610119365875828 & 0xFFFFFFFFFFFFFFFF)}, 486},
 	{"copyBuiltin", []uint64{3}, []uint64{3, 6, 3, 6, 4, 1, 1, 2, 3, 4, 3, 3, 4,
 		5, 4, 5, 3, 102, 116, 0, 0, 0, 2, 0, 10, 20, 2, 7, 2, 1}, 0},
 	{"appendBuiltin", []uint64{3}, []uint64{3, 6, 7, 9, 121, 300, 44850, 1, 6, 6,
@@ -605,8 +607,7 @@ var errorTests = []*errorTestT{
 	{"tests", "stringStructCompare", "which contain strings, is not supported"},
 	{"tests", "vectorAcrossCall", "spilling a vector is not supported yet"},
 	{"tests", "vectorAsArgument", "passing a vector to or from a procedure"},
-	{"tests", "vectorOldLength",
-		"the length of VectorAdd is not from the last VectorLength before it"},
+	{"tests", "vectorTooLong", "a vector can't have 9 lanes"},
 	{"tests", "variadicCall", "a call to a variadic function is not supported at"},
 }
 

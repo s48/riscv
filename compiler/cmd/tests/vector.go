@@ -95,39 +95,31 @@ func sumSlices(x []int32, y []int32, start int32) int32 {
 // Prints the number of sums of slices of every length up to 'n' that are wrong.
 // n = 40 -> 0, 0
 func vectorSum(n int) int {
-	wrong, wrongBoth := checkSums(n)
-	print(wrong)
-	print(wrongBoth)
-	return 0
-}
-
-// This calls itself instead of looping.  If the summing procedures were inlined
-// in a loop, the calls to VectorLength that don't depend on the loop would be
-// moved out of it, leaving the calls that use their lengths behind.
-func checkSums(n int) (int, int) {
-	if n < 0 {
-		return 0, 0
-	}
-	wrong, wrongBoth := checkSums(n - 1)
 	x := make([]int32, n)
 	y := make([]int32, n)
 	for i := range n {
 		x[i] = int32(i*i*0x12345678 + 3)
 		y[i] = int32(i*0x7654321 - 5)
 	}
+	wrong := 0
+	wrongBoth := 0
 	xSum := int32(0)
 	ySum := int32(0)
-	for i := range n {
-		xSum += x[i]
-		ySum += y[i]
+	for count := range n + 1 {
+		if sumSlice(x[:count]) != xSum {
+			wrong += 1
+		}
+		if sumSlices(x[:count], y, int32(count)) != xSum+ySum+int32(8*count) {
+			wrongBoth += 1
+		}
+		if count < n {
+			xSum += x[count]
+			ySum += y[count]
+		}
 	}
-	if sumSlice(x) != xSum {
-		wrong += 1
-	}
-	if sumSlices(x, y, int32(n)) != xSum+ySum+int32(8*n) {
-		wrongBoth += 1
-	}
-	return wrong, wrongBoth
+	print(wrong)
+	print(wrongBoth)
+	return 0
 }
 
 // Passes 'a', 'b' and 'c' around a loop, each time moving each one to the next
@@ -218,27 +210,114 @@ func vectorMix(sum int, z []int32) int {
 
 // Vectors in variables that are passed to jumps.
 func vectorVariables(n int) int {
-	print(mixVectors(make([]int32, 56), n))
+	z := make([]int32, 56)
+	sum := 0
+	for count := range n + 1 {
+		for i := range z {
+			z[i] = int32((i + count) * 0x1234567)
+		}
+		rotateVectors(z, count)
+		sum = vectorMix(sum, z)
+		accumulateKept(z, count)
+		sum = vectorMix(sum, z)
+		manyTotals(z, 3*count)
+		sum = vectorMix(sum, z)
+		splats(z, int32(count*-0x7654321))
+		sum = vectorMix(sum, z)
+	}
+	print(sum)
 	return 0
 }
 
-// This calls itself for the same reason that checkSums does.
-func mixVectors(z []int32, count int) int {
-	if count < 0 {
-		return 0
+// Uses lengths in an order other than the one they are computed in.
+func mixedLengths(z []int32, n int) {
+	first := primitives.VectorLength(n)
+	second := primitives.VectorLength(n + 2)
+	x := primitives.VectorLoad(z, 8)
+	y := primitives.VectorLoad(z[8:], 8)
+	primitives.VectorStore(z[16:], primitives.VectorAdd(x, y, first), first)
+	primitives.VectorStore(z[24:], primitives.VectorAdd(x, y, second), second)
+	primitives.VectorStore(z[32:], x, first)
+	primitives.VectorStore(z[40:], y, 3)
+	primitives.VectorStore(z[48:], y, 0)
+}
+
+// The length is set before the conditional, in only one of its arms, in both of
+// them, and not in either, with a use after it each time.
+func lengthsInArms(z []int32, n int) {
+	length := primitives.VectorLength(n & 7)
+	x := primitives.VectorLoad(z, 8)
+	y := primitives.VectorLoad(z[8:], length)
+	if n&1 == 0 {
+		x = primitives.VectorAccumulate(x, y, length)
 	}
-	sum := mixVectors(z, count-1)
-	for i := range z {
-		z[i] = int32((i + count) * 0x1234567)
+	primitives.VectorStore(z[16:], x, length)
+	if n&2 == 0 {
+		primitives.VectorStore(z[24:], x, 8)
 	}
-	rotateVectors(z, count)
-	sum = vectorMix(sum, z)
-	accumulateKept(z, count)
-	sum = vectorMix(sum, z)
-	manyTotals(z, 3*count)
-	sum = vectorMix(sum, z)
-	splats(z, int32(count*-0x7654321))
-	return vectorMix(sum, z)
+	primitives.VectorStore(z[32:], x, length)
+	if n&4 == 0 {
+		primitives.VectorStore(z[40:], x, 2)
+	} else {
+		primitives.VectorStore(z[40:], x, 5)
+	}
+	primitives.VectorStore(z[48:], x, length)
+}
+
+// Only the second of the three calls that use 'length' needs the other lanes to
+// be kept, and only in one of the arms.
+func lanesKeptInArm(z []int32, n int) {
+	totals := primitives.VectorLoad(z, 8)
+	length := primitives.VectorLength(n & 7)
+	x := primitives.VectorLoad(z[8:], length)
+	if n&1 == 0 {
+		primitives.VectorStore(z[16:], x, length)
+	} else {
+		totals = primitives.VectorAccumulate(totals, x, length)
+		primitives.VectorStore(z[24:], x, length)
+	}
+	primitives.VectorStore(z[32:], totals, 8)
+}
+
+// The calls to changeLength change vl.
+func lengthsAcrossCalls(z []int32, n int) {
+	length := primitives.VectorLength(n & 7)
+	primitives.VectorStore(z, primitives.VectorLoad(z[8:], length), length)
+	changeLength(z, n&3)
+	primitives.VectorStore(z[16:], primitives.VectorLoad(z[24:], length), length)
+	changeLength(z, n&3)
+	primitives.VectorStore(z[32:], primitives.VectorSplat(int32(n), 6), 6)
+	changeLength(z, n&3)
+	primitives.VectorStore(z[40:], primitives.VectorSplat(int32(n), 6), 6)
+}
+
+// This is recursive so that it isn't inlined.
+func changeLength(z []int32, count int) {
+	primitives.VectorStore(z[48:], primitives.VectorSplat(7, count), count)
+	if 0 < count {
+		changeLength(z, count-1)
+	}
+}
+
+// Vectors whose lengths are not from the last call to VectorLength.
+func vectorLengths(n int) int {
+	z := make([]int32, 56)
+	sum := 0
+	for count := range n {
+		for i := range z {
+			z[i] = int32((i + count) * 0x1234567)
+		}
+		mixedLengths(z, count)
+		sum = vectorMix(sum, z)
+		lengthsInArms(z, count)
+		sum = vectorMix(sum, z)
+		lanesKeptInArm(z, count)
+		sum = vectorMix(sum, z)
+		lengthsAcrossCalls(z, count)
+		sum = vectorMix(sum, z)
+	}
+	print(sum)
+	return 0
 }
 
 // 'x' has the first vector register and isn't used after it is stored, so that
@@ -288,13 +367,7 @@ func storeVector(z []int32, xs primitives.Int32VectorT, count int) {
 	}
 }
 
-// VectorAdd uses the first length after the second has been set.
-func vectorOldLength(n int) int {
-	x := make([]int32, 8)
-	length := primitives.VectorLength(n)
-	xs := primitives.VectorLoad(x, length)
-	other := primitives.VectorLength(n + 1)
-	sum := primitives.VectorAdd(xs, xs, length)
-	primitives.VectorStore(x, sum, other)
+func vectorTooLong(n int) int {
+	primitives.VectorStore(make([]int32, 9), primitives.VectorSplat(1, 9), 9)
 	return 0
 }

@@ -362,7 +362,7 @@ func (module *moduleT) generateProcs() {
 		outgoing := map[*cps.CallNodeT]int{} // the sizes of their outgoing areas
 		for _, proc := range procs {
 			outgoing[proc] = passOnStack(proc)
-			checkVectorLengths(proc)
+			setVectorLengths(proc)
 		}
 		cps.CheckNode(val)
 		if debug.Contains("preregister") {

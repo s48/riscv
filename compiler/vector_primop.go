@@ -4,6 +4,7 @@
 package compiler
 
 import (
+	"go/constant"
 	"slices"
 
 	"github.com/s48/transform/backend"
@@ -15,22 +16,18 @@ import (
 // the primitives package, and vectorizing a loop makes calls to them (see
 // transform's loop/vectorize.go).
 //
-// A vector instruction works on the first vl lanes of its registers, where
-// vl is a register that the vsetvli instruction sets.  vsetvli also sets
-// vtype, which has the width of the lanes.  So that code can be moved safely,
-// each primop that depends on vl has the number of lanes as an input, its
-// length, even though that isn't in the instruction.
-//
-// For now nothing sets vl to a primop's length if it has some other value.
-// The length must be the output of the last VectorLength before it, which
-// checkVectorLengths checks.  There is only one vtype, as all lanes are
-// int32s.
+// Each primop whose instruction works on only some of the lanes has the number
+// of lanes as its last input, its length, even though that isn't in the
+// instruction (see vector_length.go).
 //
 // Vectors can be only in registers.  The compiler panics if one has to be
 // moved to memory, or is an argument to a procedure.
 
 func init() {
-	addPrimop(&vectorLengthPrimopT{})
+	addPrimop(&vectorLengthPrimopT{"VectorLength", false})
+	addPrimop(&vectorLengthPrimopT{"VectorLengthKeep", true})
+	addPrimop(&setVectorLengthPrimopT{"setVectorLength", false})
+	addPrimop(&setVectorLengthPrimopT{"setVectorLengthKeep", true})
 	addPrimop(&vectorLoadPrimopT{})
 	addPrimop(&vectorStorePrimopT{})
 	addPrimop(&vectorAddPrimopT{})
@@ -47,64 +44,40 @@ func systemCallClobbers(changed ...cps.RegisterT) []cps.RegisterT {
 
 //----------------------------------------------------------------
 
-// Implemented by the primops whose instructions depend on vl.
-type usesVectorLengthT interface {
-	// The index of the input that is the number of lanes.
-	lengthInput() int
-}
-
-// Checks that vl has the right value for each call in 'proc', a proc lambda,
-// that depends on it.  The value of vl is not carried across jumps: a jump
-// lambda can be reached from more than one place, with different values in vl,
-// so nothing is known about vl at the start of its body.
-func checkVectorLengths(proc *cps.CallNodeT) {
-	// 'length' is the variable whose value is in vl before 'call', or nil if
-	// what is there isn't known.
-	var check func(call *cps.CallNodeT, length *cps.VariableT)
-	check = func(call *cps.CallNodeT, length *cps.VariableT) {
-		primop, isUser := call.Primop.(usesVectorLengthT)
-		if isUser {
-			ref, isRef := call.Inputs[primop.lengthInput()].(*cps.ReferenceNodeT)
-			if length == nil || !isRef || ref.Variable != length {
-				panicf("the length of %s is not from the last VectorLength before it",
-					call.Primop.Name())
-			}
-		}
-		clobbers, isClobberer := call.Primop.(cps.ClobbersRegistersT)
-		if call.Primop.Name() == "VectorLength" {
-			length = call.Outputs[0]
-		} else if isClobberer &&
-			slices.Contains(clobbers.ClobberedRegisters(call), vectorRegs[0]) {
-
-			length = nil // what changes the vector registers can also change vl
-		}
-		for _, input := range call.Inputs {
-			if cps.IsJumpLambdaNode(input) {
-				check(input.(*cps.CallNodeT), nil)
-			}
-		}
-		for _, next := range call.Next {
-			check(next, length)
-		}
-	}
-	check(proc, nil)
-}
-
-//----------------------------------------------------------------
-
 // The vtype for int32 lanes that each take 32 bits of a register, so that a
-// vector is one register.  Only VectorAccumulate needs the lanes past vl to be
-// left as they are, but for now there is no way to say that for just some of
-// the instructions.
-const int32VectorType = 2<<3 | // the lanes' width is 8 << 2 bits
-	0<<6 | // lanes past vl are not changed
-	1<<7 // those that a mask leaves out may be
+// vector is one register.  There is only one width, as all lanes are int32s.
+func int32VectorType(keepsLanes bool) int {
+	vtype := 2<<3 | // the lanes' width is 8 << 2 bits
+		1<<7 // the lanes that a mask leaves out may be changed
+	if !keepsLanes {
+		vtype |= 1 << 6 // as may those past vl
+	}
+	return vtype
+}
 
 // VectorLength(count) returns the number of lanes to use when 'count'
-// elements are left to be done.
-type vectorLengthPrimopT struct{}
+// elements are left to be done.  It also sets vl to that, but only
+// setVectorLengths takes that into account.  setVectorLengths replaces it with
+// VectorLengthKeep if the lanes past vl have to be kept.
+type vectorLengthPrimopT struct {
+	name       string
+	keepsLanes bool
+}
 
-func (primop *vectorLengthPrimopT) Name() string { return "VectorLength" }
+func (primop *vectorLengthPrimopT) Name() string { return primop.name }
+
+// A literal's length is a literal, which a loop can use without it being passed
+// around the loop in a register.
+func (primop *vectorLengthPrimopT) Simplify(call *cps.CallNodeT) {
+	literal, isLiteral := call.Inputs[0].(*cps.LiteralNodeT)
+	if !isLiteral {
+		simplify.DefaultSimplify(call)
+		return
+	}
+	literal.Value = constant.MakeInt64(int64(min(valueAsInt(literal), int32Lanes)))
+	call.Primop = cps.LookupPrimop("let")
+	cps.MarkChanged(call)
+}
 func (primop *vectorLengthPrimopT) RegisterUsage(
 	call *cps.CallNodeT,
 ) (regUsesT, regUsesT) {
@@ -115,7 +88,44 @@ func (primop *vectorLengthPrimopT) generate(
 	call *cps.CallNodeT,
 ) {
 	// vsetvli
-	insts.iFormat(int32VectorType, call.Inputs[0], 7, call.Outputs[0], 0x57)
+	insts.iFormat(int32VectorType(primop.keepsLanes), call.Inputs[0], 7,
+		call.Outputs[0], 0x57)
+}
+
+// setVectorLength(length) sets vl to 'length', which is no more than the number
+// of lanes in a register.  setVectorLengthKeep also has the lanes past vl kept.
+type setVectorLengthPrimopT struct {
+	name       string
+	keepsLanes bool
+}
+
+func (primop *setVectorLengthPrimopT) Name() string { return primop.name }
+func (primop *setVectorLengthPrimopT) SideEffects(
+	call *cps.CallNodeT,
+) cps.EffectsT {
+	return cps.WritesState
+}
+func (primop *setVectorLengthPrimopT) RegisterUsage(
+	call *cps.CallNodeT,
+) (regUsesT, regUsesT) {
+	if cps.IsLiteralNode(call.Inputs[0]) {
+		return uses(nil), nil
+	}
+	return uses(intIn), nil
+}
+func (primop *setVectorLengthPrimopT) generate(
+	insts *riscvInstsT,
+	call *cps.CallNodeT,
+) {
+	vtype := int32VectorType(primop.keepsLanes)
+	length := lengthOf(call.Inputs[0])
+	if length.variable != nil {
+		insts.iFormat(vtype, call.Inputs[0], 7, r0, 0x57) // vsetvli
+		return
+	}
+	// vsetivli, which has the length where the number of its register otherwise
+	// would be.  The top two bits of the immediate are ones.
+	insts.iFormat(vtype-1<<10, reg(length.literal), 7, r0, 0x57)
 }
 
 // VectorLoad(from, length) loads the elements that 'from' points to.  In Go
@@ -128,7 +138,7 @@ func (primop *vectorLoadPrimopT) SideEffects(
 ) cps.EffectsT {
 	return cps.ReadsState
 }
-func (primop *vectorLoadPrimopT) lengthInput() int { return 1 }
+func (primop *vectorLoadPrimopT) lengthUse() (int, bool) { return 1, false }
 func (primop *vectorLoadPrimopT) Simplify(call *cps.CallNodeT) {
 	simplifyVectorMemory(call, 2)
 }
@@ -162,7 +172,7 @@ func (primop *vectorStorePrimopT) Name() string { return "VectorStore" }
 func (primop *vectorStorePrimopT) SideEffects(call *cps.CallNodeT) cps.EffectsT {
 	return cps.WritesState
 }
-func (primop *vectorStorePrimopT) lengthInput() int { return 2 }
+func (primop *vectorStorePrimopT) lengthUse() (int, bool) { return 2, false }
 func (primop *vectorStorePrimopT) Simplify(call *cps.CallNodeT) {
 	simplifyVectorMemory(call, 3)
 }
@@ -203,8 +213,8 @@ func (insts *riscvInstsT) vectorMemory(op uint32, address any, vector any) {
 // but not both, can be an int32, which is added to every lane.
 type vectorAddPrimopT struct{}
 
-func (primop *vectorAddPrimopT) Name() string     { return "VectorAdd" }
-func (primop *vectorAddPrimopT) lengthInput() int { return 2 }
+func (primop *vectorAddPrimopT) Name() string           { return "VectorAdd" }
+func (primop *vectorAddPrimopT) lengthUse() (int, bool) { return 2, false }
 func (primop *vectorAddPrimopT) RegisterUsage(
 	call *cps.CallNodeT,
 ) (regUsesT, regUsesT) {
@@ -222,8 +232,8 @@ func (primop *vectorAddPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT
 // VectorSplat(value, length) puts 'value', an int32, in each lane.
 type vectorSplatPrimopT struct{}
 
-func (primop *vectorSplatPrimopT) Name() string     { return "VectorSplat" }
-func (primop *vectorSplatPrimopT) lengthInput() int { return 1 }
+func (primop *vectorSplatPrimopT) Name() string           { return "VectorSplat" }
+func (primop *vectorSplatPrimopT) lengthUse() (int, bool) { return 1, false }
 func (primop *vectorSplatPrimopT) RegisterUsage(
 	call *cps.CallNodeT,
 ) (regUsesT, regUsesT) {
@@ -238,8 +248,8 @@ func (primop *vectorSplatPrimopT) generate(insts *riscvInstsT, call *cps.CallNod
 // of VectorAdd, where they are not defined.
 type vectorAccumulatePrimopT struct{}
 
-func (primop *vectorAccumulatePrimopT) Name() string     { return "VectorAccumulate" }
-func (primop *vectorAccumulatePrimopT) lengthInput() int { return 2 }
+func (primop *vectorAccumulatePrimopT) Name() string           { return "VectorAccumulate" }
+func (primop *vectorAccumulatePrimopT) lengthUse() (int, bool) { return 2, true }
 func (primop *vectorAccumulatePrimopT) UpdatedInput(call *cps.CallNodeT) int {
 	return 0
 }
@@ -265,8 +275,8 @@ func (primop *vectorAccumulatePrimopT) generate(
 // VectorSum(x, length) returns the sum of the lanes, which is an int32.
 type vectorSumPrimopT struct{}
 
-func (primop *vectorSumPrimopT) Name() string     { return "VectorSum" }
-func (primop *vectorSumPrimopT) lengthInput() int { return 1 }
+func (primop *vectorSumPrimopT) Name() string           { return "VectorSum" }
+func (primop *vectorSumPrimopT) lengthUse() (int, bool) { return 1, false }
 func (primop *vectorSumPrimopT) RegisterUsage(
 	call *cps.CallNodeT,
 ) (regUsesT, regUsesT) {
