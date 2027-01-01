@@ -59,6 +59,207 @@ func vectorAdd(n int) int {
 	return 0
 }
 
+// The sum of the elements of 'x'.  The last load may not fill the vector, and
+// the totals in the other lanes have to be kept.
+func sumSlice(x []int32) int32 {
+	length := primitives.VectorLength(8)
+	totals := primitives.VectorSplat(0, length)
+	for start := 0; start < len(x); {
+		length = primitives.VectorLength(len(x) - start)
+		totals = primitives.VectorAccumulate(totals,
+			primitives.VectorLoad(x[start:], length), length)
+		start += length
+	}
+	length = primitives.VectorLength(8)
+	return primitives.VectorSum(totals, length)
+}
+
+// The sum of the elements of both 'x' and 'y', and of 'start' for each lane.
+// The totals between the two calls to VectorAccumulate are in a variable of
+// their own.
+func sumSlices(x []int32, y []int32, start int32) int32 {
+	length := primitives.VectorLength(8)
+	totals := primitives.VectorSplat(start, length)
+	for start := 0; start < len(x); {
+		length = primitives.VectorLength(len(x) - start)
+		xs := primitives.VectorLoad(x[start:], length)
+		ys := primitives.VectorLoad(y[start:], length)
+		totals = primitives.VectorAccumulate(totals, xs, length)
+		totals = primitives.VectorAccumulate(totals, ys, length)
+		start += length
+	}
+	length = primitives.VectorLength(8)
+	return primitives.VectorSum(totals, length)
+}
+
+// Prints the number of sums of slices of every length up to 'n' that are wrong.
+// n = 40 -> 0, 0
+func vectorSum(n int) int {
+	wrong, wrongBoth := checkSums(n)
+	print(wrong)
+	print(wrongBoth)
+	return 0
+}
+
+// This calls itself instead of looping.  If the summing procedures were inlined
+// in a loop, the calls to VectorLength that don't depend on the loop would be
+// moved out of it, leaving the calls that use their lengths behind.
+func checkSums(n int) (int, int) {
+	if n < 0 {
+		return 0, 0
+	}
+	wrong, wrongBoth := checkSums(n - 1)
+	x := make([]int32, n)
+	y := make([]int32, n)
+	for i := range n {
+		x[i] = int32(i*i*0x12345678 + 3)
+		y[i] = int32(i*0x7654321 - 5)
+	}
+	xSum := int32(0)
+	ySum := int32(0)
+	for i := range n {
+		xSum += x[i]
+		ySum += y[i]
+	}
+	if sumSlice(x) != xSum {
+		wrong += 1
+	}
+	if sumSlices(x, y, int32(n)) != xSum+ySum+int32(8*n) {
+		wrongBoth += 1
+	}
+	return wrong, wrongBoth
+}
+
+// Passes 'a', 'b' and 'c' around a loop, each time moving each one to the next
+// and adding to one of them, and then stores them in 'z'.
+func rotateVectors(z []int32, count int) {
+	length := primitives.VectorLength(8)
+	a := primitives.VectorLoad(z, length)
+	b := primitives.VectorLoad(z[8:], length)
+	c := primitives.VectorLoad(z[16:], length)
+	for i := range count {
+		if i&3 == 1 {
+			a, b = b, a
+		} else {
+			a, b, c = b, c, a
+		}
+	}
+	length = primitives.VectorLength(8)
+	primitives.VectorStore(z, a, length)
+	primitives.VectorStore(z[8:], b, length)
+	primitives.VectorStore(z[16:], c, length)
+}
+
+// VectorAccumulate must not change inputs that are used again.
+func accumulateKept(z []int32, count int) {
+	length := primitives.VectorLength(8)
+	x := primitives.VectorLoad(z, length)
+	y := primitives.VectorLoad(z[8:], length)
+	length = primitives.VectorLength(count)
+	first := primitives.VectorAccumulate(x, y, length)
+	second := primitives.VectorAccumulate(y, x, length)
+	double := primitives.VectorAccumulate(x, x, length)
+	last := primitives.VectorAccumulate(first, second, length)
+	// Here it is only the second input that isn't used again.
+	loaded := primitives.VectorAccumulate(x,
+		primitives.VectorLoad(z[16:], length), length)
+	length = primitives.VectorLength(8)
+	primitives.VectorStore(z, first, length)
+	primitives.VectorStore(z[8:], second, length)
+	primitives.VectorStore(z[16:], double, length)
+	primitives.VectorStore(z[24:], last, length)
+	primitives.VectorStore(z[32:], x, length)
+	primitives.VectorStore(z[40:], y, length)
+	primitives.VectorStore(z[48:], loaded, length)
+}
+
+// Keeps three vectors of totals, adding to each of them twice each time around
+// the loop.
+func manyTotals(z []int32, count int) {
+	length := primitives.VectorLength(8)
+	a := primitives.VectorSplat(1, length)
+	b := primitives.VectorSplat(2, length)
+	c := primitives.VectorSplat(3, length)
+	for start := 0; start < count; {
+		length = primitives.VectorLength(count - start)
+		x := primitives.VectorLoad(z[start:], length)
+		y := primitives.VectorLoad(z[start+8:], length)
+		c = primitives.VectorAccumulate(c, x, length)
+		b = primitives.VectorAccumulate(b, y, length)
+		a = primitives.VectorAccumulate(a, c, length)
+		c = primitives.VectorAccumulate(c, b, length)
+		b = primitives.VectorAccumulate(b, x, length)
+		a = primitives.VectorAccumulate(a, y, length)
+		start += length
+	}
+	length = primitives.VectorLength(8)
+	primitives.VectorStore(z, a, length)
+	primitives.VectorStore(z[8:], b, length)
+	primitives.VectorStore(z[16:], c, length)
+}
+
+// Literals from -16 to 15 fit in the instruction.
+func splats(z []int32, value int32) {
+	length := primitives.VectorLength(8)
+	primitives.VectorStore(z, primitives.VectorSplat(value, length), length)
+	primitives.VectorStore(z[8:], primitives.VectorSplat(-16, length), length)
+	primitives.VectorStore(z[16:], primitives.VectorSplat(15, length), length)
+	primitives.VectorStore(z[24:], primitives.VectorSplat(-17, length), length)
+	primitives.VectorStore(z[32:], primitives.VectorSplat(16, length), length)
+	primitives.VectorStore(z[40:], primitives.VectorSplat(0x7654321, length), length)
+}
+
+func vectorMix(sum int, z []int32) int {
+	for _, value := range z {
+		sum = sum*31 + int(value)
+	}
+	return sum
+}
+
+// Vectors in variables that are passed to jumps.
+func vectorVariables(n int) int {
+	print(mixVectors(make([]int32, 56), n))
+	return 0
+}
+
+// This calls itself for the same reason that checkSums does.
+func mixVectors(z []int32, count int) int {
+	if count < 0 {
+		return 0
+	}
+	sum := mixVectors(z, count-1)
+	for i := range z {
+		z[i] = int32((i + count) * 0x1234567)
+	}
+	rotateVectors(z, count)
+	sum = vectorMix(sum, z)
+	accumulateKept(z, count)
+	sum = vectorMix(sum, z)
+	manyTotals(z, 3*count)
+	sum = vectorMix(sum, z)
+	splats(z, int32(count*-0x7654321))
+	return vectorMix(sum, z)
+}
+
+// 'x' has the first vector register and isn't used after it is stored, so that
+// register is free when 'y' is added to.  The sum should be in the same register
+// as 'y' all the same, as otherwise 'y' has to be copied.  The test checks the
+// number of instructions.
+func vectorSameRegister(n int) int {
+	z := make([]int32, 24)
+	for i := range z {
+		z[i] = int32(i * n)
+	}
+	length := primitives.VectorLength(8)
+	x := primitives.VectorLoad(z, length)
+	y := primitives.VectorLoad(z[8:], length)
+	w := primitives.VectorLoad(z[16:], length)
+	primitives.VectorStore(z[16:], x, length)
+	primitives.VectorStore(z, primitives.VectorAccumulate(y, w, length), length)
+	print(vectorMix(0, z))
+	return 0
+}
+
 // The rest are errors, as they need what the compiler can't do yet.
 
 // 'xs' is in a register that the call to print changes.
@@ -72,18 +273,19 @@ func vectorAcrossCall(n int) int {
 	return 0
 }
 
-// 'sum' is passed around the loop.
-func vectorAsVariable(n int) int {
-	x := make([]int32, 8)
+// 'xs' is passed to a procedure, one that is recursive so that it isn't inlined.
+func vectorAsArgument(n int) int {
 	length := primitives.VectorLength(8)
-	sum := primitives.VectorLoad(x, length)
-	for i := range n {
-		length = primitives.VectorLength(n - i)
-		sum = primitives.VectorAdd(sum, sum, length)
-	}
-	length = primitives.VectorLength(8)
-	primitives.VectorStore(x, sum, length)
+	storeVector(make([]int32, 8), primitives.VectorSplat(1, length), n)
 	return 0
+}
+
+func storeVector(z []int32, xs primitives.Int32VectorT, count int) {
+	length := primitives.VectorLength(8)
+	primitives.VectorStore(z, xs, length)
+	if 0 < count {
+		storeVector(z, xs, count-1)
+	}
 }
 
 // VectorAdd uses the first length after the second has been set.

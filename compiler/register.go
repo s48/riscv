@@ -34,12 +34,13 @@ const (
 // The number of the register that points to the thread object.
 const ThreadRegister = 4
 
-var r0 *registerT      // 0
-var rReturn *registerT // 1, the return address
-var rStack *registerT  // 2
-var rGlobal *registerT // 3
-var rThread *registerT // ThreadRegister, the thread object
-var rTemp *registerT   // 5, t0, for use within a call's code
+var r0 *registerT          // 0
+var rReturn *registerT     // 1, the return address
+var rStack *registerT      // 2
+var rGlobal *registerT     // 3
+var rThread *registerT     // ThreadRegister, the thread object
+var rTemp *registerT       // 5, t0, for use within a call's code
+var rVectorTemp *registerT // v31, the same for vectors
 // These are special for system calls.
 var rArg0 *registerT
 var rArg7 *registerT
@@ -85,6 +86,11 @@ var vectorRegs = make([]cps.RegisterT, numVectorRegs)
 var vectorIn = &cps.RegUseSpecT{PhaseOffset: cps.EarlyRegUse, Class: vectorRegisters}
 var vectorOut = &cps.RegUseSpecT{PhaseOffset: cps.LateRegUse, Class: vectorRegisters}
 
+// An input that is still being read when the output is written, so they are in
+// different registers.
+var vectorLateIn = &cps.RegUseSpecT{PhaseOffset: cps.LateRegUse,
+	Class: vectorRegisters}
+
 type regUsesT = []*cps.RegUseSpecT
 
 var gdbRegNames = []string{
@@ -127,6 +133,7 @@ func init() {
 	allocatedVectors := vectorRegs[1 : numVectorRegs-1]
 	vectorRegisters.SetRegisters(allocatedVectors, 1<<len(allocatedVectors)-1)
 	callerSaved = append(callerSaved, vectorRegs...)
+	rVectorTemp = vectorRegs[31].(*registerT)
 	for i, name := range gdbRegNames {
 		reg(i).name = name
 	}

@@ -27,14 +27,16 @@ import (
 // int32s.
 //
 // Vectors can be only in registers.  The compiler panics if one has to be
-// moved to another register or to memory, or is an argument to a procedure or
-// a jump.
+// moved to memory, or is an argument to a procedure.
 
 func init() {
 	addPrimop(&vectorLengthPrimopT{})
 	addPrimop(&vectorLoadPrimopT{})
 	addPrimop(&vectorStorePrimopT{})
 	addPrimop(&vectorAddPrimopT{})
+	addPrimop(&vectorSplatPrimopT{})
+	addPrimop(&vectorAccumulatePrimopT{})
+	addPrimop(&vectorSumPrimopT{})
 }
 
 // The registers changed by a system call that changes the integer registers
@@ -91,10 +93,12 @@ func checkVectorLengths(proc *cps.CallNodeT) {
 //----------------------------------------------------------------
 
 // The vtype for int32 lanes that each take 32 bits of a register, so that a
-// vector is one register.  The instructions may change the lanes past vl.
+// vector is one register.  Only VectorAccumulate needs the lanes past vl to be
+// left as they are, but for now there is no way to say that for just some of
+// the instructions.
 const int32VectorType = 2<<3 | // the lanes' width is 8 << 2 bits
-	1<<6 | // lanes past vl may be changed
-	1<<7 // as may those that a mask leaves out
+	0<<6 | // lanes past vl are not changed
+	1<<7 // those that a mask leaves out may be
 
 // VectorLength(count) returns the number of lanes to use when 'count'
 // elements are left to be done.
@@ -213,6 +217,75 @@ func (primop *vectorAddPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT
 		x, y = y, x
 	}
 	insts.vectorArith(0, x, y, call.Outputs[0]) // vadd
+}
+
+// VectorSplat(value, length) puts 'value', an int32, in each lane.
+type vectorSplatPrimopT struct{}
+
+func (primop *vectorSplatPrimopT) Name() string     { return "VectorSplat" }
+func (primop *vectorSplatPrimopT) lengthInput() int { return 1 }
+func (primop *vectorSplatPrimopT) RegisterUsage(
+	call *cps.CallNodeT,
+) (regUsesT, regUsesT) {
+	return uses(operandUse(call.Inputs[0]), nil), uses(vectorOut)
+}
+func (primop *vectorSplatPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {
+	insts.vectorArith(0x17, r0, call.Inputs[0], call.Outputs[0]) // vmv.v
+}
+
+// VectorAccumulate(totals, x, length) adds 'x' to 'totals' in the first
+// 'length' lanes.  The other lanes are the same as in 'totals', unlike those
+// of VectorAdd, where they are not defined.
+type vectorAccumulatePrimopT struct{}
+
+func (primop *vectorAccumulatePrimopT) Name() string     { return "VectorAccumulate" }
+func (primop *vectorAccumulatePrimopT) lengthInput() int { return 2 }
+func (primop *vectorAccumulatePrimopT) UpdatedInput(call *cps.CallNodeT) int {
+	return 0
+}
+
+// 'x' is used late as 'totals' may be copied to the output's register before
+// 'x' is read.
+func (primop *vectorAccumulatePrimopT) RegisterUsage(
+	call *cps.CallNodeT,
+) (regUsesT, regUsesT) {
+	return uses(vectorIn, vectorLateIn, nil), uses(vectorOut)
+}
+func (primop *vectorAccumulatePrimopT) generate(
+	insts *riscvInstsT,
+	call *cps.CallNodeT,
+) {
+	out := call.Outputs[0]
+	if regNumber(call.Inputs[0]) != regNumber(out) {
+		insts.vectorMove(call.Inputs[0], out)
+	}
+	insts.vectorArith(0, out, call.Inputs[1], out) // vadd
+}
+
+// VectorSum(x, length) returns the sum of the lanes, which is an int32.
+type vectorSumPrimopT struct{}
+
+func (primop *vectorSumPrimopT) Name() string     { return "VectorSum" }
+func (primop *vectorSumPrimopT) lengthInput() int { return 1 }
+func (primop *vectorSumPrimopT) RegisterUsage(
+	call *cps.CallNodeT,
+) (regUsesT, regUsesT) {
+	return uses(vectorIn, nil), uses(intOut)
+}
+
+// vredsum adds the lanes of its first input to the first lane of its second,
+// and puts the sum in the first lane of its output.
+func (primop *vectorSumPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {
+	temp := rVectorTemp
+	insts.rFormat(0x21, r0, r0, 6, temp, 0x57)               // vmv.s.x
+	insts.rFormat(0x01, call.Inputs[0], temp, 2, temp, 0x57) // vredsum.vs
+	insts.rFormat(0x21, temp, r0, 2, call.Outputs[0], 0x57)  // vmv.x.s
+}
+
+// Copies all of a vector register, whatever vl is.
+func (insts *riscvInstsT) vectorMove(source any, dest any) {
+	// The zero is one less than the number of registers to copy.
+	insts.rFormat(0x4F, source, r0, 3, dest, 0x57) // vmv1r.v
 }
 
 // The register usage of 'node', an input of a vector operation that can be a

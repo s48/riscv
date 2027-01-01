@@ -80,6 +80,7 @@ func (primop *procLambdaPrimopT) Name() string { return "procLambda" }
 func (primop *procLambdaPrimopT) RegisterUsage(
 	call *cps.CallNodeT,
 ) (regUsesT, regUsesT) {
+	checkNoVectors(call.Outputs)
 	outputs := make(regUsesT, len(call.Outputs))
 	outputs[0] = contOut
 	for i := range outputs[1:] {
@@ -147,12 +148,26 @@ func (primop *procCallPrimopT) RegisterUsage(
 	first := procCallFirstArg(call)
 	for i := range inputs[first:] {
 		inputs[first+i] = argSpec(i, cps.EarlyRegUse)
+		ref, isRef := call.Inputs[first+i].(*cps.ReferenceNodeT)
+		if isRef {
+			checkNoVectors([]*cps.VariableT{ref.Variable})
+		}
 	}
+	checkNoVectors(call.Outputs)
 	outputs := make(regUsesT, len(call.Outputs))
 	for i := range outputs {
 		outputs[i] = argSpec(i, cps.LateRegUse)
 	}
 	return inputs, outputs
+}
+
+// Panics if any of 'vars', which are passed to or from a procedure, is a vector.
+func checkNoVectors(vars []*cps.VariableT) {
+	for _, vart := range vars {
+		if isVectorType(vart.Type) {
+			panicf("passing a vector to or from a procedure is not supported yet")
+		}
+	}
 }
 
 // The index of the first input of 'call', a procedure call, that is
@@ -1158,7 +1173,10 @@ func (primop *jumpPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUses
 func lambdaInRegSpecs(lambda *cps.CallNodeT) regUsesT {
 	specs := make(regUsesT, len(lambda.Outputs))
 	for i := range specs {
-		specs[i] = intIn // all we have at this point
+		specs[i] = intIn
+		if isVectorType(lambda.Outputs[i].Type) {
+			specs[i] = vectorIn
+		}
 	}
 	return specs
 }
@@ -1166,10 +1184,10 @@ func lambdaInRegSpecs(lambda *cps.CallNodeT) regUsesT {
 func lambdaOutRegSpecs(lambda *cps.CallNodeT) regUsesT {
 	specs := make(regUsesT, len(lambda.Outputs))
 	for i := range specs {
-		if isVectorType(lambda.Outputs[i].Type) {
-			panicf("passing a vector to a jump is not supported yet")
-		}
 		specs[i] = intOut
+		if isVectorType(lambda.Outputs[i].Type) {
+			specs[i] = vectorOut
+		}
 	}
 	return specs
 }
@@ -1222,7 +1240,8 @@ const (
 )
 
 // Moving from a slot or a constant to a slot uses rTemp.  If there are any of these
-// then loops have to be broken using the extra slot.
+// then loops have to be broken using the extra slot.  A loop of vector registers,
+// which can't have anything else in it, is broken using rVectorTemp.
 
 func parallelMove(insts *riscvInstsT, moves []regs.RegMoveT) {
 	count := len(moves)
@@ -1252,8 +1271,12 @@ func parallelMove(insts *riscvInstsT, moves []regs.RegMoveT) {
 					move(j)
 				} else if locations[j] == pending {
 					// Found a loop, put this in temp.
-					insts.moveLocation(froms[j], temp)
-					froms[j] = temp
+					loopTemp := temp
+					if isVectorLocation(froms[j]) {
+						loopTemp = regs.RegLocationT{Register: rVectorTemp}
+					}
+					insts.moveLocation(froms[j], loopTemp)
+					froms[j] = loopTemp
 				}
 			}
 		}
@@ -1373,13 +1396,20 @@ func (insts *riscvInstsT) loadImmediate(value int, dest any) {
 	}
 }
 
+func isVectorLocation(location regs.RegLocationT) bool {
+	return location.Register != nil && location.Register.Class() == vectorRegisters
+}
+
 func (insts *riscvInstsT) moveLocation(
 	from regs.RegLocationT,
 	to regs.RegLocationT,
 ) {
-	if from.Register != nil && from.Register.Class() == vectorRegisters ||
-		to.Register != nil && to.Register.Class() == vectorRegisters {
-		panicf("moving or spilling a vector is not supported yet")
+	if isVectorLocation(from) && isVectorLocation(to) {
+		insts.vectorMove(from.Register, to.Register)
+		return
+	}
+	if isVectorLocation(from) || isVectorLocation(to) {
+		panicf("spilling a vector is not supported yet")
 	}
 	if from.Register != nil && to.Register != nil {
 		insts.move(from.Register, to.Register)

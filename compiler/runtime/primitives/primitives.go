@@ -119,8 +119,7 @@ func Trap() { panic("Trap") }
 // not defined.
 //
 // These are for testing the compiler's vector instructions.  For now a vector
-// can't be passed to a procedure or jumped with, as a variable that is
-// changed in a loop is.
+// can't be passed to a procedure or be in use when one is called.
 
 // An Int32VectorT is a vector of int32s.  In the simulation it is a pointer
 // to an array that is not changed once it has been returned.
@@ -156,6 +155,39 @@ func VectorAdd(x Int32VectorT, y Int32VectorT, length int) Int32VectorT {
 		result[i] = x[i] + y[i]
 	}
 	return result
+}
+
+// VectorSplat returns a vector with 'value' in its first 'length' lanes.
+func VectorSplat(value int32, length int) Int32VectorT {
+	result := undefinedLanes()
+	for i := range length {
+		result[i] = value
+	}
+	return result
+}
+
+// VectorAccumulate returns 'totals' with the first 'length' lanes of 'x' added
+// to it.  Its other lanes are the same as in 'totals'.
+func VectorAccumulate(totals Int32VectorT, x Int32VectorT, length int) Int32VectorT {
+	result := new([int32Lanes]int32)
+	*result = *totals
+	for i := range length {
+		result[i] += x[i]
+	}
+	return result
+}
+
+// VectorSum returns the sum of the first 'length' lanes of 'x'.  'length' can't
+// be zero.
+func VectorSum(x Int32VectorT, length int) int32 {
+	if length == 0 {
+		panic("VectorSum of no lanes")
+	}
+	sum := int32(0)
+	for i := range length {
+		sum += x[i]
+	}
+	return sum
 }
 
 // A new vector whose lanes all have a value that is unlikely to be right, for
