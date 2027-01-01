@@ -86,6 +86,14 @@ func addBehind(z []int32, n int) {
 	}
 }
 
+// The number of elements is known too, so nothing has to be tested before the
+// loop and there is no need for the original one.
+func addToArray(z *[20]int32, y int32) {
+	for i := range z {
+		z[i] = z[i] + y
+	}
+}
+
 func vectorizeKnown(n int) int {
 	z := make([]int32, n+8)
 	vectorizeFill(z, 5)
@@ -95,6 +103,10 @@ func vectorizeKnown(n int) int {
 		addBehind(z, count)
 	}
 	print(vectorizeMix(0, z))
+	var a [20]int32
+	vectorizeFill(a[:], 21)
+	addToArray(&a, int32(n))
+	print(vectorizeMix(0, a[:]))
 	return 0
 }
 
@@ -238,14 +250,245 @@ func vectorizeUniform(n int) int {
 	return 0
 }
 
-// Loops that can't be vectorized, at least not yet.
+// Running totals.
 
-func notSum(x []int32) int32 {
+func sumElements(x []int32) int32 {
 	sum := int32(0)
 	for i := range x {
 		sum = sum + x[i]
 	}
 	return sum
+}
+
+// The total is used twice after the loop.
+func sumFrom(x []int32, start int32) int32 {
+	sum := start
+	for _, value := range x {
+		sum = value + sum
+	}
+	return sum ^ (sum << 3)
+}
+
+func dotProduct(x []int32, y []int32, start int32) int32 {
+	sum := start
+	for i := range x {
+		sum += x[i] * y[i]
+	}
+	return sum
+}
+
+func sumSquares(x []int32) int32 {
+	sum := int32(5)
+	for _, value := range x {
+		sum += value * value
+	}
+	return sum
+}
+
+// There are three totals, one of which has two things added to it, and a store.
+func sumAndStore(z []int32, x []int32, y []int32, w int32) int32 {
+	xs := int32(0)
+	ys := int32(1)
+	both := int32(2)
+	for i := range z {
+		product := x[i] * w
+		both += product
+		ys += y[i]
+		xs += x[i]
+		both += y[i]
+		z[i] = product + 3
+	}
+	return xs ^ (ys << 5) ^ (both << 10)
+}
+
+// The things added are the same for every element, or are products of those
+// that are.
+func sumUniform(x []int32, w int32) int32 {
+	sum := int32(0)
+	scaled := int32(0)
+	for i := range x {
+		sum = sum + w + x[i]
+		scaled += x[i] * -7
+	}
+	return sum ^ (scaled << 7)
+}
+
+// A loop whose total is stored in another loop.
+func multiplyRows(z []int32, x []int32, y []int32, columns int) {
+	for i := range len(x) / columns {
+		sum := z[i]
+		for j := range columns {
+			sum += x[i*columns+j] * y[j]
+		}
+		z[i] = sum
+	}
+}
+
+// The loop that the total is in is itself in a loop that calls a procedure, which
+// doesn't preserve the vector registers.
+func sumRows(x []int32, columns int) int {
+	result := 0
+	for i := range len(x) / columns {
+		sum := int32(0)
+		for j := range columns {
+			sum += x[i*columns+j]
+		}
+		result = result*31 + addDown(int(sum), i)
+	}
+	return result
+}
+
+// This is recursive so that it isn't inlined.
+func addDown(sum int, n int) int {
+	if n <= 0 {
+		return sum
+	}
+	return addDown(sum+n, n-1)
+}
+
+func sumArray(x *[20]int32) int32 {
+	sum := int32(0)
+	for _, value := range x {
+		sum += value
+	}
+	return sum
+}
+
+func vectorizeSums(n int) int {
+	x := make([]int32, n)
+	y := make([]int32, n)
+	z := make([]int32, n+8)
+	vectorizeFill(x, 15)
+	vectorizeFill(y, 16)
+	vectorizeFill(z, 17)
+	sum := 0
+	for count := range n + 1 {
+		sum = sum*31 + int(sumElements(x[:count]))
+		sum = sum*31 + int(sumFrom(x[:count], y[count/2]))
+		sum = sum*31 + int(dotProduct(x[:count], y, int32(count)))
+		sum = sum*31 + int(sumSquares(y[:count]))
+		sum = sum*31 + int(sumAndStore(z[:count], x, y, y[count/2]))
+		sum = vectorizeMix(sum, z)
+		sum = sum*31 + int(sumUniform(x[:count], int32(count)))
+		sum = sum*31 + sumRows(x, count+1)
+		multiplyRows(z, x, y, count+1)
+		sum = vectorizeMix(sum, z)
+	}
+	print(sum)
+	var a [20]int32
+	vectorizeFill(a[:], 18)
+	print(int(sumArray(&a)))
+	return 0
+}
+
+// Loops that can't be vectorized, at least not yet.
+
+// The total is used in the loop.
+func notPrefixSum(z []int32, x []int32) {
+	sum := int32(0)
+	for i := range z {
+		sum += x[i]
+		z[i] = sum
+	}
+}
+
+func notHash(x []int32) int32 {
+	sum := int32(0)
+	for _, value := range x {
+		sum = sum*31 + value
+	}
+	return sum
+}
+
+// What one total has added to it goes to the other on the next trip.
+func notSwapped(x []int32, y []int32) int32 {
+	a := int32(1)
+	b := int32(2)
+	for i := range x {
+		a, b = b+x[i], a+y[i]
+	}
+	return a ^ (b << 7)
+}
+
+// One total is added to the other.
+func notTotalOfTotals(x []int32) int32 {
+	a := int32(0)
+	b := int32(0)
+	for _, value := range x {
+		a += value
+		b += a
+	}
+	return b
+}
+
+func notDoubled(x []int32) int32 {
+	sum := int32(1)
+	for _, value := range x {
+		sum += sum
+		sum += value
+	}
+	return sum
+}
+
+func notSubtracted(x []int32) int32 {
+	sum := int32(1)
+	for _, value := range x {
+		sum = value - sum
+	}
+	return sum
+}
+
+// The total before the last addition is used after the loop.
+func notPrevious(x []int32, y []int32) int32 {
+	sum := int32(1)
+	previous := int32(0)
+	for i := range x {
+		previous = sum + x[i]
+		sum = previous + y[i]
+	}
+	return sum ^ (previous << 9)
+}
+
+// The last value added is used after the loop.
+func notLast(x []int32) int32 {
+	sum := int32(1)
+	last := int32(0)
+	for _, value := range x {
+		last = value
+		sum += value
+	}
+	return sum ^ (last << 9)
+}
+
+func notWideSum(x []int32) int {
+	sum := 0
+	for _, value := range x {
+		sum += int(value)
+	}
+	return sum
+}
+
+func vectorizeNotSums(n int) int {
+	x := make([]int32, n)
+	y := make([]int32, n)
+	z := make([]int32, n)
+	vectorizeFill(x, 19)
+	vectorizeFill(y, 20)
+	sum := 0
+	for count := range n + 1 {
+		notPrefixSum(z[:count], x)
+		sum = vectorizeMix(sum, z)
+		sum = sum*31 + int(notHash(x[:count]))
+		sum = sum*31 + int(notSwapped(x[:count], y))
+		sum = sum*31 + int(notTotalOfTotals(x[:count]))
+		sum = sum*31 + int(notDoubled(x[:count]))
+		sum = sum*31 + int(notSubtracted(x[:count]))
+		sum = sum*31 + int(notPrevious(x[:count], y))
+		sum = sum*31 + int(notLast(x[:count]))
+		sum = sum*31 + notWideSum(x[:count])
+	}
+	print(sum)
+	return 0
 }
 
 // The store might change x[3].
@@ -358,7 +601,6 @@ func vectorizeNot(n int) int {
 	for i := range wide {
 		wide[i] = i * 0x123456789
 	}
-	print(int(notSum(x)))
 	notSameElement(z, x)
 	notSameElement(z, z)
 	notIndex(y, x)

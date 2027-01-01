@@ -189,6 +189,16 @@ func VectorSum(x Int32VectorT, length int) int32 {
 	return sum
 }
 
+// VectorMultiply returns the products of the first 'length' lanes of 'x' and
+// 'y'.
+func VectorMultiply(x Int32VectorT, y Int32VectorT, length int) Int32VectorT {
+	result := undefinedLanes()
+	for i := range length {
+		result[i] = x[i] * y[i]
+	}
+	return result
+}
+
 // A new vector whose lanes all have a value that is unlikely to be right, for
 // those that are not set.
 func undefinedLanes() Int32VectorT {

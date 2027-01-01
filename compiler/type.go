@@ -523,6 +523,9 @@ func isVectorType(typ types.Type) bool {
 
 func (vector *nativeVectorT) kind() nativeTypeKindT { return vectorType }
 
+// This makes it a cps.StaysInLoopTypeT.
+func (vector *nativeVectorT) StaysInLoop() {}
+
 // This is for finding where values go in memory, and vectors are never there.
 func (vector *nativeVectorT) sizeBytes() int {
 	panicf("a %s can't be stored in memory", vector)

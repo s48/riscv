@@ -339,6 +339,56 @@ func vectorSameRegister(n int) int {
 	return 0
 }
 
+// Multiplications whose products are added to totals, which one instruction can
+// do, and some that are almost that.
+func multiplyVectors(z []int32, count int) {
+	length := primitives.VectorLength(count)
+	x := primitives.VectorLoad(z, 8)
+	y := primitives.VectorLoad(z[8:], 8)
+	totals := primitives.VectorLoad(z[16:], 8)
+	first := primitives.VectorAccumulate(totals,
+		primitives.VectorMultiply(x, y, length), length)
+	// The product is used twice.
+	product := primitives.VectorMultiply(x, x, length)
+	second := primitives.VectorAccumulate(totals, product, length)
+	// The lengths are different.
+	third := primitives.VectorAccumulate(totals,
+		primitives.VectorMultiply(y, y, 8), length)
+	// The totals are used again but what is multiplied isn't.
+	sixth := primitives.VectorAccumulate(totals, primitives.VectorMultiply(
+		primitives.VectorLoad(z[24:], 8), primitives.VectorLoad(z[32:], 8), 8), 8)
+	// The product is what is added to.
+	fourth := primitives.VectorAccumulate(
+		primitives.VectorMultiply(x, y, 8), y, length)
+	// The product is added in a loop.
+	repeated := primitives.VectorMultiply(y, totals, length)
+	fifth := totals
+	for range count & 3 {
+		fifth = primitives.VectorAccumulate(fifth, repeated, length)
+	}
+	primitives.VectorStore(z, first, 8)
+	primitives.VectorStore(z[8:], second, 8)
+	primitives.VectorStore(z[16:], third, 8)
+	primitives.VectorStore(z[24:], fourth, 8)
+	primitives.VectorStore(z[32:], fifth, 8)
+	primitives.VectorStore(z[40:], product, length)
+	primitives.VectorStore(z[48:], sixth, 8)
+}
+
+func vectorMultiply(n int) int {
+	z := make([]int32, 56)
+	sum := 0
+	for count := range n {
+		for i := range z {
+			z[i] = int32((i + count) * 0x1234567)
+		}
+		multiplyVectors(z, count)
+		sum = vectorMix(sum, z)
+	}
+	print(sum)
+	return 0
+}
+
 // The rest are errors, as they need what the compiler can't do yet.
 
 // 'xs' is in a register that the call to print changes.

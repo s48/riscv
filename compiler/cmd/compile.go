@@ -369,6 +369,8 @@ var tests = []*testT{
 		[]uint64{uint64(-535235916192361031 & 0xFFFFFFFFFFFFFFFF)}, 0},
 	{"vectorLengths", []uint64{20},
 		[]uint64{uint64(-4930610119365875828 & 0xFFFFFFFFFFFFFFFF)}, 486},
+	{"vectorMultiply", []uint64{12},
+		[]uint64{3804104343423887786}, 0},
 	{"copyBuiltin", []uint64{3}, []uint64{3, 6, 3, 6, 4, 1, 1, 2, 3, 4, 3, 3, 4,
 		5, 4, 5, 3, 102, 116, 0, 0, 0, 2, 0, 10, 20, 2, 7, 2, 1}, 0},
 	{"appendBuiltin", []uint64{3}, []uint64{3, 6, 7, 9, 121, 300, 44850, 1, 6, 6,
@@ -542,18 +544,23 @@ var vectorizeTests = []*testT{
 	{"vectorizeAdd", []uint64{40}, []uint64{696089676487012676}, 222},
 	{"vectorizeOverlap", []uint64{10},
 		[]uint64{uint64(-7654717683956322174 & 0xFFFFFFFFFFFFFFFF)}, 172},
-	{"vectorizeKnown", []uint64{40},
-		[]uint64{uint64(-8253642581744774399 & 0xFFFFFFFFFFFFFFFF)}, 183},
+	{"vectorizeKnown", []uint64{40}, []uint64{
+		uint64(-8253642581744774399 & 0xFFFFFFFFFFFFFFFF),
+		uint64(-149817991976681049 & 0xFFFFFFFFFFFFFFFF),
+	}, 252},
 	{"vectorizeCounts", []uint64{30},
 		[]uint64{5656127416508266492, 1715472239670536555}, 528},
 	{"vectorizeUniform", []uint64{40}, []uint64{2782454402139536630}, 612},
 	{"vectorizeNot", []uint64{20}, []uint64{
-		uint64(-270643074 & 0xFFFFFFFFFFFFFFFF),
 		uint64(-7600217463863741658 & 0xFFFFFFFFFFFFFFFF),
 		301742784,
 		1655662680,
-	}, 551},
+	}, 534},
 	{"vectorizeNotStop", []uint64{20}, []uint64{409181780034748213}, 123},
+	{"vectorizeSums", []uint64{40},
+		[]uint64{7447074239539544948, uint64(-448549595 & 0xFFFFFFFFFFFFFFFF)}, 866},
+	{"vectorizeNotSums", []uint64{30},
+		[]uint64{uint64(-628103555099099813 & 0xFFFFFFFFFFFFFFFF)}, 338},
 }
 
 // Tests in trap.go of the run-time checks, each of which must end by

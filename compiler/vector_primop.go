@@ -31,8 +31,10 @@ func init() {
 	addPrimop(&vectorLoadPrimopT{})
 	addPrimop(&vectorStorePrimopT{})
 	addPrimop(&vectorAddPrimopT{})
+	addPrimop(&vectorMultiplyPrimopT{})
 	addPrimop(&vectorSplatPrimopT{})
 	addPrimop(&vectorAccumulatePrimopT{})
+	addPrimop(&vectorMultiplyAccumulatePrimopT{})
 	addPrimop(&vectorSumPrimopT{})
 }
 
@@ -222,11 +224,96 @@ func (primop *vectorAddPrimopT) RegisterUsage(
 		uses(vectorOut)
 }
 func (primop *vectorAddPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {
-	x, y := call.Inputs[0], call.Inputs[1]
-	if !isVectorType(nodeType(x)) {
-		x, y = y, x
-	}
+	x, y := vectorFirst(call.Inputs[0], call.Inputs[1])
 	insts.vectorArith(0, x, y, call.Outputs[0]) // vadd
+}
+
+// Returns 'x' and 'y', at least one of which is a vector, with one that is a
+// vector first.
+func vectorFirst(x cps.NodeT, y cps.NodeT) (cps.NodeT, cps.NodeT) {
+	if isVectorType(nodeType(x)) {
+		return x, y
+	}
+	return y, x
+}
+
+// VectorMultiply(x, y, length) multiplies the elements in each lane.  As with
+// VectorAdd either 'x' or 'y' can be an int32.
+type vectorMultiplyPrimopT struct{}
+
+func (primop *vectorMultiplyPrimopT) Name() string           { return "VectorMultiply" }
+func (primop *vectorMultiplyPrimopT) lengthUse() (int, bool) { return 2, false }
+
+// If all that is done with the product is to add it to totals, one instruction
+// can do both.  It uses the addition's length.  If that is more than this one's
+// then the extra lanes of the product aren't defined, so it doesn't matter what
+// is added in them.
+func (primop *vectorMultiplyPrimopT) Simplify(call *cps.CallNodeT) {
+	simplify.DefaultSimplify(call)
+	refs := call.Outputs[0].Refs
+	if len(refs) != 1 {
+		return
+	}
+	add := refs[0].Parent()
+	if !(add.Primop.Name() == "VectorAccumulate" && refs[0].Index() == 1 &&
+		isInSameTree(call, add)) {
+
+		return
+	}
+	add.Primop = cps.LookupPrimop("VectorMultiplyAccumulate")
+	cps.ReplaceInput(refs[0], cps.CopyNodeTree(call.Inputs[0]))
+	cps.InsertInput(add, 2, cps.CopyNodeTree(call.Inputs[1]))
+	cps.MarkChanged(add)
+}
+
+// Whether there are no lambdas between 'call' and 'below', which comes after it.
+// If there were one then 'below' might be in a loop that 'call' isn't in.
+func isInSameTree(call *cps.CallNodeT, below *cps.CallNodeT) bool {
+	for below != call {
+		if below.IsLambda() {
+			return false
+		}
+		below = below.Parent()
+	}
+	return true
+}
+func (primop *vectorMultiplyPrimopT) RegisterUsage(
+	call *cps.CallNodeT,
+) (regUsesT, regUsesT) {
+	return uses(factorUse(call.Inputs[0], vectorIn),
+		factorUse(call.Inputs[1], vectorIn), nil), uses(vectorOut)
+}
+func (primop *vectorMultiplyPrimopT) generate(
+	insts *riscvInstsT,
+	call *cps.CallNodeT,
+) {
+	// vmul
+	insts.vectorMultiply(0x25, call.Inputs[0], call.Inputs[1], call.Outputs[0])
+}
+
+// The register usage of 'node', an input of a vector multiplication, which is
+// 'vectorUse' if it is a vector.  The instructions have no immediates.
+func factorUse(node cps.NodeT, vectorUse *cps.RegUseSpecT) *cps.RegUseSpecT {
+	if isVectorType(nodeType(node)) {
+		return vectorUse
+	}
+	return intIn
+}
+
+// Does the operation 'funct6', which multiplies 'x' and 'y', at least one of
+// which is a vector, with no mask.
+func (insts *riscvInstsT) vectorMultiply(
+	funct6 uint32,
+	x cps.NodeT,
+	y cps.NodeT,
+	out any,
+) {
+	x, y = vectorFirst(x, y)
+	form := uint32(2) // .vv
+	if !isVectorType(nodeType(y)) {
+		form = 6 // .vx
+	}
+	insts.rFormat(funct6<<1|1, x, y, form, out, 0x57) // 1 = no mask
 }
 
 // VectorSplat(value, length) puts 'value', an int32, in each lane.
@@ -245,7 +332,7 @@ func (primop *vectorSplatPrimopT) generate(insts *riscvInstsT, call *cps.CallNod
 
 // VectorAccumulate(totals, x, length) adds 'x' to 'totals' in the first
 // 'length' lanes.  The other lanes are the same as in 'totals', unlike those
-// of VectorAdd, where they are not defined.
+// of VectorAdd, where they are not defined.  'x' can be an int32.
 type vectorAccumulatePrimopT struct{}
 
 func (primop *vectorAccumulatePrimopT) Name() string           { return "VectorAccumulate" }
@@ -259,17 +346,60 @@ func (primop *vectorAccumulatePrimopT) UpdatedInput(call *cps.CallNodeT) int {
 func (primop *vectorAccumulatePrimopT) RegisterUsage(
 	call *cps.CallNodeT,
 ) (regUsesT, regUsesT) {
-	return uses(vectorIn, vectorLateIn, nil), uses(vectorOut)
+	xUse := operandUse(call.Inputs[1])
+	if xUse == vectorIn {
+		xUse = vectorLateIn
+	}
+	return uses(vectorIn, xUse, nil), uses(vectorOut)
 }
 func (primop *vectorAccumulatePrimopT) generate(
 	insts *riscvInstsT,
 	call *cps.CallNodeT,
 ) {
 	out := call.Outputs[0]
-	if regNumber(call.Inputs[0]) != regNumber(out) {
-		insts.vectorMove(call.Inputs[0], out)
-	}
+	insts.copyUpdated(call.Inputs[0], out)
 	insts.vectorArith(0, out, call.Inputs[1], out) // vadd
+}
+
+// Copies 'input', which an instruction is about to change, to 'out', the
+// register that it changes, if they aren't the same.
+func (insts *riscvInstsT) copyUpdated(input any, out any) {
+	if regNumber(input) != regNumber(out) {
+		insts.vectorMove(input, out)
+	}
+}
+
+// VectorMultiplyAccumulate(totals, x, y, length) is the same as
+// VectorAccumulate(totals, VectorMultiply(x, y, length), length), and is only
+// made from those.
+type vectorMultiplyAccumulatePrimopT struct{}
+
+func (primop *vectorMultiplyAccumulatePrimopT) Name() string {
+	return "VectorMultiplyAccumulate"
+}
+func (primop *vectorMultiplyAccumulatePrimopT) lengthUse() (int, bool) {
+	return 3, true
+}
+func (primop *vectorMultiplyAccumulatePrimopT) UpdatedInput(
+	call *cps.CallNodeT,
+) int {
+	return 0
+}
+
+// 'x' and 'y' are used late for the same reason that VectorAccumulate's 'x' is.
+func (primop *vectorMultiplyAccumulatePrimopT) RegisterUsage(
+	call *cps.CallNodeT,
+) (regUsesT, regUsesT) {
+	return uses(vectorIn, factorUse(call.Inputs[1], vectorLateIn),
+		factorUse(call.Inputs[2], vectorLateIn), nil), uses(vectorOut)
+}
+func (primop *vectorMultiplyAccumulatePrimopT) generate(
+	insts *riscvInstsT,
+	call *cps.CallNodeT,
+) {
+	out := call.Outputs[0]
+	insts.copyUpdated(call.Inputs[0], out)
+	insts.vectorMultiply(0x2D, call.Inputs[1], call.Inputs[2], out) // vmacc
 }
 
 // VectorSum(x, length) returns the sum of the lanes, which is an int32.
@@ -336,7 +466,7 @@ func (insts *riscvInstsT) vectorArith(funct6 uint32, x any, y cps.NodeT, out any
 
 //----------------------------------------------------------------
 // Vectorizing loops, for which these are cps.VectorizablePrimopTs.  Only
-// loads, stores, and additions of int32s can be vectorized.
+// loads, stores, additions, and multiplications of int32s can be vectorized.
 
 // The compiler assumes that a vector register has 256 bits.
 const int32Lanes = 8
@@ -348,6 +478,7 @@ func int32VectorCall(primopName string, addressIndex int) *cps.VectorCallT {
 		Primop:       cps.LookupPrimop(primopName),
 		OutputType:   vectorTypes["Int32VectorT"],
 		AddressIndex: addressIndex,
+		TotalIndex:   -1,
 		ElementSize:  4,
 		Lanes:        int32Lanes,
 	}
@@ -386,11 +517,28 @@ func (primop *binopPrimopT) VectorCall(
 	call *cps.CallNodeT,
 	inputs []cps.VectorStatusT,
 ) *cps.VectorCallT {
-	if primop.name == "+" && call.Outputs[0].Type == theInt32Type &&
-		isOperand(inputs[0]) && isOperand(inputs[1]) &&
-		(inputs[0].Kind == cps.VectorValue || inputs[1].Kind == cps.VectorValue) {
+	if call.Outputs[0].Type != theInt32Type {
+		return nil
+	}
+	if primop.name == "+" {
+		for i, input := range inputs {
+			if input.Kind == cps.TotalValue && isOperand(inputs[1-i]) {
+				vectorCall := int32VectorCall("VectorAccumulate", -1)
+				vectorCall.TotalIndex = i
+				return vectorCall
+			}
+		}
+	}
+	if !(isOperand(inputs[0]) && isOperand(inputs[1]) &&
+		(inputs[0].Kind == cps.VectorValue || inputs[1].Kind == cps.VectorValue)) {
 
+		return nil
+	}
+	switch primop.name {
+	case "+":
 		return int32VectorCall("VectorAdd", -1)
+	case "*":
+		return int32VectorCall("VectorMultiply", -1)
 	}
 	return nil
 }
