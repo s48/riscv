@@ -30,7 +30,13 @@ const (
 )
 
 // funct6:6 vm:1 vs2:5 vs1:5 funct3:3 vd:5 op:7
-func vectorInst(funct6 uint32, form uint32, vd uint32, vs2 uint32, vs1 uint32) uint32 {
+func vectorInst(
+	funct6 uint32,
+	form uint32,
+	vd uint32,
+	vs2 uint32,
+	vs1 uint32,
+) uint32 {
 	return funct6<<26 | 1<<25 | vs2<<20 | vs1<<15 | form<<12 | vd<<7 | 0x57
 }
 
@@ -103,9 +109,11 @@ func TestVectorLength(t *testing.T) {
 
 	cpu := vectorCpu(e64mf2, 4)
 	if cpu.vector.vl != 0 || cpu.vector.vtype != 1<<63 {
-		t.Errorf("a type that isn't valid gives vl %d, vtype %X", cpu.vector.vl, cpu.vector.vtype)
+		t.Errorf("a type that isn't valid gives vl %d, vtype %X", cpu.vector.vl,
+			cpu.vector.vtype)
 	}
-	expectPanic(t, "vadd without a type", cpu, vectorInst(0x00, formOPIVV, 1, 2, 3), "vtype is not valid")
+	expectPanic(t, "vadd without a type", cpu, vectorInst(0x00, formOPIVV, 1, 2, 3),
+		"vtype is not valid")
 
 	// vsetvli zero, zero, which keeps vl
 	keep := func(vtype uint32) uint32 { return vtype<<20 | formVset<<12 | 0x57 }
@@ -119,7 +127,15 @@ func TestVectorLength(t *testing.T) {
 
 // Bytes 'from' up to 'to' of a register, all of which should be 'want', or
 // what vectorCpu set them to if that is -1.
-func checkBytes(t *testing.T, name string, cpu *CpuT, register int, from int, to int, want int) {
+func checkBytes(
+	t *testing.T,
+	name string,
+	cpu *CpuT,
+	register int,
+	from int,
+	to int,
+	want int,
+) {
 	t.Helper()
 	for i := from; i < to; i++ {
 		index := register*vectorBytes + i
@@ -212,36 +228,64 @@ func TestVectorOverlaps(t *testing.T) {
 		message string // empty if the instruction is allowed
 	}{
 		{"same group", e32m4, vectorInst(add, formOPIVV, 4, 4, 4), ""},
-		{"unaligned output", e32m4, vectorInst(add, formOPIVV, 2, 4, 8), "starts at v2"},
-		{"unaligned input", e32m4, vectorInst(add, formOPIVV, 4, 9, 8), "starts at v9"},
-		{"wide output too large", 0x13, vectorInst(wideAdd, formOPMVV, 0, 8, 16), "operand"},
-		{"wide output too wide", e64m1, vectorInst(wideAdd, formOPMVV, 0, 8, 16), "operand"},
-		{"input at the end of a wide output", e16m2, vectorInst(extend, formOPMVV, 4, 5, half), ""},
-		{"input at the start of a wide output", e16m2, vectorInst(extend, formOPMVV, 4, 4, half), "overlaps an input"},
-		{"fraction in a wide output", 0x0F, vectorInst(extend, formOPMVV, 4, 4, half), "overlaps an input"},
-		{"fraction at the end of an output", 0x08, vectorInst(extend, formOPMVV, 4, 4, half), "overlaps an input"},
-		{"mask at the start of an input", e32m4, vectorInst(compare, formOPIVV, 4, 4, 8), ""},
-		{"mask inside an input", e32m4, vectorInst(compare, formOPIVV, 5, 4, 8), "overlaps an input"},
-		{"output is the mask", e8m1, masked(vectorInst(add, formOPIVV, 0, 4, 8)), "overlaps the mask"},
-		{"mask output is the mask", e8m1, masked(vectorInst(compare, formOPIVV, 0, 4, 8)), ""},
-		{"input is the mask", e8m1, masked(vectorInst(add, formOPIVV, 4, 0, 8)), "two element widths"},
-		{"output at the start of a wide input", e16m2, vectorInst(narrow, formOPIVX, 4, 4, 1), ""},
-		{"output at the end of a wide input", e16m2, vectorInst(narrow, formOPIVX, 6, 4, 1), "overlaps an input"},
-		{"wide input is the second input", e8m1, vectorInst(narrow, formOPIVV, 8, 4, 4), "two element widths"},
-		{"slide up to the same group", e8m1, vectorInst(slideUp, formOPIVI, 4, 4, 1), "overlaps an input"},
-		{"slide down to the same group", e8m1, vectorInst(down, formOPIVI, 4, 4, 1), ""},
-		{"gather to the source", e8m1, vectorInst(gather, formOPIVV, 4, 4, 5), "overlaps an input"},
-		{"gather to the indexes", e8m1, vectorInst(gather, formOPIVV, 5, 4, 5), "overlaps an input"},
-		{"wide multiply-add at the end of the output", e16m2, vectorInst(wideMac, formOPMVV, 4, 6, 8), "two element widths"},
+		{"unaligned output", e32m4, vectorInst(add, formOPIVV, 2, 4, 8),
+			"starts at v2"},
+		{"unaligned input", e32m4, vectorInst(add, formOPIVV, 4, 9, 8),
+			"starts at v9"},
+		{"wide output too large", 0x13, vectorInst(wideAdd, formOPMVV, 0, 8, 16),
+			"operand"},
+		{"wide output too wide", e64m1, vectorInst(wideAdd, formOPMVV, 0, 8, 16),
+			"operand"},
+		{"input at the end of a wide output", e16m2,
+			vectorInst(extend, formOPMVV, 4, 5, half), ""},
+		{"input at the start of a wide output", e16m2,
+			vectorInst(extend, formOPMVV, 4, 4, half), "overlaps an input"},
+		{"fraction in a wide output", 0x0F,
+			vectorInst(extend, formOPMVV, 4, 4, half), "overlaps an input"},
+		{"fraction at the end of an output", 0x08,
+			vectorInst(extend, formOPMVV, 4, 4, half), "overlaps an input"},
+		{"mask at the start of an input", e32m4,
+			vectorInst(compare, formOPIVV, 4, 4, 8), ""},
+		{"mask inside an input", e32m4, vectorInst(compare, formOPIVV, 5, 4, 8),
+			"overlaps an input"},
+		{"output is the mask", e8m1, masked(vectorInst(add, formOPIVV, 0, 4, 8)),
+			"overlaps the mask"},
+		{"mask output is the mask", e8m1,
+			masked(vectorInst(compare, formOPIVV, 0, 4, 8)), ""},
+		{"input is the mask", e8m1, masked(vectorInst(add, formOPIVV, 4, 0, 8)),
+			"two element widths"},
+		{"output at the start of a wide input", e16m2,
+			vectorInst(narrow, formOPIVX, 4, 4, 1), ""},
+		{"output at the end of a wide input", e16m2,
+			vectorInst(narrow, formOPIVX, 6, 4, 1), "overlaps an input"},
+		{"wide input is the second input", e8m1,
+			vectorInst(narrow, formOPIVV, 8, 4, 4), "two element widths"},
+		{"slide up to the same group", e8m1, vectorInst(slideUp, formOPIVI, 4, 4, 1),
+			"overlaps an input"},
+		{"slide down to the same group", e8m1,
+			vectorInst(down, formOPIVI, 4, 4, 1), ""},
+		{"gather to the source", e8m1, vectorInst(gather, formOPIVV, 4, 4, 5),
+			"overlaps an input"},
+		{"gather to the indexes", e8m1, vectorInst(gather, formOPIVV, 5, 4, 5),
+			"overlaps an input"},
+		{"wide multiply-add at the end of the output", e16m2,
+			vectorInst(wideMac, formOPMVV, 4, 6, 8), "two element widths"},
 		{"wide multiply-add", e16m2, vectorInst(wideMac, formOPMVV, 4, 8, 8), ""},
-		{"vmsbf to its input", e8m1, vectorInst(unary, formOPMVV, 4, 4, 1), "overlaps an input"},
-		{"vmsbf to its mask", e8m1, masked(vectorInst(unary, formOPMVV, 0, 4, 1)), "overlaps the mask"},
-		{"viota to its input", e8m1, vectorInst(unary, formOPMVV, 4, 4, 16), "overlaps an input"},
-		{"mask logic to its inputs", e8m1, vectorInst(logic, formOPMVV, 4, 4, 4), ""},
-		{"mask logic with a mask", e8m1, masked(vectorInst(logic, formOPMVV, 4, 5, 6)), "with a mask"},
-		{"not implemented", e8m1, vectorInst(0x3F, formOPIVV, 1, 2, 3), "not implemented"},
+		{"vmsbf to its input", e8m1, vectorInst(unary, formOPMVV, 4, 4, 1),
+			"overlaps an input"},
+		{"vmsbf to its mask", e8m1, masked(vectorInst(unary, formOPMVV, 0, 4, 1)),
+			"overlaps the mask"},
+		{"viota to its input", e8m1, vectorInst(unary, formOPMVV, 4, 4, 16),
+			"overlaps an input"},
+		{"mask logic to its inputs", e8m1,
+			vectorInst(logic, formOPMVV, 4, 4, 4), ""},
+		{"mask logic with a mask", e8m1,
+			masked(vectorInst(logic, formOPMVV, 4, 5, 6)), "with a mask"},
+		{"not implemented", e8m1, vectorInst(0x3F, formOPIVV, 1, 2, 3),
+			"not implemented"},
 		{"floating point", e8m1, vectorInst(add, 1, 1, 2, 3), "not implemented"},
 	} {
+
 		cpu := vectorCpu(test.vtype, 4)
 		if test.message == "" {
 			runInst(cpu, test.inst)
@@ -311,7 +355,8 @@ func TestVectorMemory(t *testing.T) {
 
 	// One for vsetvli, and three for the load's three elements.
 	if cpu.VectorRetired != 2 || cpu.VectorWork != 4 {
-		t.Errorf("%d vector instructions did %d work", cpu.VectorRetired, cpu.VectorWork)
+		t.Errorf("%d vector instructions did %d work", cpu.VectorRetired,
+			cpu.VectorWork)
 	}
 
 	cpu.Registers[Arg0] = testData + 2
@@ -354,7 +399,9 @@ func TestVectorDisassembled(t *testing.T) {
 	// The top seven bits are the operation and whether there is a mask.  The
 	// fields for the inputs are sometimes part of the operation.
 	for top := range uint32(1 << 7) {
-		for _, form := range []uint32{formOPIVV, formOPMVV, formOPIVI, formOPIVX, formOPMVX} {
+		for _, form := range []uint32{formOPIVV, formOPMVV, formOPIVI, formOPIVX,
+			formOPMVX} {
+
 			for vs1 := range uint32(32) {
 				for _, vs2 := range []uint32{0, 16} {
 					check(top<<25 | vs2<<20 | vs1<<15 | form<<12 | 8<<7 | 0x57)

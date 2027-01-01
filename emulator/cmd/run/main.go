@@ -21,7 +21,8 @@ func main() {
 	filename := flag.String("elf", "", "ELF file")
 	a0 := flag.Uint64("a0", 0, "the value of a0 at the start")
 	a1 := flag.Uint64("a1", 0, "the value of a1 at the start")
-	profile := flag.String("profile", "", "write the run's branch profile to this file")
+	profile := flag.String("profile", "",
+		"write the run's branch profile to this file")
 	keepAgnostic := flag.Bool("keepagnostic", false,
 		"leave the elements of vector registers that the program doesn't care about as they were")
 	flag.Parse()
@@ -48,7 +49,8 @@ func main() {
 	if cpu.Trapped() {
 		fmt.Printf("trapped at %X\n", cpu.Pc)
 	}
-	fmt.Printf("exit status %d, %d instructions executed\n", cpu.ExitStatus, cpu.Retired)
+	fmt.Printf("exit status %d, %d instructions executed\n", cpu.ExitStatus,
+		cpu.Retired)
 	if cpu.VectorRetired != 0 {
 		fmt.Printf("%d vector instructions, %d in all weighted by work\n",
 			cpu.VectorRetired, cpu.Retired-cpu.VectorRetired+cpu.VectorWork)

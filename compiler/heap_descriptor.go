@@ -34,7 +34,8 @@ import (
 func objectDescriptor(typ nativeTypeT) []byte {
 	array, isArray := typ.(*nativeArrayT)
 	if isArray {
-		return descriptorBytes(array.contents.sizeBytes(), array.length, pointerOffsets(array.contents))
+		return descriptorBytes(array.contents.sizeBytes(), array.length,
+			pointerOffsets(array.contents))
 	}
 	return descriptorBytes(typ.sizeBytes(), 1, pointerOffsets(typ))
 }

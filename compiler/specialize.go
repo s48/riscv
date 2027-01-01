@@ -107,7 +107,9 @@ func (module *moduleT) findSpecializable(isImported bool) {
 		specializable := &specializableT{
 			inputs:   inputs,
 			loopTime: loopTime,
-			copyProc: func() *cps.CallNodeT { return cps.CopyNodeTree(val).(*cps.CallNodeT) },
+			copyProc: func() *cps.CallNodeT {
+				return cps.CopyNodeTree(val).(*cps.CallNodeT)
+			},
 		}
 		if isImported && canTemplate(proc) {
 			specializable.template = cps.MakeTemplate(val, module.fileSet)
@@ -181,7 +183,8 @@ func reachesLoop(vart *cps.VariableT) bool {
 // in may stay in a register.
 func isCheckedLength(ref *cps.ReferenceNodeT) bool {
 	call := ref.Parent()
-	return call.Primop.Name() == "dataIndex" && len(call.Inputs) == 3 && ref.Index() == 1
+	return call.Primop.Name() == "dataIndex" && len(call.Inputs) == 3 &&
+		ref.Index() == 1
 }
 
 // Changes the calls in the package's procedures that pass values known
@@ -204,7 +207,9 @@ func (module *moduleT) specializeCalls() {
 // Finds the calls in 'procs' to procedures that can be specialized, and
 // adds them to the procedures' specializableTs.  Returns the procedures
 // that are called, in the order that the calls are found.
-func (module *moduleT) findSpecializableCalls(procs []cps.PackageProcT) []*cps.VariableT {
+func (module *moduleT) findSpecializableCalls(
+	procs []cps.PackageProcT,
+) []*cps.VariableT {
 	callees := []*cps.VariableT{}
 	for _, proc := range procs {
 		cps.WalkCalls(proc.Val, func(call *cps.CallNodeT) {
@@ -305,13 +310,17 @@ func shareCopy(copies []*specialCopyT) *specialCopyT {
 
 // What 'call' passes for each of its callee's 'inputs', with nil for those
 // that aren't known.
-func (module *moduleT) knownInputs(call *cps.CallNodeT, inputs []inputPlaceT) []*cps.LiteralNodeT {
+func (module *moduleT) knownInputs(
+	call *cps.CallNodeT,
+	inputs []inputPlaceT,
+) []*cps.LiteralNodeT {
 	known := make([]*cps.LiteralNodeT, len(inputs))
 	for i, input := range inputs {
 		arg := call.Inputs[call.ArgumentStart()+input.param]
 		if !input.isRead {
 			if cps.IsLiteralNode(arg) {
-				known[i] = cps.MakeLiteral(arg.(*cps.LiteralNodeT).Constant(), input.typ)
+				known[i] = cps.MakeLiteral(arg.(*cps.LiteralNodeT).Constant(),
+					input.typ)
 			}
 			continue
 		}
@@ -351,7 +360,10 @@ func (module *moduleT) constantData(pointer cps.NodeT) ([]byte, int) {
 // those whose values are built in, are removed, except for a method's
 // receiver, whose place in the call is fixed.  Returns false, with nothing
 // made, if the copy's loops are no faster than the callee's.
-func (module *moduleT) makeSpecialCopy(callee *cps.VariableT, special *specialCopyT) bool {
+func (module *moduleT) makeSpecialCopy(
+	callee *cps.VariableT,
+	special *specialCopyT,
+) bool {
 	specializable := module.specializable[callee]
 	proc := specializable.copyProc()
 	params := proc.Outputs[1:]
@@ -411,13 +423,18 @@ func (module *moduleT) makeSpecialCopy(callee *cps.VariableT, special *specialCo
 		Name: name,
 		Kind: binding.Kind,
 	}
-	module.procs = append(module.procs, cps.PackageProcT{Var: special.vart, Val: proc})
+	module.procs = append(module.procs,
+		cps.PackageProcT{Var: special.vart, Val: proc})
 	return true
 }
 
 // The values built in to a copy, for -show, such as ' stride=1 shape[8]=5',
 // where 8 is an offset in bytes.
-func describeValues(params []*cps.VariableT, inputs []inputPlaceT, values []*cps.LiteralNodeT) string {
+func describeValues(
+	params []*cps.VariableT,
+	inputs []inputPlaceT,
+	values []*cps.LiteralNodeT,
+) string {
 	result := ""
 	for i, input := range inputs {
 		if values[i] == nil {
@@ -435,7 +452,8 @@ func describeValues(params []*cps.VariableT, inputs []inputPlaceT, values []*cps
 // Changes 'call', a call to the procedure that 'special' is a copy of, to
 // call the copy, without the arguments that it doesn't have.
 func (special *specialCopyT) redirect(call *cps.CallNodeT) {
-	cps.ReplaceInput(call.Inputs[call.CalledArg()], cps.MakeReferenceNode(special.vart))
+	cps.ReplaceInput(call.Inputs[call.CalledArg()],
+		cps.MakeReferenceNode(special.vart))
 	start := call.ArgumentStart()
 	for i := len(call.Inputs) - 1; start <= i; i-- {
 		if special.dropped.Contains(i - start) {

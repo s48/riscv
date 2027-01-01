@@ -44,7 +44,8 @@ func fullyConnected(reps int) int {
 		ActivationMax:    127,
 	}
 	for rep := 0; rep < reps; rep++ {
-		kernels.FullyConnected(&params, 1, outputDepth, accumDepth, input, filter, bias, output)
+		kernels.FullyConnected(&params, 1, outputDepth, accumDepth, input, filter,
+			bias, output)
 	}
 	checksum := 0
 	for i, x := range output {
@@ -214,7 +215,8 @@ func depthwiseConvolution(reps int) int {
 		ActivationMax:        127,
 	}
 	for rep := 0; rep < reps; rep++ {
-		kernels.DepthwiseConvPerChannel(&params, multipliers, shifts, &inputShape, input,
+		kernels.DepthwiseConvPerChannel(&params, multipliers, shifts,
+			&inputShape, input,
 			&filterShape, filter, bias, &outputShape, output)
 	}
 	return printChecksum(output)

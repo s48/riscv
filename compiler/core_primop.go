@@ -25,9 +25,19 @@ type riscvPrimopT interface {
 }
 
 type riscvJumpPrimopT interface {
-	jumpSize(call *cps.CallNodeT, offset int, offsets []int) int // have upper bounds on offsets
+	// Returns the maximum size of a jump instruction at 'offset'
+	// which jumps to locations at the given offsets.  The actual
+	// offsets passed to generatJump may be smaller but will not be
+	// larger.
+	jumpSize(call *cps.CallNodeT, offset int, offsets []int) int
 	// Offsets are known.  This must add jumpSize instructions.
-	generateJump(insts *riscvInstsT, call *cps.CallNodeT, offset int, offsets []int, jumpSize int)
+	generateJump(
+		insts *riscvInstsT,
+		call *cps.CallNodeT,
+		offset int,
+		offsets []int,
+		jumpSize int,
+	)
 }
 
 func addPrimop(primop cps.PrimopT) {
@@ -67,7 +77,9 @@ func (primop *procLambdaPrimopT) Name() string { return "procLambda" }
 
 // The continuation is in ra and the arguments in a0-a7.  passOnStack
 // has removed any others, which are on the stack.
-func (primop *procLambdaPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
+func (primop *procLambdaPrimopT) RegisterUsage(
+	call *cps.CallNodeT,
+) (regUsesT, regUsesT) {
 	outputs := make(regUsesT, len(call.Outputs))
 	outputs[0] = contOut
 	for i := range outputs[1:] {
@@ -88,15 +100,25 @@ func (primop *procLambdaPrimopT) generate(insts *riscvInstsT, call *cps.CallNode
 
 type procCallPrimopT struct{}
 
-func (primop *procCallPrimopT) Name() string                                 { return "procCall" }
-func (primop *procCallPrimopT) SideEffects(call *cps.CallNodeT) cps.EffectsT { return cps.WritesState }
-func (primop *procCallPrimopT) CalledArg(call *cps.CallNodeT) int            { return 0 }
-func (primop *procCallPrimopT) ArgumentStart() int                           { return 1 }
-func (primop *procCallPrimopT) InlineProcedureCall(call *cps.CallNodeT, proc *cps.CallNodeT) {
+func (primop *procCallPrimopT) Name() string {
+	return "procCall"
+}
+func (primop *procCallPrimopT) SideEffects(call *cps.CallNodeT) cps.EffectsT {
+	return cps.WritesState
+}
+func (primop *procCallPrimopT) CalledArg(call *cps.CallNodeT) int { return 0 }
+func (primop *procCallPrimopT) ArgumentStart() int                { return 1 }
+func (primop *procCallPrimopT) InlineProcedureCall(
+	call *cps.CallNodeT,
+	proc *cps.CallNodeT,
+) {
 	simplify.TurnCallIntoLet(call, proc)
 }
 
-func (primop *procCallPrimopT) AddEscapeEdges(graph *backend.EscapeGraphT, call *cps.CallNodeT) {
+func (primop *procCallPrimopT) AddEscapeEdges(
+	graph *backend.EscapeGraphT,
+	call *cps.CallNodeT,
+) {
 	graph.AddCallEdges(call)
 }
 
@@ -118,7 +140,9 @@ func (primop *procCallPrimopT) Simplify(call *cps.CallNodeT) {
 // directly, and the arguments, the first of which may be its closure,
 // go in a0-a7.  Otherwise the procedure is a procedure value, a pointer
 // to its closure, which is passed in a0, before the arguments.
-func (primop *procCallPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
+func (primop *procCallPrimopT) RegisterUsage(
+	call *cps.CallNodeT,
+) (regUsesT, regUsesT) {
 	inputs := make(regUsesT, len(call.Inputs))
 	first := procCallFirstArg(call)
 	for i := range inputs[first:] {
@@ -146,13 +170,18 @@ type returnPrimopT struct{}
 func (primop *returnPrimopT) Name() string { return "return" }
 
 // The values are the procedure's results.
-func (primop *returnPrimopT) AddEscapeEdges(graph *backend.EscapeGraphT, call *cps.CallNodeT) {
+func (primop *returnPrimopT) AddEscapeEdges(
+	graph *backend.EscapeGraphT,
+	call *cps.CallNodeT,
+) {
 	for i := 1; i < len(call.Inputs); i++ {
 		graph.AddEdge(graph.Result(i-1), graph.Input(call, i), 0, "")
 	}
 }
 
-func (primop *returnPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
+func (primop *returnPrimopT) RegisterUsage(
+	call *cps.CallNodeT,
+) (regUsesT, regUsesT) {
 	inputs := make(regUsesT, len(call.Inputs))
 	inputs[0] = contIn // return pointer
 	for i := range inputs[1:] {
@@ -174,7 +203,9 @@ func (primop *returnPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {
 	insts.iFormat(0, rReturn, 0, r0, 0x67) // jalr zero, 0(ra)
 }
 
-func (primop *procCallPrimopT) ClobberedRegisters(call *cps.CallNodeT) []cps.RegisterT {
+func (primop *procCallPrimopT) ClobberedRegisters(
+	call *cps.CallNodeT,
+) []cps.RegisterT {
 	return callerSaved
 }
 
@@ -218,7 +249,10 @@ func (primop *methodCallPrimopT) ArgumentStart() int { return 2 }
 
 // The call is made a procCall, with a call just before it that
 // adjusts the receiver, and then inlined.
-func (primop *methodCallPrimopT) InlineProcedureCall(call *cps.CallNodeT, proc *cps.CallNodeT) {
+func (primop *methodCallPrimopT) InlineProcedureCall(
+	call *cps.CallNodeT,
+	proc *cps.CallNodeT,
+) {
 	adjustment := front.ReceiverAdjustment(call)
 	cps.Erase(cps.DetachInput(call.Inputs[1]))
 	if adjustment != front.ReceiverAsIs {
@@ -229,7 +263,8 @@ func (primop *methodCallPrimopT) InlineProcedureCall(call *cps.CallNodeT, proc *
 		receiver := cps.DetachInput(call.Inputs[2])
 		// The method's output 0 is its continuation and 1 its receiver.
 		vart := cps.MakeVariable("v", proc.Outputs[1].Type)
-		cps.InsertCallParent(call, cps.MakeCall(cps.LookupPrimop(primop), []*cps.VariableT{vart}, receiver))
+		cps.InsertCallParent(call,
+			cps.MakeCall(cps.LookupPrimop(primop), []*cps.VariableT{vart}, receiver))
 		cps.AttachInput(call, 2, cps.MakeReferenceNode(vart))
 	}
 	cps.RemoveNullInputs(call, len(call.Inputs)-1)
@@ -241,21 +276,29 @@ type jumpLambdaPrimopT struct{}
 
 func (primop *jumpLambdaPrimopT) Name() string { return "jumpLambda" }
 
-func (primop *jumpLambdaPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
+func (primop *jumpLambdaPrimopT) RegisterUsage(
+	call *cps.CallNodeT,
+) (regUsesT, regUsesT) {
 	return nil, lambdaOutRegSpecs(call)
 }
 func (primop *jumpLambdaPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {}
 
 type jumpPrimopT struct{}
 
-func (primop *jumpPrimopT) Name() string                 { return "jump" }
-func (primop *jumpPrimopT) Simplify(call *cps.CallNodeT) { simplify.SimplifyJump(call) }
+func (primop *jumpPrimopT) Name() string { return "jump" }
+func (primop *jumpPrimopT) Simplify(call *cps.CallNodeT) {
+	simplify.SimplifyJump(call)
+}
 
 // The values go to the parameters of the jump lambda.
-func (primop *jumpPrimopT) AddEscapeEdges(graph *backend.EscapeGraphT, call *cps.CallNodeT) {
+func (primop *jumpPrimopT) AddEscapeEdges(
+	graph *backend.EscapeGraphT,
+	call *cps.CallNodeT,
+) {
 	lambda := cps.CalledLambda(call)
 	for i := 1; i < len(call.Inputs); i++ {
-		graph.AddEdge(graph.Variable(lambda.Outputs[i-1]), graph.Input(call, i), 0, "")
+		graph.AddEdge(graph.Variable(lambda.Outputs[i-1]),
+			graph.Input(call, i), 0, "")
 	}
 }
 
@@ -268,7 +311,10 @@ type ifPrimopT struct{}
 func (primop *ifPrimopT) Name() string                 { return "if" }
 func (primop *ifPrimopT) Simplify(call *cps.CallNodeT) { simplify.SimplifyIf(call) }
 
-func (primop *ifPrimopT) SimplifyInContext(call *cps.CallNodeT, context *simplify.ContextT) {
+func (primop *ifPrimopT) SimplifyInContext(
+	call *cps.CallNodeT,
+	context *simplify.ContextT,
+) {
 	simplify.SimplifyIfInContext(call, context)
 }
 
@@ -289,24 +335,35 @@ func (ifPrimopT) generateJump(
 	offsets []int,
 	jumpSize int,
 ) {
-	branch(insts, call.Inputs[0], r0, offset, offsets, jumpSize, 0x1, 0x0) // bne, beq
+	// bne, beq
+	branch(insts, call.Inputs[0], r0, offset, offsets, jumpSize, 0x1, 0x0)
 }
 
 type letPrimopT struct{}
 
-func (primop *letPrimopT) Name() string                 { return "let" }
-func (primop *letPrimopT) Simplify(call *cps.CallNodeT) { simplify.SimplifyLet(call) }
+func (primop *letPrimopT) Name() string { return "let" }
+func (primop *letPrimopT) Simplify(call *cps.CallNodeT) {
+	simplify.SimplifyLet(call)
+}
 
-func (primop *letPrimopT) AddEscapeEdges(graph *backend.EscapeGraphT, call *cps.CallNodeT) {
+func (primop *letPrimopT) AddEscapeEdges(
+	graph *backend.EscapeGraphT,
+	call *cps.CallNodeT,
+) {
 	letEscapeEdges(graph, call)
 }
 
 type letrecPrimopT struct{}
 
-func (primop *letrecPrimopT) Name() string                 { return "letrec" }
-func (primop *letrecPrimopT) Simplify(call *cps.CallNodeT) { simplify.SimplifyLetrec(call) }
+func (primop *letrecPrimopT) Name() string { return "letrec" }
+func (primop *letrecPrimopT) Simplify(call *cps.CallNodeT) {
+	simplify.SimplifyLetrec(call)
+}
 
-func (primop *letrecPrimopT) AddEscapeEdges(graph *backend.EscapeGraphT, call *cps.CallNodeT) {
+func (primop *letrecPrimopT) AddEscapeEdges(
+	graph *backend.EscapeGraphT,
+	call *cps.CallNodeT,
+) {
 	letEscapeEdges(graph, call)
 }
 
@@ -320,24 +377,42 @@ func letEscapeEdges(graph *backend.EscapeGraphT, call *cps.CallNodeT) {
 
 type makeCellPrimopT struct{}
 
-func (primop *makeCellPrimopT) Name() string                                 { return "makeCell" }
-func (primop *makeCellPrimopT) SideEffects(call *cps.CallNodeT) cps.EffectsT { return cps.Allocates }
-func (primop *makeCellPrimopT) Simplify(call *cps.CallNodeT)                 { simplify.SimplifyMakeCell(call) }
+func (primop *makeCellPrimopT) Name() string {
+	return "makeCell"
+}
+func (primop *makeCellPrimopT) SideEffects(call *cps.CallNodeT) cps.EffectsT {
+	return cps.Allocates
+}
+func (primop *makeCellPrimopT) Simplify(call *cps.CallNodeT) {
+	simplify.SimplifyMakeCell(call)
+}
 
 type cellRefPrimopT struct{}
 
-func (primop *cellRefPrimopT) Name() string                                 { return "cellRef" }
-func (primop *cellRefPrimopT) SideEffects(call *cps.CallNodeT) cps.EffectsT { return cps.ReadsState }
+func (primop *cellRefPrimopT) Name() string {
+	return "cellRef"
+}
+func (primop *cellRefPrimopT) SideEffects(call *cps.CallNodeT) cps.EffectsT {
+	return cps.ReadsState
+}
 
 type cellSetPrimopT struct{}
 
-func (primop *cellSetPrimopT) Name() string                                 { return "cellSet" }
-func (primop *cellSetPrimopT) SideEffects(call *cps.CallNodeT) cps.EffectsT { return cps.WritesState }
+func (primop *cellSetPrimopT) Name() string {
+	return "cellSet"
+}
+func (primop *cellSetPrimopT) SideEffects(call *cps.CallNodeT) cps.EffectsT {
+	return cps.WritesState
+}
 
 type pointerRefPrimopT struct{}
 
-func (primop *pointerRefPrimopT) Name() string                                 { return "pointerRef" }
-func (primop *pointerRefPrimopT) SideEffects(call *cps.CallNodeT) cps.EffectsT { return cps.ReadsState }
+func (primop *pointerRefPrimopT) Name() string {
+	return "pointerRef"
+}
+func (primop *pointerRefPrimopT) SideEffects(call *cps.CallNodeT) cps.EffectsT {
+	return cps.ReadsState
+}
 
 type pointerSetPrimopT struct{}
 
@@ -361,11 +436,15 @@ func cellContents(call *cps.CallNodeT) nativeTypeT {
 }
 
 // The cell is allocated by the allocateObject routine, and is in a0.
-func (primop *makeCellPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
+func (primop *makeCellPrimopT) RegisterUsage(
+	call *cps.CallNodeT,
+) (regUsesT, regUsesT) {
 	return nil, uses(argSpec(0, cps.LateRegUse))
 }
 
-func (primop *makeCellPrimopT) ClobberedRegisters(call *cps.CallNodeT) []cps.RegisterT {
+func (primop *makeCellPrimopT) ClobberedRegisters(
+	call *cps.CallNodeT,
+) []cps.RegisterT {
 	return allocateObjectClobbers(cellSize(cellContents(call)))
 }
 
@@ -404,7 +483,11 @@ func partInputUses(call *cps.CallNodeT) regUsesT {
 
 // Loads the parts of a value that has several, from 'offset' bytes after
 // where 'pointer' points, into 'outputs'.
-func (insts *riscvInstsT) loadParts(pointer any, offset int, outputs []*cps.VariableT) {
+func (insts *riscvInstsT) loadParts(
+	pointer any,
+	offset int,
+	outputs []*cps.VariableT,
+) {
 	for i, output := range outputs {
 		insts.load(pointer, offset+partOffsets[i], output)
 	}
@@ -419,7 +502,9 @@ func (insts *riscvInstsT) storeParts(values []cps.NodeT, pointer any, offset int
 }
 
 // cellRef(cell) has an output for each part of the cell's value.
-func (primop *cellRefPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
+func (primop *cellRefPrimopT) RegisterUsage(
+	call *cps.CallNodeT,
+) (regUsesT, regUsesT) {
 	return uses(intIn), partOutputUses(call)
 }
 func (primop *cellRefPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {
@@ -431,7 +516,9 @@ func (primop *cellRefPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) 
 }
 
 // pointerRef(pointer) has an output for each part of the value.
-func (primop *pointerRefPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
+func (primop *pointerRefPrimopT) RegisterUsage(
+	call *cps.CallNodeT,
+) (regUsesT, regUsesT) {
 	return uses(intIn), partOutputUses(call)
 }
 
@@ -445,7 +532,11 @@ func (primop *pointerRefPrimopT) generate(insts *riscvInstsT, call *cps.CallNode
 
 // Loads the value that is 'offset' bytes after where 'pointer' points into
 // 'outputs', one for each of its parts.
-func (insts *riscvInstsT) loadValue(pointer any, offset int, outputs []*cps.VariableT) {
+func (insts *riscvInstsT) loadValue(
+	pointer any,
+	offset int,
+	outputs []*cps.VariableT,
+) {
 	if 1 < len(outputs) {
 		insts.loadParts(pointer, offset, outputs)
 		return
@@ -463,7 +554,10 @@ func (primop *pointerRefPrimopT) InputKept(call *cps.CallNodeT, i int) bool {
 }
 
 // The value is loaded from what the pointer points to.
-func (primop *pointerRefPrimopT) AddEscapeEdges(graph *backend.EscapeGraphT, call *cps.CallNodeT) {
+func (primop *pointerRefPrimopT) AddEscapeEdges(
+	graph *backend.EscapeGraphT,
+	call *cps.CallNodeT,
+) {
 	for i := range call.Outputs {
 		graph.AddEdge(graph.Output(call, i), graph.Input(call, 0), 1, "")
 	}
@@ -474,7 +568,9 @@ func generateDeref(insts *riscvInstsT, call *cps.CallNodeT) {
 	insts.load(call.Inputs[0], 0, call.Outputs[0])
 }
 
-func (primop *pointerSetPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
+func (primop *pointerSetPrimopT) RegisterUsage(
+	call *cps.CallNodeT,
+) (regUsesT, regUsesT) {
 	return partInputUses(call), nil
 }
 
@@ -483,7 +579,10 @@ func (primop *pointerSetPrimopT) InputKept(call *cps.CallNodeT, i int) bool {
 	return 0 < i
 }
 
-func (primop *pointerSetPrimopT) AddEscapeEdges(graph *backend.EscapeGraphT, call *cps.CallNodeT) {
+func (primop *pointerSetPrimopT) AddEscapeEdges(
+	graph *backend.EscapeGraphT,
+	call *cps.CallNodeT,
+) {
 	for i := 1; i < len(call.Inputs); i++ {
 		graph.Stored(call, i)
 	}
@@ -513,7 +612,12 @@ func pointerSetSize(call *cps.CallNodeT) int {
 // Stores a value, whose parts are 'values', at 'offset' bytes after where
 // 'pointer' points.  'size' is the number of bytes to store, which isn't
 // used if the value has several parts, as those are words.
-func (insts *riscvInstsT) storeValue(values []cps.NodeT, pointer any, offset int, size int) {
+func (insts *riscvInstsT) storeValue(
+	values []cps.NodeT,
+	pointer any,
+	offset int,
+	size int,
+) {
 	if 1 < len(values) {
 		insts.storeParts(values, pointer, offset)
 	} else {
@@ -522,7 +626,9 @@ func (insts *riscvInstsT) storeValue(values []cps.NodeT, pointer any, offset int
 }
 
 // cellSet(cell, value...), with an input for each part of the value.
-func (primop *cellSetPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
+func (primop *cellSetPrimopT) RegisterUsage(
+	call *cps.CallNodeT,
+) (regUsesT, regUsesT) {
 	return partInputUses(call), nil
 }
 func (primop *cellSetPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {
@@ -547,9 +653,14 @@ func (primop *compPrimopT) Simplify(call *cps.CallNodeT) {
 }
 
 // The inputs, which may be pointers or strings, are only read.
-func (primop *compPrimopT) InputKept(call *cps.CallNodeT, i int) bool { return false }
+func (primop *compPrimopT) InputKept(call *cps.CallNodeT, i int) bool {
+	return false
+}
 
-func (primop *compPrimopT) AddEscapeEdges(graph *backend.EscapeGraphT, call *cps.CallNodeT) {
+func (primop *compPrimopT) AddEscapeEdges(
+	graph *backend.EscapeGraphT,
+	call *cps.CallNodeT,
+) {
 	graph.ContentsEscape(call)
 }
 
@@ -573,7 +684,11 @@ func (primop *compPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUses
 //
 // so that the comparison of 'diff' is combined with an 'if' that tests
 // it, as any other comparison is.  Only == and != apply to aggregates.
-func (primop *compPrimopT) ToCps(args []cps.NodeT, resultVars []*cps.VariableT, calls *cps.CallsT) {
+func (primop *compPrimopT) ToCps(
+	args []cps.NodeT,
+	resultVars []*cps.VariableT,
+	calls *cps.CallsT,
+) {
 	typ := goNodeType(args[0])
 	if !isAggregateGoType(typ) {
 		calls.AppendCall(cps.MakeCall(primop, resultVars, args...))
@@ -584,8 +699,10 @@ func (primop *compPrimopT) ToCps(args []cps.NodeT, resultVars []*cps.VariableT, 
 	}
 	intType := types.Typ[types.Int]
 	diff := cps.MakeVariable("diff", intType)
-	calls.AppendCall(cps.MakeCall(cps.LookupPrimop("memoryCompare"), []*cps.VariableT{diff}, args...))
-	calls.AppendCall(cps.MakeCall(primop, resultVars, cps.MakeReferenceNode(diff), cps.MakeLiteral(int64(0), intType)))
+	calls.AppendCall(cps.MakeCall(cps.LookupPrimop("memoryCompare"),
+		[]*cps.VariableT{diff}, args...))
+	calls.AppendCall(cps.MakeCall(primop, resultVars, cps.MakeReferenceNode(diff),
+		cps.MakeLiteral(int64(0), intType)))
 }
 
 // Whether the Go type 'typ' is an array or a struct.
@@ -628,21 +745,34 @@ func (primop *memoryComparePrimopT) Name() string { return "memoryCompare" }
 func (primop *memoryComparePrimopT) SideEffects(call *cps.CallNodeT) cps.EffectsT {
 	return cps.ReadsState
 }
-func (primop *memoryComparePrimopT) Simplify(call *cps.CallNodeT) { simplify.DefaultSimplify(call) }
+func (primop *memoryComparePrimopT) Simplify(call *cps.CallNodeT) {
+	simplify.DefaultSimplify(call)
+}
 func (primop *memoryComparePrimopT) InputKept(call *cps.CallNodeT, i int) bool {
 	return false
 }
 
-func (primop *memoryComparePrimopT) AddEscapeEdges(graph *backend.EscapeGraphT, call *cps.CallNodeT) {
+func (primop *memoryComparePrimopT) AddEscapeEdges(
+	graph *backend.EscapeGraphT,
+	call *cps.CallNodeT,
+) {
 	graph.ContentsEscape(call)
 }
-func (primop *memoryComparePrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
-	return uses(argSpec(0, cps.EarlyRegUse), argSpec(1, cps.EarlyRegUse)), uses(argSpec(0, cps.LateRegUse))
+func (primop *memoryComparePrimopT) RegisterUsage(
+	call *cps.CallNodeT,
+) (regUsesT, regUsesT) {
+	return uses(argSpec(0, cps.EarlyRegUse), argSpec(1, cps.EarlyRegUse)),
+		uses(argSpec(0, cps.LateRegUse))
 }
-func (primop *memoryComparePrimopT) ClobberedRegisters(call *cps.CallNodeT) []cps.RegisterT {
+func (primop *memoryComparePrimopT) ClobberedRegisters(
+	call *cps.CallNodeT,
+) []cps.RegisterT {
 	return compareRoutineClobbers()
 }
-func (primop *memoryComparePrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {
+func (primop *memoryComparePrimopT) generate(
+	insts *riscvInstsT,
+	call *cps.CallNodeT,
+) {
 	typ := nodeAggregateType(call.Inputs[0])
 	routine, piece := "compareBytes", 1
 	if alignment(typ) == 8 {
@@ -698,7 +828,8 @@ func (primop *compPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {
 		if primop.Name() == "==" {
 			insts.iFormat(1, out, 0x3, out, 0x13) // sltiu out, out, 1: out == 0
 		} else {
-			insts.rFormat(0, out, r0, 0x3, out, 0x33) // sltu out, zero, out: out != 0
+			// sltu out, zero, out: out != 0
+			insts.rFormat(0, out, r0, 0x3, out, 0x33)
 		}
 	default:
 		panicf("unknown comparison %s", primop.Name())
@@ -707,15 +838,22 @@ func (primop *compPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {
 
 type ifLtPrimopT struct{}
 
-func (primop *ifLtPrimopT) Name() string                 { return "if<" }
-func (primop *ifLtPrimopT) Simplify(call *cps.CallNodeT) { simplify.SimplifyCond(call, token.LSS) }
+func (primop *ifLtPrimopT) Name() string { return "if<" }
+func (primop *ifLtPrimopT) Simplify(call *cps.CallNodeT) {
+	simplify.SimplifyCond(call, token.LSS)
+}
 
-func (primop *ifLtPrimopT) SimplifyInContext(call *cps.CallNodeT, context *simplify.ContextT) {
+func (primop *ifLtPrimopT) SimplifyInContext(
+	call *cps.CallNodeT,
+	context *simplify.ContextT,
+) {
 	simplify.SimplifyCondInContext(call, token.LSS, context)
 }
 
 // The inputs, which may be strings, are only read.
-func (primop *ifLtPrimopT) InputKept(call *cps.CallNodeT, i int) bool { return false }
+func (primop *ifLtPrimopT) InputKept(call *cps.CallNodeT, i int) bool {
+	return false
+}
 
 // generateJump chooses blt or bltu from the type of the inputs.
 func (primop *ifLtPrimopT) Comparison(call *cps.CallNodeT) token.Token {
@@ -725,7 +863,10 @@ func (primop *ifLtPrimopT) Comparison(call *cps.CallNodeT) token.Token {
 	return token.LSS
 }
 
-func (primop *ifLtPrimopT) AddEscapeEdges(graph *backend.EscapeGraphT, call *cps.CallNodeT) {
+func (primop *ifLtPrimopT) AddEscapeEdges(
+	graph *backend.EscapeGraphT,
+	call *cps.CallNodeT,
+) {
 	graph.ContentsEscape(call)
 }
 
@@ -761,25 +902,35 @@ func (ifLtPrimopT) generateJump(
 	jumpSize int,
 ) {
 	if isStringCompare(call) {
-		branch(insts, reg(10), r0, offset, offsets, jumpSize, 0x4, 0x5) // blt, bge: a0 < 0
+		// blt, bge: a0 < 0
+		branch(insts, reg(10), r0, offset, offsets, jumpSize, 0x4, 0x5)
 	} else if isSignedType(nodeType(call.Inputs[0])) {
-		branchGenerateJump(insts, call, offset, offsets, jumpSize, 0x4, 0x5) // blt, bge
+		// blt, bge
+		branchGenerateJump(insts, call, offset, offsets, jumpSize, 0x4, 0x5)
 	} else {
-		branchGenerateJump(insts, call, offset, offsets, jumpSize, 0x6, 0x7) // bltu, bgeu
+		// bltu, bgeu
+		branchGenerateJump(insts, call, offset, offsets, jumpSize, 0x6, 0x7)
 	}
 }
 
 type ifEqPrimopT struct{}
 
-func (primop *ifEqPrimopT) Name() string                 { return "if=" }
-func (primop *ifEqPrimopT) Simplify(call *cps.CallNodeT) { simplify.SimplifyCond(call, token.EQL) }
+func (primop *ifEqPrimopT) Name() string { return "if=" }
+func (primop *ifEqPrimopT) Simplify(call *cps.CallNodeT) {
+	simplify.SimplifyCond(call, token.EQL)
+}
 
-func (primop *ifEqPrimopT) SimplifyInContext(call *cps.CallNodeT, context *simplify.ContextT) {
+func (primop *ifEqPrimopT) SimplifyInContext(
+	call *cps.CallNodeT,
+	context *simplify.ContextT,
+) {
 	simplify.SimplifyCondInContext(call, token.EQL, context)
 }
 
 // The inputs, which may be pointers or strings, are only read.
-func (primop *ifEqPrimopT) InputKept(call *cps.CallNodeT, i int) bool { return false }
+func (primop *ifEqPrimopT) InputKept(call *cps.CallNodeT, i int) bool {
+	return false
+}
 
 func (primop *ifEqPrimopT) Comparison(call *cps.CallNodeT) token.Token {
 	if isStringCompare(call) {
@@ -788,7 +939,10 @@ func (primop *ifEqPrimopT) Comparison(call *cps.CallNodeT) token.Token {
 	return token.EQL
 }
 
-func (primop *ifEqPrimopT) AddEscapeEdges(graph *backend.EscapeGraphT, call *cps.CallNodeT) {
+func (primop *ifEqPrimopT) AddEscapeEdges(
+	graph *backend.EscapeGraphT,
+	call *cps.CallNodeT,
+) {
 	graph.ContentsEscape(call)
 }
 
@@ -824,7 +978,8 @@ func (ifEqPrimopT) generateJump(
 	jumpSize int,
 ) {
 	if isStringCompare(call) {
-		branch(insts, reg(10), r0, offset, offsets, jumpSize, 0x0, 0x1) // beq, bne: a0 == 0
+		// beq, bne: a0 == 0
+		branch(insts, reg(10), r0, offset, offsets, jumpSize, 0x0, 0x1)
 	} else {
 		branchGenerateJump(insts, call, offset, offsets, jumpSize, 0x0, 0x1)
 	}
@@ -975,10 +1130,24 @@ func branch(
 }
 
 // Primops that don't generate code and/or don't assign registers.
-func (primop *letPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT)          {}
-func (primop *letPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT)    { return nil, nil }
-func (primop *letrecPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT)       {}
-func (primop *letrecPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) { return nil, nil }
+func (primop *letPrimopT) generate(
+	insts *riscvInstsT,
+	call *cps.CallNodeT,
+) {
+}
+func (primop *letPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
+	return nil, nil
+}
+func (primop *letrecPrimopT) generate(
+	insts *riscvInstsT,
+	call *cps.CallNodeT,
+) {
+}
+func (primop *letrecPrimopT) RegisterUsage(
+	call *cps.CallNodeT,
+) (regUsesT, regUsesT) {
+	return nil, nil
+}
 
 // The nil at the start is for the variable bound to the jump target.
 func (primop *jumpPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
@@ -1008,7 +1177,11 @@ func lambdaOutRegSpecs(lambda *cps.CallNodeT) regUsesT {
 // The moves for the arguments are done by the code generator.
 func (primop *jumpPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {}
 
-func (primop *jumpPrimopT) jumpSize(call *cps.CallNodeT, offset int, offsets []int) int {
+func (primop *jumpPrimopT) jumpSize(
+	call *cps.CallNodeT,
+	offset int,
+	offsets []int,
+) int {
 	if offsets[0] == 0 {
 		return 0 // fall through
 	} else {
@@ -1134,7 +1307,9 @@ func immediateValue(node cps.NodeT) (int, bool) {
 		return 0, false
 	}
 	value, isConstant := literal.Value.(constant.Value)
-	if isConstant && (value.Kind() == constant.Int || value.Kind() == constant.Bool) {
+	if isConstant &&
+		(value.Kind() == constant.Int || value.Kind() == constant.Bool) {
+
 		bits := integerValueBits(literal)
 		return bits, signedLen(bits) <= 12
 	} else {
@@ -1198,7 +1373,10 @@ func (insts *riscvInstsT) loadImmediate(value int, dest any) {
 	}
 }
 
-func (insts *riscvInstsT) moveLocation(from regs.RegLocationT, to regs.RegLocationT) {
+func (insts *riscvInstsT) moveLocation(
+	from regs.RegLocationT,
+	to regs.RegLocationT,
+) {
 	if from.Register != nil && from.Register.Class() == vectorRegisters ||
 		to.Register != nil && to.Register.Class() == vectorRegisters {
 		panicf("moving or spilling a vector is not supported yet")
@@ -1224,7 +1402,9 @@ type loadRegPrimopT struct{}
 
 func (primop *loadRegPrimopT) Name() string { return "loadReg" }
 
-func (primop *loadRegPrimopT) RegisterUsage(call *cps.CallNodeT) ([]*cps.RegUseSpecT, []*cps.RegUseSpecT) {
+func (primop *loadRegPrimopT) RegisterUsage(
+	call *cps.CallNodeT,
+) ([]*cps.RegUseSpecT, []*cps.RegUseSpecT) {
 	return nil, uses(intOut)
 }
 
@@ -1238,15 +1418,23 @@ func (primop *loadRegPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) 
 
 type syscallPrimopT struct{}
 
-func (primop *syscallPrimopT) Name() string                                 { return "syscall" }
-func (primop *syscallPrimopT) SideEffects(call *cps.CallNodeT) cps.EffectsT { return cps.WritesState }
+func (primop *syscallPrimopT) Name() string {
+	return "syscall"
+}
+func (primop *syscallPrimopT) SideEffects(call *cps.CallNodeT) cps.EffectsT {
+	return cps.WritesState
+}
 
 // The value is passed in a0 and the call number in a7.
-func (primop *syscallPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
+func (primop *syscallPrimopT) RegisterUsage(
+	call *cps.CallNodeT,
+) (regUsesT, regUsesT) {
 	return uses(nil, nil, argSpec(0, cps.EarlyRegUse)), nil
 }
 
-func (primop *syscallPrimopT) ClobberedRegisters(call *cps.CallNodeT) []cps.RegisterT {
+func (primop *syscallPrimopT) ClobberedRegisters(
+	call *cps.CallNodeT,
+) []cps.RegisterT {
 	return systemCallClobbers(rArg0, rArg7)
 }
 
@@ -1288,7 +1476,8 @@ func simplifyNot(call *cps.CallNodeT) {
 		literal := arg.(*cps.LiteralNodeT)
 		value := literal.Constant()
 		if value.Kind() != constant.Bool {
-			panic(fmt.Sprintf("notPrimop has non-boolean argument '%s'", value.ExactString()))
+			panic(fmt.Sprintf("notPrimop has non-boolean argument '%s'",
+				value.ExactString()))
 		}
 		literal.Value = constant.MakeBool(!constant.BoolVal(value))
 		call.Primop = cps.LookupPrimop("let")
@@ -1324,8 +1513,12 @@ func init() {
 
 type printPrimopT struct{}
 
-func (primop *printPrimopT) Name() string                                 { return "print" }
-func (primop *printPrimopT) SideEffects(call *cps.CallNodeT) cps.EffectsT { return cps.WritesState }
+func (primop *printPrimopT) Name() string {
+	return "print"
+}
+func (primop *printPrimopT) SideEffects(call *cps.CallNodeT) cps.EffectsT {
+	return cps.WritesState
+}
 
 // The value is passed in a0.  Only the first part of a value with
 // several is printed, which for a slice or a string is its data
@@ -1351,8 +1544,12 @@ func (primop *printPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {
 // it, so it is not used, and there is no recover.
 type panicPrimopT struct{}
 
-func (primop *panicPrimopT) Name() string                                 { return "panic" }
-func (primop *panicPrimopT) SideEffects(call *cps.CallNodeT) cps.EffectsT { return cps.MayTrap }
+func (primop *panicPrimopT) Name() string {
+	return "panic"
+}
+func (primop *panicPrimopT) SideEffects(call *cps.CallNodeT) cps.EffectsT {
+	return cps.MayTrap
+}
 func (primop *panicPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
 	// The argument is not needed in a register.
 	return make(regUsesT, len(call.Inputs)), nil

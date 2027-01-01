@@ -94,8 +94,10 @@ func DepthwiseConvPerChannel(
 							for filterX := 0; filterX < filterWidth; filterX++ {
 								inX := inXOrigin + dilationWidthFactor*filterX
 								inY := inYOrigin + dilationHeightFactor*filterY
-								// Zero padding, by leaving out the points outside the image.
-								isPointInsideImage := 0 <= inX && inX < inputWidth && 0 <= inY && inY < inputHeight
+								// Zero padding, by leaving out the points
+								// outside the image.
+								isPointInsideImage := 0 <= inX && inX < inputWidth &&
+									0 <= inY && inY < inputHeight
 								if isPointInsideImage {
 									inputVal := int32(input[Offset(inputShape, batch, inY, inX, inChannel)])
 									filterVal := int32(filter[Offset(filterShape, 0, filterY, filterX, outputChannel)])
@@ -106,7 +108,9 @@ func DepthwiseConvPerChannel(
 						if bias != nil {
 							acc += bias[outputChannel]
 						}
-						acc = MultiplyByQuantizedMultiplier(acc, outputMultiplier[outputChannel], int(outputShift[outputChannel]))
+						acc = MultiplyByQuantizedMultiplier(acc,
+							outputMultiplier[outputChannel],
+							int(outputShift[outputChannel]))
 						acc += outputOffset
 						acc = max(acc, outputActivationMin)
 						acc = min(acc, outputActivationMax)

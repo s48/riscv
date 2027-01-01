@@ -129,7 +129,8 @@ func ecPointDouble(p affinePointT, P, aMont IntT, pCtx *MontCtx) affinePointT {
 	threeXX := ModAdd(ModAdd(xx, xx, P), xx, P)
 	num := ModAdd(threeXX, aMont, P)
 	den := ModAdd(p.y, p.y, P)
-	denInv, _ := ModInverse(pCtx.FromMont(den), P) // can't fail: p.y != 0, so den != 0 mod the prime P
+	// can't fail: p.y != 0, so den != 0 mod the prime P
+	denInv, _ := ModInverse(pCtx.FromMont(den), P)
 	lambda := pCtx.MulMod(num, pCtx.ToMont(denInv))
 
 	x3 := ModSub(pCtx.MulMod(lambda, lambda), ModAdd(p.x, p.x, P), P)
@@ -155,7 +156,8 @@ func ecPointAdd(p1, p2 affinePointT, P, aMont IntT, pCtx *MontCtx) affinePointT 
 
 	num := ModSub(p2.y, p1.y, P)
 	den := ModSub(p2.x, p1.x, P)
-	denInv, _ := ModInverse(pCtx.FromMont(den), P) // can't fail: p1.x != p2.x, so den != 0 mod P
+	// can't fail: p1.x != p2.x, so den != 0 mod P
+	denInv, _ := ModInverse(pCtx.FromMont(den), P)
 	lambda := pCtx.MulMod(num, pCtx.ToMont(denInv))
 
 	x3 := ModSub(ModSub(pCtx.MulMod(lambda, lambda), p1.x, P), p2.x, P)
@@ -166,7 +168,12 @@ func ecPointAdd(p1, p2 affinePointT, P, aMont IntT, pCtx *MontCtx) affinePointT 
 
 // scalarMult is plain double-and-add. k, p and the result are in
 // ordinary form.
-func ecScalarMult(k IntT, p affinePointT, P, aMont IntT, pCtx *MontCtx) affinePointT {
+func ecScalarMult(
+	k IntT,
+	p affinePointT,
+	P, aMont IntT,
+	pCtx *MontCtx,
+) affinePointT {
 	result := affinePointT{inf: true}
 	addend := affinePointT{x: pCtx.ToMont(p.x), y: pCtx.ToMont(p.y)}
 	for i := 0; i < k.Bits(); i++ {
@@ -175,7 +182,8 @@ func ecScalarMult(k IntT, p affinePointT, P, aMont IntT, pCtx *MontCtx) affinePo
 		}
 		addend = ecPointDouble(addend, P, aMont, pCtx)
 	}
-	return affinePointT{x: pCtx.FromMont(result.x), y: pCtx.FromMont(result.y), inf: result.inf}
+	return affinePointT{x: pCtx.FromMont(result.x), y: pCtx.FromMont(result.y),
+		inf: result.inf}
 }
 
 func trimLeadingZeros(b []byte) []byte {
@@ -220,7 +228,8 @@ func EcdsaVerify(curve CurveT, point_, r, s, hash []byte) bool {
 	lhs := pCtx.MulMod(qyMont, qyMont)
 	qx2 := pCtx.MulMod(qxMont, qxMont)
 	qx3 := pCtx.MulMod(qx2, qxMont)
-	threeX := ModAdd(ModAdd(qxMont, qxMont, P), qxMont, P) // 3*qx via addition, as in pointDouble
+	// 3*qx via addition, as in pointDouble
+	threeX := ModAdd(ModAdd(qxMont, qxMont, P), qxMont, P)
 	rhs := ModAdd(ModSub(qx3, threeX, P), cv.bMont, P)
 	if lhs.Cmp(rhs) != 0 {
 		return false

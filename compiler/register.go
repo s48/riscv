@@ -59,7 +59,8 @@ var allocatedRegisters = []int{
 // s0-s11, which are preserved by procedure calls.
 func isCalleeSaved(register cps.RegisterT) bool {
 	i := register.Number()
-	return register.Class() == intRegisters && (i == 8 || i == 9 || (18 <= i && i <= 27))
+	return register.Class() == intRegisters &&
+		(i == 8 || i == 9 || (18 <= i && i <= 27))
 }
 
 // Registers whose values are changed by procedure calls: ra, t0-t6, a0-a7,
@@ -132,8 +133,10 @@ func init() {
 	r0 = reg(0)
 	rReturn = reg(1)
 	rTemp = reg(5)
-	contIn = &cps.RegUseSpecT{PhaseOffset: cps.EarlyRegUse, Class: intRegisters, Fixed: rReturn}
-	contOut = &cps.RegUseSpecT{PhaseOffset: cps.LateRegUse, Class: intRegisters, Fixed: rReturn}
+	contIn = &cps.RegUseSpecT{PhaseOffset: cps.EarlyRegUse, Class: intRegisters,
+		Fixed: rReturn}
+	contOut = &cps.RegUseSpecT{PhaseOffset: cps.LateRegUse, Class: intRegisters,
+		Fixed: rReturn}
 	rStack = reg(2)
 	rGlobal = reg(3)
 	rThread = reg(ThreadRegister)
@@ -154,7 +157,8 @@ func argSpec(i int, phase int) *cps.RegUseSpecT {
 	if numArgRegs <= i {
 		panic("too many arguments or return values, only 8 are supported")
 	}
-	return &cps.RegUseSpecT{PhaseOffset: phase, Class: intRegisters, Fixed: reg(10 + i)}
+	return &cps.RegUseSpecT{PhaseOffset: phase, Class: intRegisters,
+		Fixed: reg(10 + i)}
 }
 
 // These are set in init().

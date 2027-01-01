@@ -166,7 +166,8 @@ func readProgramProfile(filename string) map[string]*moduleProfileT {
 			counts.nextCount[1-taken] = branch.Executed - branch.Taken
 			module.branches[number(fields[1])] = counts
 		default:
-			panicf("bad line in the profile map of %s: '%s'", filename, scanner.Text())
+			panicf("bad line in the profile map of %s: '%s'", filename,
+				scanner.Text())
 		}
 	}
 	return result
@@ -182,7 +183,8 @@ func (module *moduleT) profileProcs(procs []*cps.CallNodeT) cps.BlockCountsT {
 	for _, proc := range procs {
 		blocks := cps.FindBasicBlocks(proc, cps.MakeBlock)
 		checksum := blocksChecksum(blocks)
-		module.procChecksums = append(module.procChecksums, procChecksumT{proc.Id, checksum})
+		module.procChecksums = append(module.procChecksums,
+			procChecksumT{proc.Id, checksum})
 		if moduleProfile != nil {
 			expected, found := moduleProfile.checksums[proc.Id]
 			if found && expected == checksum {
@@ -202,7 +204,8 @@ func (module *moduleT) profileProcs(procs []*cps.CallNodeT) cps.BlockCountsT {
 func blocksChecksum(blocks []*cps.BlockT) uint64 {
 	hash := fnv.New64a()
 	for _, block := range blocks {
-		fmt.Fprintf(hash, "%d %d %s", block.Start.Id, block.End.Id, block.End.Primop.Name())
+		fmt.Fprintf(hash, "%d %d %s", block.Start.Id, block.End.Id,
+			block.End.Primop.Name())
 		for _, next := range block.Next {
 			fmt.Fprintf(hash, " %d", next.Start.Id)
 		}
@@ -219,7 +222,11 @@ func blocksChecksum(blocks []*cps.BlockT) uint64 {
 // entry is executed as many times as the procedure is called.  Every
 // other block is entered by jumps, and is executed as many times as the
 // blocks that jump to it.
-func findCounts(blocks []*cps.BlockT, moduleProfile *moduleProfileT, result cps.BlockCountsT) {
+func findCounts(
+	blocks []*cps.BlockT,
+	moduleProfile *moduleProfileT,
+	result cps.BlockCountsT,
+) {
 	// The counts from the branches.
 	measured := map[*cps.BlockT]uint64{}
 	for _, block := range blocks {
@@ -288,7 +295,11 @@ func findCounts(blocks []*cps.BlockT, moduleProfile *moduleProfileT, result cps.
 
 // Prints the count of each of 'blocks', the blocks of 'proc', from
 // 'counts', or '?' for one that has none.
-func printCounts(proc *cps.CallNodeT, blocks []*cps.BlockT, counts cps.BlockCountsT) {
+func printCounts(
+	proc *cps.CallNodeT,
+	blocks []*cps.BlockT,
+	counts cps.BlockCountsT,
+) {
 	fmt.Printf("%s_%d block counts:\n", proc.Name, proc.Id)
 	for _, block := range blocks {
 		start := block.Start
@@ -332,7 +343,8 @@ func (object *objectBuilderT) addProfileMap(modules []*moduleObjectT) {
 			proc, found := procs[forwarder.method]
 			if found {
 				offset := object.textOffsets[module] + forwarder.offset*4
-				forwarderEntries[proc.module] = append(forwarderEntries[proc.module], procEntryT{proc.id, offset})
+				forwarderEntries[proc.module] = append(forwarderEntries[proc.module],
+					procEntryT{proc.id, offset})
 			}
 		}
 	}
@@ -353,7 +365,8 @@ func (object *objectBuilderT) addProfileMap(modules []*moduleObjectT) {
 			fmt.Fprintf(&text, "entry %d %d\n", entry.id, entry.offset)
 		}
 		for _, place := range module.branchPlaces {
-			fmt.Fprintf(&text, "branch %d %d %d\n", place.id, base+place.branch*4, place.takenNext)
+			fmt.Fprintf(&text, "branch %d %d %d\n", place.id, base+place.branch*4,
+				place.takenNext)
 		}
 	}
 	object.contents.AddSection(&emulator.ObjectSectionT{

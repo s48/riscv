@@ -93,8 +93,10 @@ func ConvPerChannel(
 						inY := inYOrigin + dilationHeightFactor*filterY
 						for filterX := 0; filterX < filterWidth; filterX++ {
 							inX := inXOrigin + dilationWidthFactor*filterX
-							// Zero padding, by leaving out the points outside the image.
-							isPointInsideImage := 0 <= inX && inX < inputWidth && 0 <= inY && inY < inputHeight
+							// Zero padding, by leaving out the points outside
+							// the image.
+							isPointInsideImage := 0 <= inX && inX < inputWidth &&
+								0 <= inY && inY < inputHeight
 							if !isPointInsideImage {
 								continue
 							}
@@ -108,7 +110,8 @@ func ConvPerChannel(
 					if bias != nil {
 						acc += bias[outChannel]
 					}
-					acc = MultiplyByQuantizedMultiplier(acc, outputMultiplier[outChannel], int(outputShift[outChannel]))
+					acc = MultiplyByQuantizedMultiplier(acc,
+						outputMultiplier[outChannel], int(outputShift[outChannel]))
 					acc += outputOffset
 					acc = max(acc, outputActivationMin)
 					acc = min(acc, outputActivationMax)

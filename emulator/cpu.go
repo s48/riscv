@@ -401,7 +401,8 @@ func (cpu *CpuT) executeArithmetic64(inst uint32) {
 		if funct7 == 0x00 {
 			result = uint64(signExtend((rs1&0xFFFFFFFF)>>(rs2&0x1F), 32))
 		} else if funct7 == 0x20 {
-			result = uint64(signExtend(uint64(int32(rs1&0xFFFFFFFF)>>(rs2&0x1F)), 32))
+			result = uint64(signExtend(uint64(int32(rs1&0xFFFFFFFF)>>(rs2&0x1F)),
+				32))
 		} else {
 			panic("oops")
 		}

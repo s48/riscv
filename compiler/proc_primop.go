@@ -23,7 +23,9 @@ func init() {
 type codePointerPrimopT struct{}
 
 func (primop *codePointerPrimopT) Name() string { return "codePointer" }
-func (primop *codePointerPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
+func (primop *codePointerPrimopT) RegisterUsage(
+	call *cps.CallNodeT,
+) (regUsesT, regUsesT) {
 	return nil, uses(intOut) // the procedure is not in a register
 }
 func (primop *codePointerPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {
@@ -42,25 +44,36 @@ func (primop *codePointerPrimopT) generate(insts *riscvInstsT, call *cps.CallNod
 // in a4, which the routine does not change.
 type methodValuePrimopT struct{}
 
-func (primop *methodValuePrimopT) Name() string                                 { return "methodValue" }
-func (primop *methodValuePrimopT) SideEffects(call *cps.CallNodeT) cps.EffectsT { return cps.Allocates }
-func (primop *methodValuePrimopT) Simplify(call *cps.CallNodeT)                 { simplify.SimplifyMethodValue(call) }
+func (primop *methodValuePrimopT) Name() string {
+	return "methodValue"
+}
+func (primop *methodValuePrimopT) SideEffects(call *cps.CallNodeT) cps.EffectsT {
+	return cps.Allocates
+}
+func (primop *methodValuePrimopT) Simplify(call *cps.CallNodeT) {
+	simplify.SimplifyMethodValue(call)
+}
 
 const methodValueSize = 16
 
-func (primop *methodValuePrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
+func (primop *methodValuePrimopT) RegisterUsage(
+	call *cps.CallNodeT,
+) (regUsesT, regUsesT) {
 	// The method is not in a register.
 	return uses(nil, argSpec(4, cps.EarlyRegUse)), uses(argSpec(0, cps.LateRegUse))
 }
 
 // The register allocator requires a fixed input's register to be
 // clobbered, so a4 is listed too.
-func (primop *methodValuePrimopT) ClobberedRegisters(call *cps.CallNodeT) []cps.RegisterT {
+func (primop *methodValuePrimopT) ClobberedRegisters(
+	call *cps.CallNodeT,
+) []cps.RegisterT {
 	return append(allocateObjectClobbers(methodValueSize), reg(14))
 }
 func (primop *methodValuePrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {
 	closure := rArg0
-	insts.allocateObject(methodValueSize, methodValueDescriptor(nodeType(call.Inputs[1])))
+	insts.allocateObject(methodValueSize,
+		methodValueDescriptor(nodeType(call.Inputs[1])))
 	insts.loadCodeAddress(knownProc(call), -methodEntrySize*4, rTemp)
 	insts.store(rTemp, closure, 0)
 	insts.store(reg(14), closure, 8)
@@ -81,10 +94,15 @@ const methodEntrySize = 1 // the instructions in methodEntry()
 type packageAddressPrimopT struct{}
 
 func (primop *packageAddressPrimopT) Name() string { return "packageAddress" }
-func (primop *packageAddressPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
+func (primop *packageAddressPrimopT) RegisterUsage(
+	call *cps.CallNodeT,
+) (regUsesT, regUsesT) {
 	return nil, uses(intOut) // the variable is not in a register
 }
-func (primop *packageAddressPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {
+func (primop *packageAddressPrimopT) generate(
+	insts *riscvInstsT,
+	call *cps.CallNodeT,
+) {
 	vart := call.Inputs[0].(*cps.ReferenceNodeT).Variable
 	insts.loadVariableAddress(vart, call.Outputs[0])
 }

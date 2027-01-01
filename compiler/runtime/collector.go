@@ -74,9 +74,12 @@ func Collect() {
 	fromBitmapWord = bitmapWord(fromBase)
 
 	rootsEnd := primitives.Load(thread + ThreadRootsEnd)
-	for entry := primitives.Load(thread + ThreadRootsStart); entry < rootsEnd; entry += 16 {
+	for entry := primitives.Load(thread +
+		ThreadRootsStart); entry < rootsEnd; entry += 16 {
+
 		descriptor := primitives.Load(entry + 8)
-		forwardPointers(primitives.Load(entry), descriptor, primitives.Load(descriptor+descriptorCount))
+		forwardPointers(primitives.Load(entry), descriptor,
+			primitives.Load(descriptor+descriptorCount))
 	}
 	// The copies are scanned in order, which copies what they refer to
 	// after them, until the scan catches up.

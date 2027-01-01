@@ -37,7 +37,8 @@ func writePatternUses(packagePath string, entryPointName string) {
 	for i := range ruleCount {
 		line[2+i] = strconv.Itoa(uses[i])
 	}
-	file, err := os.OpenFile(*patternUsesFile, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
+	file, err := os.OpenFile(*patternUsesFile,
+		os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
 	if err == nil {
 		writer := csv.NewWriter(file)
 		writer.Write(line)

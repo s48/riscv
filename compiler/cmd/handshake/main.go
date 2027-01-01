@@ -151,7 +151,8 @@ func run(role string) error {
 	cpu.Run()
 	deviceConn.Close()
 	peerErr := <-peerDone
-	fmt.Printf("device as %s: %s in the emulator\n", role, time.Since(start).Round(time.Second))
+	fmt.Printf("device as %s: %s in the emulator\n", role,
+		time.Since(start).Round(time.Second))
 	if profiler != nil {
 		profiler.report(cpu, role)
 	}
@@ -160,7 +161,8 @@ func run(role string) error {
 		return fmt.Errorf("the device trapped at %X (the peer: %v)", cpu.Pc, peerErr)
 	}
 	if cpu.ExitStatus != 0 {
-		return fmt.Errorf("the device failed at step %d (the peer: %v)", cpu.ExitStatus, peerErr)
+		return fmt.Errorf("the device failed at step %d (the peer: %v)",
+			cpu.ExitStatus, peerErr)
 	}
 	return peerErr
 }
@@ -169,7 +171,9 @@ func run(role string) error {
 // returns the CPU with it loaded and the name of the linked program,
 // which is written only if -executable or -allocprofile asks for it.
 // The compiler's progress messages, which go to stdout, are discarded.
-func compileDevice(role string) (cpu *emulator.CpuT, executableName string, err error) {
+func compileDevice(
+	role string,
+) (cpu *emulator.CpuT, executableName string, err error) {
 	_, file, _, _ := goruntime.Caller(0)
 	if *executable != "" {
 		executableName = *executable + "-" + role
@@ -194,7 +198,8 @@ func compileDevice(role string) (cpu *emulator.CpuT, executableName string, err 
 			err = fmt.Errorf("compiling the device: %v", failure)
 		}
 	}()
-	cpu, _, _ = compiler.CompileModule(filepath.Join(filepath.Dir(file), "device"), role, executableName)
+	cpu, _, _ = compiler.CompileModule(filepath.Join(filepath.Dir(file), "device"),
+		role, executableName)
 	return cpu, executableName, nil
 }
 
@@ -261,7 +266,8 @@ func makeCertificates() (*certificatesT, error) {
 		BasicConstraintsValid: true,
 		KeyUsage:              x509.KeyUsageCertSign | x509.KeyUsageDigitalSignature,
 	}
-	certs.rootDER, err = x509.CreateCertificate(rand.Reader, rootTemplate, rootTemplate, rootPublic, rootPrivate)
+	certs.rootDER, err = x509.CreateCertificate(rand.Reader, rootTemplate,
+		rootTemplate, rootPublic, rootPrivate)
 	if err != nil {
 		return nil, err
 	}
@@ -280,9 +286,11 @@ func makeCertificates() (*certificatesT, error) {
 			NotAfter:              now.Add(24 * time.Hour),
 			BasicConstraintsValid: true,
 			KeyUsage:              x509.KeyUsageDigitalSignature,
-			ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth, x509.ExtKeyUsageClientAuth},
+			ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth,
+				x509.ExtKeyUsageClientAuth},
 		}
-		return x509.CreateCertificate(rand.Reader, template, root, public, rootPrivate)
+		return x509.CreateCertificate(rand.Reader, template, root, public,
+			rootPrivate)
 	}
 
 	certs.deviceSeed = make([]byte, ed25519.SeedSize)
@@ -291,7 +299,8 @@ func makeCertificates() (*certificatesT, error) {
 		return nil, err
 	}
 	devicePrivate := ed25519.NewKeyFromSeed(certs.deviceSeed)
-	certs.deviceDER, err = leaf(2, deviceName, devicePrivate.Public().(ed25519.PublicKey))
+	certs.deviceDER, err = leaf(2, deviceName,
+		devicePrivate.Public().(ed25519.PublicKey))
 	if err != nil {
 		return nil, err
 	}
@@ -304,6 +313,7 @@ func makeCertificates() (*certificatesT, error) {
 	if err != nil {
 		return nil, err
 	}
-	certs.peer = tls.Certificate{Certificate: [][]byte{peerDER}, PrivateKey: peerPrivate}
+	certs.peer = tls.Certificate{Certificate: [][]byte{peerDER},
+		PrivateKey: peerPrivate}
 	return certs, nil
 }

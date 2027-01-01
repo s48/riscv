@@ -124,7 +124,9 @@ func (generator *codeGeneratorT) setProc(proc *cps.CallNodeT, outgoing int) {
 	objectsStart := frame.slotOffset(frame.savedSlot + len(frame.saved))
 	objectsSize := 0
 	frame.objects, objectsSize = frameObjects(proc, objectsStart)
-	if 0 < frame.outgoing || 0 < allocation.NumSlots || 0 < len(frame.saved) || 0 < objectsSize {
+	if 0 < frame.outgoing || 0 < allocation.NumSlots || 0 < len(frame.saved) ||
+		0 < objectsSize {
+
 		// keep the stack aligned
 		frame.size = (objectsStart + objectsSize + 15) &^ 15
 	}
@@ -194,7 +196,8 @@ func (generator *codeGeneratorT) GenerateJump(
 	jumpSize int,
 ) []instT {
 	insts := &riscvInstsT{}
-	call.Primop.(riscvJumpPrimopT).generateJump(insts, call, offset, offsets, jumpSize)
+	call.Primop.(riscvJumpPrimopT).generateJump(insts, call, offset, offsets,
+		jumpSize)
 	insts.setSource(call.Source())
 	return insts.instructions
 }
@@ -215,7 +218,13 @@ func (insts *riscvInstsT) rFormat(
 
 // imm7:7 rs2:5 rs1:5 funct3:3 imm5:5 op:7
 // imm7 11:5   imm5 4:0
-func (insts *riscvInstsT) sFormat(imm12s int, rs2 any, rs1 any, funct3 uint32, op uint32) {
+func (insts *riscvInstsT) sFormat(
+	imm12s int,
+	rs2 any,
+	rs1 any,
+	funct3 uint32,
+	op uint32,
+) {
 	if 12 < signedLen(imm12s) {
 		panic("sFormat imm12 out of range")
 	}
@@ -227,7 +236,13 @@ func (insts *riscvInstsT) sFormat(imm12s int, rs2 any, rs1 any, funct3 uint32, o
 }
 
 // imm:12 rs1:5 funct3:3 rd:5 op:7
-func (insts *riscvInstsT) iFormat(imm12s int, rs1 any, funct3 uint32, rd any, op uint32) {
+func (insts *riscvInstsT) iFormat(
+	imm12s int,
+	rs1 any,
+	funct3 uint32,
+	rd any,
+	op uint32,
+) {
 	if 12 < signedLen(imm12s) {
 		panic("iFormat imm12 out of range")
 	}
@@ -238,7 +253,13 @@ func (insts *riscvInstsT) iFormat(imm12s int, rs1 any, funct3 uint32, rd any, op
 
 // imm7:7 rs2:5 rs1:5 funct3:3 imm5:5 op:7
 // imm7[12|10:5]           imm5[4:1|11]
-func (insts *riscvInstsT) bFormat(imm13s int, rs2 any, rs1 any, funct3 uint32, op uint32) {
+func (insts *riscvInstsT) bFormat(
+	imm13s int,
+	rs2 any,
+	rs1 any,
+	funct3 uint32,
+	op uint32,
+) {
 	if 13 < signedLen(imm13s) {
 		panic("bFormat imm13 out of range")
 	}
@@ -321,7 +342,13 @@ func (insts *riscvInstsT) load(address any, offset int, dest any) {
 
 // Load 'numBytes' (1, 2, 4, or 8) from 'offset(address)', sign- or
 // zero-extending them.
-func (insts *riscvInstsT) loadSized(address any, offset int, dest any, numBytes int, signed bool) {
+func (insts *riscvInstsT) loadSized(
+	address any,
+	offset int,
+	dest any,
+	numBytes int,
+	signed bool,
+) {
 	funct3 := uint32(bits.TrailingZeros(uint(numBytes))) // lb lh lw ld
 	if !signed && numBytes < 8 {
 		funct3 |= 4 // lbu lhu lwu
@@ -330,7 +357,12 @@ func (insts *riscvInstsT) loadSized(address any, offset int, dest any, numBytes 
 }
 
 // Store the low 'numBytes' (1, 2, 4, or 8) of 'source' at 'offset(address)'.
-func (insts *riscvInstsT) storeSized(source any, address any, offset int, numBytes int) {
+func (insts *riscvInstsT) storeSized(
+	source any,
+	address any,
+	offset int,
+	numBytes int,
+) {
 	funct3 := uint32(bits.TrailingZeros(uint(numBytes))) // sb sh sw sd
 	insts.sFormat(offset, source, address, funct3, 0x23)
 }
@@ -396,7 +428,8 @@ func (insts *riscvInstsT) loadStringAddress(value string, dest any) {
 // point, which is just before the method's code.
 func (insts *riscvInstsT) loadCodeAddress(proc *codeTargetT, offset int, dest any) {
 	if proc.proc == nil {
-		insts.addressLoad(dest, &fixupT{kind: symbolAddress, symbol: proc.symbol, target: offset})
+		insts.addressLoad(dest,
+			&fixupT{kind: symbolAddress, symbol: proc.symbol, target: offset})
 	} else {
 		insts.addressLoad(dest, &fixupT{kind: codeAddress, target: offset}).proc = proc.proc
 	}

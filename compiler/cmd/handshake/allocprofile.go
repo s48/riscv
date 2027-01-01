@@ -81,17 +81,23 @@ func newProfiler(cpu *emulator.CpuT, file string) (*profilerT, error) {
 		}
 		kind, allocates := allocatingRoutines[name]
 		if allocates {
-			cpu.Hooks[symbol.Value] = func(cpu *emulator.CpuT) { profiler.enterRoutine(cpu, kind) }
+			cpu.Hooks[symbol.Value] = func(cpu *emulator.CpuT) {
+				profiler.enterRoutine(cpu, kind)
+			}
 		} else if name == "Collect" {
 			cpu.Hooks[symbol.Value] = profiler.enterCollector
 		}
 	}
-	sort.Slice(profiler.symbols, func(i, j int) bool { return profiler.symbols[i].Value < profiler.symbols[j].Value })
+	sort.Slice(profiler.symbols,
+		func(i, j int) bool {
+			return profiler.symbols[i].Value < profiler.symbols[j].Value
+		})
 	return profiler, nil
 }
 
 func heapPointer(cpu *emulator.CpuT) uint64 {
-	return cpu.ReadDoubleWord(cpu.Registers[compiler.ThreadRegister] + compiler.ThreadHeapPointer)
+	return cpu.ReadDoubleWord(cpu.Registers[compiler.ThreadRegister] +
+		compiler.ThreadHeapPointer)
 }
 
 // Charges the pending routine call with what it allocated, the growth
@@ -133,12 +139,15 @@ func (profiler *profilerT) endEvent() {
 // The name of the function containing 'address', without its package's
 // module path.
 func (profiler *profilerT) function(address uint64) string {
-	i := sort.Search(len(profiler.symbols), func(i int) bool { return address < profiler.symbols[i].Value })
+	i := sort.Search(len(profiler.symbols),
+		func(i int) bool { return address < profiler.symbols[i].Value })
 	if i == 0 {
 		return fmt.Sprintf("%X", address)
 	}
 	name := profiler.symbols[i-1].Name
-	for _, prefix := range []string{"github.com/s48/tls/", "github.com/s48/riscv/compiler/"} {
+	for _, prefix := range []string{"github.com/s48/tls/",
+		"github.com/s48/riscv/compiler/"} {
+
 		name = strings.TrimPrefix(name, prefix)
 	}
 	return name
@@ -159,9 +168,11 @@ func (profiler *profilerT) report(cpu *emulator.CpuT, role string) {
 	if 0 < len(profiler.event) {
 		profiler.endEvent()
 	}
-	fmt.Printf("\nAllocation profile, device as %s: %d events\n", role, profiler.events)
+	fmt.Printf("\nAllocation profile, device as %s: %d events\n", role,
+		profiler.events)
 	printAllocations("whole run", profiler.total)
-	printAllocations(fmt.Sprintf("largest event, number %d", profiler.largestNumber), profiler.largestEvent)
+	printAllocations(fmt.Sprintf("largest event, number %d", profiler.largestNumber),
+		profiler.largestEvent)
 }
 
 func printAllocations(title string, allocations allocationsT) {
@@ -200,6 +211,7 @@ func printLargest(amounts map[string]uint64, total uint64, count int) {
 		return strings.Compare(x, y)
 	})
 	for _, name := range names[:min(count, len(names))] {
-		fmt.Printf("      %9d  %5.1f%%  %s\n", amounts[name], 100*float64(amounts[name])/float64(max(total, 1)), name)
+		fmt.Printf("      %9d  %5.1f%%  %s\n", amounts[name],
+			100*float64(amounts[name])/float64(max(total, 1)), name)
 	}
 }

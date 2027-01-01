@@ -38,7 +38,8 @@ import (
 // The opcodes disassemble.go knows how to decode, other than those of the
 // vector instructions.  This mirrors the switch in cpu.go's execute and
 // Disassemble.
-var opcodes = []uint32{0x03, 0x0F, 0x13, 0x17, 0x1B, 0x23, 0x33, 0x37, 0x3B, 0x63, 0x67, 0x6F, 0x73}
+var opcodes = []uint32{0x03, 0x0F, 0x13, 0x17, 0x1B, 0x23, 0x33, 0x37, 0x3B, 0x63,
+	0x67, 0x6F, 0x73}
 
 // A handful of specific encodings, mostly to exercise pseudo-instructions
 // that only show up for one particular combination of fields.
@@ -91,7 +92,8 @@ func generateInstructions() []uint32 {
 			for _, funct7 := range []uint32{0x00, 0x01, 0x10, 0x20} {
 				for n := 0; n < 12; n++ {
 					imm := uint32(r.Intn(1 << 12))
-					inst := op | reg()<<7 | funct3<<12 | reg()<<15 | reg()<<20 | funct7<<25
+					inst := op | reg()<<7 | funct3<<12 | reg()<<15 | reg()<<20 |
+						funct7<<25
 					switch op {
 					case 0x17, 0x37, 0x6F: // U and J format: lui, auipc, jal
 						inst = op | reg()<<7 | uint32(r.Intn(1<<20))<<12
@@ -100,7 +102,8 @@ func generateInstructions() []uint32 {
 						if n%3 == 0 {
 							// Exercise the shift instructions' split
 							// immediate (funct7 high bits, shift count low).
-							inst = op | reg()<<7 | funct3<<12 | reg()<<15 | (funct7<<5|uint32(r.Intn(32)))<<20
+							inst = op | reg()<<7 | funct3<<12 | reg()<<15 |
+								(funct7<<5|uint32(r.Intn(32)))<<20
 						}
 					case 0x73: // system / CSR
 						inst = op | reg()<<7 | funct3<<12 | reg()<<15 | imm<<20
@@ -125,7 +128,8 @@ func generateInstructions() []uint32 {
 				for _, rd := range []uint32{0, 1, 31} {
 					for _, rs := range []uint32{0, 1, 31} {
 						for _, imm := range []uint32{0, 1, 0xFFF, 0x800} {
-							add(op | rd<<7 | funct3<<12 | rs<<15 | rs<<20 | funct7<<25)
+							add(op | rd<<7 | funct3<<12 | rs<<15 | rs<<20 |
+								funct7<<25)
 							add(op | rd<<7 | funct3<<12 | rs<<15 | imm<<20)
 						}
 					}
@@ -180,9 +184,11 @@ func generateVectorInstructions(r *rand.Rand) []uint32 {
 		for top := uint32(0); top < 1<<7; top++ {
 			for rs1 := uint32(0); rs1 < 32; rs1++ {
 				for _, rs2 := range []uint32{0, reg()} {
-					add(vectorArithmetic | reg()<<7 | form<<12 | rs1<<15 | rs2<<20 | top<<25)
+					add(vectorArithmetic | reg()<<7 | form<<12 | rs1<<15 | rs2<<20 |
+						top<<25)
 				}
-				add(vectorArithmetic | rs1<<7 | form<<12 | rs1<<15 | rs1<<20 | top<<25)
+				add(vectorArithmetic | rs1<<7 | form<<12 | rs1<<15 | rs1<<20 |
+					top<<25)
 			}
 		}
 	}
@@ -266,22 +272,29 @@ func main() {
 			}
 			if category == unimplementedVector {
 				unimplemented[real.mnemonic] = true
-			} else if isVectorInstruction(inst) && !strings.HasPrefix(mine.mnemonic, ".") {
+			} else if isVectorInstruction(inst) &&
+				!strings.HasPrefix(mine.mnemonic, ".") {
+
 				checkedVector[mine.mnemonic] = true
 			}
 			continue
 		}
 		if len(failures) < 40 {
 			failures = append(failures, fmt.Sprintf(
-				"  %08x: got %q, objdump says %q", inst, mine.mnemonic+" "+mine.operands, real.mnemonic+" "+real.operands))
+				"  %08x: got %q, objdump says %q", inst,
+				mine.mnemonic+" "+mine.operands, real.mnemonic+" "+real.operands))
 		} else if len(failures) == 40 {
 			failures = append(failures, "  ...")
 		}
 	}
 
-	for _, category := range []string{"fp CSR alias", "unnamed CSR", "unknown fence flags", unimplementedVector} {
+	for _, category := range []string{"fp CSR alias", "unnamed CSR",
+		"unknown fence flags", unimplementedVector} {
+
 		if n := exceptions[category]; n > 0 {
-			fmt.Printf("%d instructions differed only by the documented %s exception\n", n, category)
+			fmt.Printf(
+				"%d instructions differed only by the documented %s exception\n",
+				n, category)
 		}
 	}
 
@@ -307,13 +320,18 @@ const unimplementedVector = "unimplemented vector instruction"
 // exceptions (see the comment at the top of disassemble.go).  It
 // returns ok==true, with the exception's name (or "" if the two
 // outputs actually agree), when the difference is accepted.
-func classify(mine, real decodedT, ourMnemonics map[string]bool) (category string, ok bool) {
+func classify(
+	mine, real decodedT,
+	ourMnemonics map[string]bool,
+) (category string, ok bool) {
 	if mine.mnemonic == real.mnemonic && mine.operands == real.operands {
 		return "", true
 	}
 
 	// Both sides failed to decode it.
-	if strings.HasPrefix(mine.mnemonic, ".word") && strings.HasPrefix(real.mnemonic, ".insn") {
+	if strings.HasPrefix(mine.mnemonic, ".word") &&
+		strings.HasPrefix(real.mnemonic, ".insn") {
+
 		return "", true
 	}
 
@@ -354,7 +372,8 @@ func classify(mine, real decodedT, ourMnemonics map[string]bool) (category strin
 					// "zero" for the immediate forms (fsflagsi,
 					// fsrmi) but not the register ones (fsflags,
 					// fsrm).
-					rest := append(operands[:nameIndex:nameIndex], operands[nameIndex+1:]...)
+					rest := append(operands[:nameIndex:nameIndex],
+						operands[nameIndex+1:]...)
 					if nameIndex == 0 && strings.HasSuffix(mine.mnemonic, "i") {
 						rest = append([]string{"zero"}, rest...)
 					}
@@ -472,11 +491,14 @@ func objdumpDisassemble(tools toolchainT, insts []uint32) ([]decodedT, error) {
 		cmd := exec.Command(name, args...)
 		out, err := cmd.CombinedOutput()
 		if err != nil {
-			return fmt.Errorf("%s %s: %w\n%s", name, strings.Join(args, " "), err, out)
+			return fmt.Errorf("%s %s: %w\n%s", name, strings.Join(args, " "),
+				err, out)
 		}
 		return nil
 	}
-	if err := run(tools.as, "-march=rv64imv_zicsr_zifencei_zihintpause", "-o", objPath, asmPath); err != nil {
+	if err := run(tools.as, "-march=rv64imv_zicsr_zifencei_zihintpause", "-o",
+		objPath, asmPath); err != nil {
+
 		return nil, err
 	}
 

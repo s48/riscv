@@ -191,7 +191,9 @@ func simulatedWord(address uint64, operation string) *uint64 {
 	if address%8 == 0 {
 		for i := range simulatedMemory {
 			region := &simulatedMemory[i]
-			if region.Address <= address && address-region.Address < uint64(len(region.Words))*8 {
+			if region.Address <= address &&
+				address-region.Address < uint64(len(region.Words))*8 {
+
 				return &region.Words[(address-region.Address)/8]
 			}
 		}

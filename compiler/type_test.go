@@ -31,7 +31,13 @@ var (
 	testBool  = types.Typ[types.Bool]
 )
 
-func checkLayout(t *testing.T, native nativeTypeT, offsets []int, size int, align int) {
+func checkLayout(
+	t *testing.T,
+	native nativeTypeT,
+	offsets []int,
+	size int,
+	align int,
+) {
 	t.Helper()
 	record, isStruct := native.(*nativeStructT)
 	if !isStruct {
@@ -68,7 +74,8 @@ func TestStructLayout(t *testing.T) {
 				testField("z", types.NewArray(testInt16, 2))),
 			[]int{0, 8, 16}, 24, 8},
 		{"narrow",
-			testStruct(testField("a", testInt8), testField("b", testInt16), testField("c", testInt8)),
+			testStruct(testField("a", testInt8), testField("b", testInt16),
+				testField("c", testInt8)),
 			[]int{0, 2, 4}, 6, 2},
 		{"nested",
 			testStruct(testField("a", testInt8), testField("b", inner)),
@@ -76,7 +83,8 @@ func TestStructLayout(t *testing.T) {
 		{"slice and pointer",
 			testStruct(
 				testField("a", testBool),
-				testField("b", types.NewSlice(testInt8)), // its three parts, in place
+				// its three parts, in place
+				testField("b", types.NewSlice(testInt8)),
 				testField("c", types.NewPointer(testInt16)),
 				testField("d", testBool)),
 			[]int{0, 8, 32, 40}, 48, 8},
@@ -88,11 +96,14 @@ func TestStructLayout(t *testing.T) {
 			[]int{0, 8, 24}, 32, 8},
 		{"empty", testStruct(), []int{}, 0, 1},
 		{"empty last field",
-			testStruct(testField("x", types.Typ[types.Int64]), testField("z", testStruct())),
+			testStruct(testField("x", types.Typ[types.Int64]),
+				testField("z", testStruct())),
 			[]int{0, 8}, 16, 8},
-		{"only an empty field", testStruct(testField("z", testStruct())), []int{0}, 0, 1},
+		{"only an empty field", testStruct(testField("z", testStruct())),
+			[]int{0}, 0, 1},
 		{"empty field with alignment",
-			testStruct(testField("a", testInt8), testField("z", types.NewArray(types.Typ[types.Int64], 0))),
+			testStruct(testField("a", testInt8),
+				testField("z", types.NewArray(types.Typ[types.Int64], 0))),
 			[]int{0, 8}, 16, 8},
 		{"empty field not last",
 			testStruct(testField("z", testStruct()), testField("b", testInt)),
@@ -101,7 +112,8 @@ func TestStructLayout(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			resetTypeCache()
-			checkLayout(t, convertType(test.goType), test.offsets, test.size, test.align)
+			checkLayout(t, convertType(test.goType), test.offsets, test.size,
+				test.align)
 		})
 	}
 }
@@ -127,7 +139,8 @@ func TestMutuallyRecursiveStructs(t *testing.T) {
 		resetTypeCache()
 		a := testNamed("a")
 		b := testNamed("b")
-		a.SetUnderlying(testStruct(testField("p", types.NewPointer(b)), testField("c", testInt8)))
+		a.SetUnderlying(testStruct(testField("p", types.NewPointer(b)),
+			testField("c", testInt8)))
 		b.SetUnderlying(testStruct(testField("x", a), testField("y", testInt16)))
 		var nativeA, nativeB nativeTypeT
 		if bFirst {
@@ -152,12 +165,14 @@ func TestNamedTypes(t *testing.T) {
 	if convertType(myInt) != theInt8Type {
 		t.Errorf("myInt is %s, not int8", convertType(myInt))
 	}
-	alias := types.NewAlias(types.NewTypeName(token.NoPos, nil, "intAlias", nil), testInt)
+	alias := types.NewAlias(types.NewTypeName(token.NoPos, nil, "intAlias", nil),
+		testInt)
 	if convertType(alias) != theInt64Type {
 		t.Errorf("intAlias is %s, not int64", convertType(alias))
 	}
 	point := testNamed("point")
-	point.SetUnderlying(testStruct(testField("x", testInt8), testField("y", testInt32)))
+	point.SetUnderlying(testStruct(testField("x", testInt8),
+		testField("y", testInt32)))
 	points := convertType(types.NewArray(point, 3))
 	if points.sizeBytes() != 24 {
 		t.Errorf("[3]point has size %d, not 24", points.sizeBytes())
@@ -177,7 +192,9 @@ func TestTypeIdentity(t *testing.T) {
 	if convertType(makePair()) != convertType(makePair()) {
 		t.Errorf("identical anonymous structs are converted to different types")
 	}
-	if convertType(types.NewPointer(makePair())) != convertType(types.NewPointer(makePair())) {
+	if convertType(types.NewPointer(makePair())) != convertType(types.NewPointer(
+		makePair())) {
+
 		t.Errorf("identical pointer types are converted to different types")
 	}
 	other := testStruct(testField("a", testInt8), testField("c", testInt))

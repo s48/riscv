@@ -44,8 +44,9 @@ var VectorizeLoops = flag.Bool("vectorize", false,
 // What link needs of it is then put in a moduleObjectT, and the rest is
 // discarded.  The modules of a program are put in one relocatable
 // object, with their code in .text and their data in .data, which the
-// linker puts in an executable with the runtime (see object.go).  Instruction offsets are in instructions, and the
-// other offsets in bytes, from the start of their sections.
+// linker puts in an executable with the runtime (see object.go).
+// Instruction offsets are in instructions, and the other offsets in
+// bytes, from the start of their sections.
 type moduleT struct {
 	debug       util.SetT[string]
 	packagePath string
@@ -161,7 +162,9 @@ func CompileModule(
 	main := modules[len(modules)-1] // the main package, compiled last
 	// In order of import path, so that packages of the same import
 	// height are initialized in that order, as Go does.
-	slices.SortFunc(modules, func(x, y *moduleObjectT) int { return strings.Compare(x.packagePath, y.packagePath) })
+	slices.SortFunc(modules, func(x, y *moduleObjectT) int {
+		return strings.Compare(x.packagePath, y.packagePath)
+	})
 	forwarders := linkForwarders(modules)
 	if forwarders != nil {
 		modules = append(modules, forwarders)
@@ -192,7 +195,8 @@ func runtimeSourceDir() string {
 // (see AddSubstituteDirectory in the front end), so that code such as
 // the TLS code can use them unchanged and still be built by the Go
 // toolchain.
-var substitutePackages = []string{"bytes", "crypto/rand", "encoding/binary", "errors", "slices", "strconv"}
+var substitutePackages = []string{"bytes", "crypto/rand", "encoding/binary",
+	"errors", "slices", "strconv"}
 
 // Compiles the package in 'sourceDir' to code, which link puts in the
 // program's object.  If 'entryPointName' is not empty the package is a
@@ -220,7 +224,8 @@ func compilePackage(
 func makeFrontEnd() *front.FrontEndT {
 	frontEnd := front.MakeFrontEnd([]string{primitivesPackage}, nil, valueParts)
 	for _, importPath := range substitutePackages {
-		frontEnd.AddSubstituteDirectory(importPath, filepath.Join(runtimeSourceDir(), "std", importPath))
+		frontEnd.AddSubstituteDirectory(importPath,
+			filepath.Join(runtimeSourceDir(), "std", importPath))
 	}
 	return frontEnd
 }
@@ -246,7 +251,8 @@ func (module *moduleT) convert(sourceDir string, entryPointName string) {
 		frontEnd.SetEntryPoint(entryPointName)
 	}
 	var forwarders []*cps.VariableT
-	module.procs, forwarders = frontEnd.ConvertFuncs(module.debug.Contains("convert"))
+	module.procs, forwarders = frontEnd.ConvertFuncs(module.debug.Contains(
+		"convert"))
 	entryVar := frontEnd.EntryPoint()
 	// The runtime calls the initialization procedure, through .init_array.
 	initVar := frontEnd.InitProc()
@@ -276,7 +282,8 @@ func (module *moduleT) convert(sourceDir string, entryPointName string) {
 	keep := []*cps.VariableT{entryVar, initVar}
 	for _, forwarder := range forwarders {
 		if 0 < len(forwarder.Refs) {
-			keep = append(keep, forwarder.Flags[front.ForwarderFlag].(*front.ForwarderT).Method)
+			keep = append(keep,
+				forwarder.Flags[front.ForwarderFlag].(*front.ForwarderT).Method)
 		}
 	}
 	module.inlinePackageProcs(keep)
@@ -302,7 +309,9 @@ func (module *moduleT) convert(sourceDir string, entryPointName string) {
 				front.SimplifyTopLevel(proc.Val)
 			}
 		}
-		if *VectorizeLoops && loop.VectorizeLoops(proc.Val, theInt64Type, theUint64Type) {
+		if *VectorizeLoops &&
+			loop.VectorizeLoops(proc.Val, theInt64Type, theUint64Type) {
+
 			front.SimplifyTopLevel(proc.Val)
 			// The tests for whether the vectorized loops can be used are done
 			// just outside them.
@@ -362,7 +371,8 @@ func (module *moduleT) generateProcs() {
 		}
 		backend.MakeVarsForLiterals(procs)
 		counts := module.profileProcs(procs)
-		generator.allocation = regs.AllocateRegisters(procs, counts, intRegisters, vectorRegisters)
+		generator.allocation = regs.AllocateRegisters(procs, counts, intRegisters,
+			vectorRegisters)
 		if debug.Contains("register") {
 			fmt.Printf("%s after register allocation ================", vart.Name)
 			cps.PpCps(val)
@@ -373,7 +383,8 @@ func (module *moduleT) generateProcs() {
 				module.instCount += methodEntrySize
 			}
 			module.procOffsets[proc] = module.instCount
-			module.procEntries = append(module.procEntries, procEntryT{proc.Id, module.instCount})
+			module.procEntries = append(module.procEntries,
+				procEntryT{proc.Id, module.instCount})
 			if proc == val && front.IsMethod(vart) {
 				module.procEntries = append(module.procEntries,
 					procEntryT{proc.Id, module.instCount - methodEntrySize})
@@ -459,7 +470,9 @@ func (module *moduleT) inlinePackageProcs(keep []*cps.VariableT) {
 			if len(vart.Refs) == 1 {
 				ref := vart.Refs[0]
 				call := ref.Parent()
-				if call.IsProcCall() && ref.Index() == call.CalledArg() && cps.TopProc(call) != val {
+				if call.IsProcCall() && ref.Index() == call.CalledArg() &&
+					cps.TopProc(call) != val {
+
 					inlineCall(call, val)
 					continue
 				}
@@ -516,8 +529,11 @@ func (module *moduleT) inlineSmallProcs(
 				continue
 			}
 		}
-		inlineCalls(vart, func() *cps.CallNodeT { return cps.CopyNodeTree(val).(*cps.CallNodeT) })
-		if len(vart.Refs) == 0 && !slices.Contains(keep, vart) && !token.IsExported(vart.Name) {
+		inlineCalls(vart,
+			func() *cps.CallNodeT { return cps.CopyNodeTree(val).(*cps.CallNodeT) })
+		if len(vart.Refs) == 0 && !slices.Contains(keep, vart) &&
+			!token.IsExported(vart.Name) {
+
 			cps.Erase(val)
 			erased.Add(vart)
 		} else if canTemplate(proc) {
@@ -556,7 +572,8 @@ func (module *moduleT) bindImports(bindings front.BindingsT) {
 		vart.Flags[cps.ReadOnlyParamsFlag] = proc.readOnlyParams
 		if proc.template != nil {
 			binding.CopyProc = func() *cps.CallNodeT {
-				return cps.PrintTemplate(proc.template, module.packageVariable, module.fileSet)
+				return cps.PrintTemplate(proc.template, module.packageVariable,
+					module.fileSet)
 			}
 		}
 		if proc.specialTemplate != nil {
@@ -564,7 +581,8 @@ func (module *moduleT) bindImports(bindings front.BindingsT) {
 				inputs:   proc.specialInputs,
 				loopTime: proc.loopTime,
 				copyProc: func() *cps.CallNodeT {
-					return cps.PrintTemplate(proc.specialTemplate, module.packageVariable, module.fileSet)
+					return cps.PrintTemplate(proc.specialTemplate,
+						module.packageVariable, module.fileSet)
 				},
 			}
 		}
@@ -582,7 +600,10 @@ type packageNameT struct {
 // the package 'packagePath', which another package's template refers to,
 // or nil if there is none.  It is never one of this package's own, as the
 // template's package was compiled earlier.
-func (module *moduleT) packageVariable(packagePath string, name string) *cps.VariableT {
+func (module *moduleT) packageVariable(
+	packagePath string,
+	name string,
+) *cps.VariableT {
 	return module.importedVars[packageNameT{packagePath, name}]
 }
 
@@ -621,7 +642,8 @@ func (module *moduleT) simplifyChanged() {
 //----------------------------------------------------------------
 
 var showPhases util.ListFlagT
-var phaseNames = []string{"convert", "simplify", "constants", "specialize", "escape", "preregister", "profile", "register"}
+var phaseNames = []string{"convert", "simplify", "constants", "specialize", "escape",
+	"preregister", "profile", "register"}
 var phaseFlags = map[string]string{}
 
 func init() {
@@ -640,7 +662,8 @@ func parseDebugPhases() util.SetT[string] {
 	for _, name := range showPhases.Values() {
 		phase, found := phaseFlags[name]
 		if !found {
-			panicf("No such phase: '%s' (phases are '%s')", name, strings.Join(phaseNames, "', '"))
+			panicf("No such phase: '%s' (phases are '%s')", name,
+				strings.Join(phaseNames, "', '"))
 		}
 		phases.Add(phase)
 	}

@@ -61,12 +61,15 @@ func Softmax(
 		for c := 0; c < depth; c++ {
 			inputDiff := int32(input[i*depth+c]) - int32(maxInRow)
 			if diffMin <= int(inputDiff) {
-				scaledDiff := MultiplyByQuantizedMultiplier(inputDiff, inputBetaMultiplier, inputBetaLeftShift)
-				sumOfExps += roundingDivideByPOT(expOnNegativeValues(scaledDiff), accumulationIntegerBits)
+				scaledDiff := MultiplyByQuantizedMultiplier(inputDiff,
+					inputBetaMultiplier, inputBetaLeftShift)
+				sumOfExps += roundingDivideByPOT(expOnNegativeValues(scaledDiff),
+					accumulationIntegerBits)
 			}
 		}
 
-		shiftedScale, numBitsOverUnit := getReciprocal(sumOfExps, accumulationIntegerBits)
+		shiftedScale, numBitsOverUnit := getReciprocal(sumOfExps,
+			accumulationIntegerBits)
 		exponent := numBitsOverUnit + 31 - 8
 		if exponent < 0 || 31 < exponent {
 			panic("softmax exponent out of range")
@@ -75,9 +78,11 @@ func Softmax(
 		for c := 0; c < depth; c++ {
 			inputDiff := int32(input[i*depth+c]) - int32(maxInRow)
 			if diffMin <= int(inputDiff) {
-				scaledDiff := MultiplyByQuantizedMultiplier(inputDiff, inputBetaMultiplier, inputBetaLeftShift)
+				scaledDiff := MultiplyByQuantizedMultiplier(inputDiff,
+					inputBetaMultiplier, inputBetaLeftShift)
 				expIn0 := expOnNegativeValues(scaledDiff)
-				unsatOutput := roundingDivideByPOT(saturatingRoundingDoublingHighMul(shiftedScale, expIn0), exponent)
+				unsatOutput := roundingDivideByPOT(saturatingRoundingDoublingHighMul(
+					shiftedScale, expIn0), exponent)
 				shiftedOutput := unsatOutput - 128
 				output[i*depth+c] = int8(max(min(shiftedOutput, 127), -128))
 			} else {

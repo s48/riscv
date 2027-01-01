@@ -62,7 +62,11 @@ type funct37T struct {
 
 // The funct3, funct7, and wraps for an operation whose result is
 // call's output.
-func signedOrNot(call *cps.CallNodeT, unsigned *funct37T, signed *funct37T) *funct37T {
+func signedOrNot(
+	call *cps.CallNodeT,
+	unsigned *funct37T,
+	signed *funct37T,
+) *funct37T {
 	if signed != nil && isSignedType(call.Outputs[0].Type.(nativeTypeT)) {
 		return signed
 	}
@@ -88,7 +92,9 @@ func isNonzeroDivisor(node cps.NodeT) bool {
 	return isNonzeroConstant(node)
 }
 
-func (primop *binopPrimopT) Simplify(call *cps.CallNodeT) { simplify.SimplifyArithBinop(call) }
+func (primop *binopPrimopT) Simplify(call *cps.CallNodeT) {
+	simplify.SimplifyArithBinop(call)
+}
 func (primop *binopPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
 	if len(call.Inputs) != 2 {
 		panicf("%s of values with several parts is not supported", primop.name)
@@ -103,7 +109,9 @@ func (primop *binopPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUse
 }
 
 // 64-bit +, - and * are linear arithmetic; narrower results wrap.
-func (primop *binopPrimopT) Expression(call *cps.CallNodeT) (cps.ExpressionT, int64) {
+func (primop *binopPrimopT) Expression(
+	call *cps.CallNodeT,
+) (cps.ExpressionT, int64) {
 	if call.Outputs[0].Type.(nativeTypeT).sizeBytes() != 8 {
 		return cps.NoExpression, 0
 	}
@@ -140,7 +148,9 @@ func (primop *binopPrimopT) immediate(call *cps.CallNodeT) (int, bool) {
 // have already been made into other operations by the simplifier.
 func (primop *binopPrimopT) signedPowerDivisor(call *cps.CallNodeT) (int, bool) {
 	literal, isLiteral := call.Inputs[1].(*cps.LiteralNodeT)
-	if primop.signed == nil || !isLiteral || !isSignedType(call.Outputs[0].Type.(nativeTypeT)) {
+	if primop.signed == nil || !isLiteral ||
+		!isSignedType(call.Outputs[0].Type.(nativeTypeT)) {
+
 		return 0, false
 	}
 	n, isPower := simplify.PowerOfTwo(literal.Constant())
@@ -154,7 +164,11 @@ func (primop *binopPrimopT) signedPowerDivisor(call *cps.CallNodeT) (int, bool) 
 // when the remainder needs it: (x+bias) % 2^n is the low n bits of x+bias,
 // and x's remainder is that less the bias.  A narrow x is sign-extended, so
 // this is done with all 64 bits, and the result fits in x's type.
-func (primop *binopPrimopT) generatePowerDivision(insts *riscvInstsT, call *cps.CallNodeT, n int) {
+func (primop *binopPrimopT) generatePowerDivision(
+	insts *riscvInstsT,
+	call *cps.CallNodeT,
+	n int,
+) {
 	x := call.Inputs[0]
 	out := call.Outputs[0]
 	if n == 1 {
@@ -204,9 +218,11 @@ func (primop *binopPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {
 	}
 	immediate, isImmediate := primop.immediate(call)
 	if isImmediate {
-		insts.iFormat(immediate, call.Inputs[0], funct37.funct3, call.Outputs[0], immediateOpcode)
+		insts.iFormat(immediate, call.Inputs[0], funct37.funct3, call.Outputs[0],
+			immediateOpcode)
 	} else {
-		insts.rFormat(funct37.funct7, call.Inputs[1], call.Inputs[0], funct37.funct3, call.Outputs[0], opcode)
+		insts.rFormat(funct37.funct7, call.Inputs[1], call.Inputs[0], funct37.funct3,
+			call.Outputs[0], opcode)
 	}
 	if funct37.wraps && !isWord {
 		insts.extendResult(call)
@@ -281,8 +297,10 @@ func init() {
 	// shifted.  An arithmetic shift of a sign-extended value stays
 	// sign-extended.  The instructions use only the low 6 bits of the
 	// count, so a count of 64 or more is checked for (see generate).
-	addPrimop(&shiftPrimopT{"<<", funct37T{0x1, 0x00, true}, nil})                          // SLL
-	addPrimop(&shiftPrimopT{">>", funct37T{0x5, 0x00, false}, &funct37T{0x5, 0x20, false}}) // SRL, SRA
+	addPrimop(&shiftPrimopT{"<<", funct37T{0x1, 0x00, true}, nil}) // SLL
+	// SRL, SRA
+	addPrimop(&shiftPrimopT{">>", funct37T{0x5, 0x00, false},
+		&funct37T{0x5, 0x20, false}})
 }
 
 type shiftPrimopT struct {
@@ -305,7 +323,9 @@ func (primop *shiftPrimopT) SideEffects(call *cps.CallNodeT) cps.EffectsT {
 
 // A 64-bit << by a literal is linear arithmetic.  A count that isn't a
 // literal may be negative, which traps.
-func (primop *shiftPrimopT) Expression(call *cps.CallNodeT) (cps.ExpressionT, int64) {
+func (primop *shiftPrimopT) Expression(
+	call *cps.CallNodeT,
+) (cps.ExpressionT, int64) {
 	if primop.name != "<<" ||
 		call.Outputs[0].Type.(nativeTypeT).sizeBytes() != 8 ||
 		!cps.IsLiteralNode(call.Inputs[1]) {
@@ -346,7 +366,8 @@ func (primop *shiftPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {
 	case isImmediate:
 		// SLLI, SRLI, SRAI: the count is the immediate's low six bits
 		// and funct7 is above it.
-		insts.iFormat(int(funct37.funct7<<5)|immediate, value, funct37.funct3, out, 0x13)
+		insts.iFormat(int(funct37.funct7<<5)|immediate, value, funct37.funct3,
+			out, 0x13)
 	case funct37 == primop.signed:
 		insts.iFormat(64, count, 3, rTemp, 0x13)       // sltiu t0, count, 64
 		insts.iFormat(-1, rTemp, 0, rTemp, 0x13)       // addi t0, t0, -1
@@ -403,10 +424,14 @@ type convertIntPrimopT struct {
 func (primop *convertIntPrimopT) Name() string { return primop.name }
 
 // For simplify.ConversionPrimopT.
-func (primop *convertIntPrimopT) ConvertsTo(call *cps.CallNodeT) simplify.PatternTypeT {
+func (primop *convertIntPrimopT) ConvertsTo(
+	call *cps.CallNodeT,
+) simplify.PatternTypeT {
 	return call.Outputs[0].Type.(simplify.PatternTypeT)
 }
-func (primop *convertIntPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
+func (primop *convertIntPrimopT) RegisterUsage(
+	call *cps.CallNodeT,
+) (regUsesT, regUsesT) {
 	return uses(intIn), uses(intOut)
 }
 

@@ -75,23 +75,28 @@ func checkHeap(read func(uint64) uint64, thread uint64) (*heapT, error) {
 	// Fills in the element size, count, and offsets of 'object' from
 	// its descriptor.
 	readDescriptor := func(object *heapObjectT) error {
-		if object.descriptor < emulator.MemoryStart || object.descriptor%8 != 0 || thread <= object.descriptor {
+		if object.descriptor < emulator.MemoryStart || object.descriptor%8 != 0 ||
+			thread <= object.descriptor {
+
 			return fmt.Errorf("%s has descriptor %X", object.name, object.descriptor)
 		}
 		object.elemSize = read(object.descriptor)
 		object.count = read(object.descriptor + 8)
 		nOffsets := read(object.descriptor + 16)
 		if 1<<20 < object.elemSize || 1<<20 < nOffsets {
-			return fmt.Errorf("%s has a malformed descriptor at %X", object.name, object.descriptor)
+			return fmt.Errorf("%s has a malformed descriptor at %X", object.name,
+				object.descriptor)
 		}
 		for i := range nOffsets {
 			offset := read(object.descriptor + 24 + i*8)
 			if offset%8 != 0 || object.elemSize < offset+8 {
-				return fmt.Errorf("%s: descriptor %X has offset %d in a %d-byte element",
+				return fmt.Errorf(
+					"%s: descriptor %X has offset %d in a %d-byte element",
 					object.name, object.descriptor, offset, object.elemSize)
 			}
 			if 0 < i && offset <= object.offsets[i-1] {
-				return fmt.Errorf("%s: descriptor %X's offsets are not increasing", object.name, object.descriptor)
+				return fmt.Errorf("%s: descriptor %X's offsets are not increasing",
+					object.name, object.descriptor)
 			}
 			object.offsets = append(object.offsets, offset)
 		}
@@ -101,7 +106,8 @@ func checkHeap(read func(uint64) uint64, thread uint64) (*heapT, error) {
 	objects := []*heapObjectT{}
 	starts := map[uint64]bool{} // the objects' headers
 	for at := heapBase; at < heapPointer; {
-		object := &heapObjectT{name: fmt.Sprintf("object at %X", at), descriptor: read(at)}
+		object := &heapObjectT{name: fmt.Sprintf("object at %X", at),
+			descriptor: read(at)}
 		err := readDescriptor(object)
 		if err != nil {
 			return nil, err
@@ -116,7 +122,8 @@ func checkHeap(read func(uint64) uint64, thread uint64) (*heapT, error) {
 		}
 		object.dataEnd = object.dataStart + (object.elemSize*object.count+7)&^7
 		if heapPointer < object.dataEnd || object.dataEnd == object.dataStart {
-			return nil, fmt.Errorf("object at %X has %d bytes of data", at, object.dataEnd-object.dataStart)
+			return nil, fmt.Errorf("object at %X has %d bytes of data", at,
+				object.dataEnd-object.dataStart)
 		}
 		if !isBitSet(at) {
 			return nil, fmt.Errorf("object at %X: its bitmap bit is not set", at)
@@ -126,23 +133,30 @@ func checkHeap(read func(uint64) uint64, thread uint64) (*heapT, error) {
 		at = object.dataEnd
 	}
 	// Allocation relies on free memory being zeros.
-	for _, free := range [][2]uint64{{heapPointer, heapLimit}, {otherBase, otherLimit}} {
+	for _, free := range [][2]uint64{{heapPointer, heapLimit},
+		{otherBase, otherLimit}} {
+
 		for address := free[0]; address < free[1]; address += 8 {
 			if read(address) != 0 {
-				return nil, fmt.Errorf("the free word at %X is %X, not zero", address, read(address))
+				return nil, fmt.Errorf("the free word at %X is %X, not zero",
+					address, read(address))
 			}
 		}
 	}
-	for _, space := range [][2]uint64{{heapBase, heapLimit}, {otherBase, otherLimit}} {
+	for _, space := range [][2]uint64{{heapBase, heapLimit},
+		{otherBase, otherLimit}} {
+
 		for address := space[0]; address < space[1]; address += 8 {
 			if isBitSet(address) && !starts[address] {
-				return nil, fmt.Errorf("the bitmap bit for %X, which is not an object's header, is set", address)
+				return nil,
+					fmt.Errorf("the bitmap bit for %X, which is not an object's header, is set", address)
 			}
 		}
 	}
 
 	if rootsStart == 0 || rootsEnd < rootsStart || (rootsEnd-rootsStart)%16 != 0 {
-		return nil, fmt.Errorf("the root table is from %X to %X", rootsStart, rootsEnd)
+		return nil, fmt.Errorf("the root table is from %X to %X", rootsStart,
+			rootsEnd)
 	}
 	roots := []*heapObjectT{}
 	for entry := rootsStart; entry < rootsEnd; entry += 16 {
@@ -160,13 +174,17 @@ func checkHeap(read func(uint64) uint64, thread uint64) (*heapT, error) {
 			return nil, fmt.Errorf("%s has a made array's descriptor", root.name)
 		}
 		root.dataEnd = address + (root.elemSize*root.count+7)&^7
-		if address < emulator.MemoryStart || address%8 != 0 || thread <= root.dataEnd {
-			return nil, fmt.Errorf("%s is not a package variable's address", root.name)
+		if address < emulator.MemoryStart || address%8 != 0 ||
+			thread <= root.dataEnd {
+
+			return nil, fmt.Errorf("%s is not a package variable's address",
+				root.name)
 		}
 		roots = append(roots, root)
 	}
 
-	heap := &heapT{read: read, base: heapBase, pointer: heapPointer, objects: objects, roots: roots}
+	heap := &heapT{read: read, base: heapBase, pointer: heapPointer,
+		objects: objects, roots: roots}
 	for _, object := range slices.Concat(objects, roots) {
 		listed := map[uint64]bool{}
 		for element := range object.count {
@@ -179,16 +197,19 @@ func checkHeap(read func(uint64) uint64, thread uint64) (*heapT, error) {
 			inHeap := heapBase <= value && value < heapPointer
 			if listed[address] {
 				if value != 0 && value < emulator.MemoryStart {
-					return nil, fmt.Errorf("%s: pointer word at %X holds %X, which is not an address",
+					return nil, fmt.Errorf(
+						"%s: pointer word at %X holds %X, which is not an address",
 						object.name, address, value)
 				}
 				if inHeap && heap.find(value) == nil {
-					return nil, fmt.Errorf("%s: pointer word at %X holds %X, which is not in an object's data",
-						object.name, address, value)
+					return nil,
+						fmt.Errorf("%s: pointer word at %X holds %X, which is not in an object's data",
+							object.name, address, value)
 				}
 			} else if inHeap && heap.find(value) != nil {
-				return nil, fmt.Errorf("%s: word at %X holds the heap address %X but is not listed as a pointer",
-					object.name, address, value)
+				return nil,
+					fmt.Errorf("%s: word at %X holds the heap address %X but is not listed as a pointer",
+						object.name, address, value)
 			}
 		}
 	}
@@ -198,16 +219,19 @@ func checkHeap(read func(uint64) uint64, thread uint64) (*heapT, error) {
 // The object whose data contains 'address', or ends at it, if any.
 func (heap *heapT) find(address uint64) *heapObjectT {
 	objects := heap.objects
-	i, _ := slices.BinarySearchFunc(objects, address, func(object *heapObjectT, address uint64) int {
-		if object.dataEnd < address {
-			return -1
-		}
-		if address < object.dataStart {
-			return 1
-		}
-		return 0
-	})
-	if i < len(objects) && objects[i].dataStart <= address && address <= objects[i].dataEnd {
+	i, _ := slices.BinarySearchFunc(objects, address,
+		func(object *heapObjectT, address uint64) int {
+			if object.dataEnd < address {
+				return -1
+			}
+			if address < object.dataStart {
+				return 1
+			}
+			return 0
+		})
+	if i < len(objects) && objects[i].dataStart <= address &&
+		address <= objects[i].dataEnd {
+
 		return objects[i]
 	}
 	return nil
@@ -221,7 +245,8 @@ func (heap *heapT) find(address uint64) *heapObjectT {
 // 'after' has nothing else.
 func compareHeaps(before *heapT, after *heapT) error {
 	if len(before.roots) != len(after.roots) {
-		return fmt.Errorf("%d roots before the collection and %d after", len(before.roots), len(after.roots))
+		return fmt.Errorf("%d roots before the collection and %d after",
+			len(before.roots), len(after.roots))
 	}
 	copies := map[*heapObjectT]*heapObjectT{} // each reached object's newObject
 	originals := map[*heapObjectT]*heapObjectT{}
@@ -235,25 +260,30 @@ func compareHeaps(before *heapT, after *heapT) error {
 	compareValues := func(oldValue uint64, newValue uint64, where string) error {
 		if oldValue < before.base || before.pointer < oldValue {
 			if newValue != oldValue {
-				return fmt.Errorf("%s: %X, which is not in the heap, became %X", where, oldValue, newValue)
+				return fmt.Errorf("%s: %X, which is not in the heap, became %X",
+					where, oldValue, newValue)
 			}
 			return nil
 		}
 		old := before.find(oldValue)
 		if old == nil {
-			return fmt.Errorf("%s: %X is in the heap but not in an object's data", where, oldValue)
+			return fmt.Errorf("%s: %X is in the heap but not in an object's data",
+				where, oldValue)
 		}
 		newObject := after.find(newValue)
 		if newValue < after.base || after.pointer < newValue || newObject == nil {
-			return fmt.Errorf("%s: %X became %X, which is not in an object's data", where, oldValue, newValue)
+			return fmt.Errorf("%s: %X became %X, which is not in an object's data",
+				where, oldValue, newValue)
 		}
 		if newValue-newObject.dataStart != oldValue-old.dataStart {
 			return fmt.Errorf("%s: %X is %d bytes into its object, but %X is %d bytes into its copy",
-				where, oldValue, oldValue-old.dataStart, newValue, newValue-newObject.dataStart)
+				where, oldValue, oldValue-old.dataStart, newValue,
+				newValue-newObject.dataStart)
 		}
 		known, found := copies[old]
 		if found && known != newObject {
-			return fmt.Errorf("%s: %X refers to an object that was copied to %X, not %X",
+			return fmt.Errorf(
+				"%s: %X refers to an object that was copied to %X, not %X",
 				where, oldValue, known.dataStart, newObject.dataStart)
 		}
 		original, found := originals[newObject]
@@ -273,7 +303,8 @@ func compareHeaps(before *heapT, after *heapT) error {
 		pairs = pairs[1:]
 		if old.descriptor != newObject.descriptor || old.count != newObject.count ||
 			old.dataEnd-old.dataStart != newObject.dataEnd-newObject.dataStart {
-			return fmt.Errorf("the %s was copied as the %s, which is a different kind of object",
+			return fmt.Errorf(
+				"the %s was copied as the %s, which is a different kind of object",
 				old.name, newObject.name)
 		}
 		listed := map[uint64]bool{}
@@ -285,7 +316,8 @@ func compareHeaps(before *heapT, after *heapT) error {
 		for offset := uint64(0); old.dataStart+offset < old.dataEnd; offset += 8 {
 			oldValue := before.read(old.dataStart + offset)
 			newValue := after.read(newObject.dataStart + offset)
-			where := fmt.Sprintf("%s, copied as the %s, offset %d", old.name, newObject.name, offset)
+			where := fmt.Sprintf("%s, copied as the %s, offset %d", old.name,
+				newObject.name, offset)
 			if listed[offset] {
 				err := compareValues(oldValue, newValue, where)
 				if err != nil {
@@ -297,7 +329,8 @@ func compareHeaps(before *heapT, after *heapT) error {
 		}
 	}
 	if len(copies) != len(after.objects) {
-		return fmt.Errorf("the roots reach %d objects, but %d are left after the collection",
+		return fmt.Errorf(
+			"the roots reach %d objects, but %d are left after the collection",
 			len(copies), len(after.objects))
 	}
 	return nil

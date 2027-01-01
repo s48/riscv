@@ -66,7 +66,8 @@ func FullyConnected(
 			if bias != nil {
 				acc += bias[outC]
 			}
-			accScaled := MultiplyByQuantizedMultiplier(acc, outputMultiplier, outputShift)
+			accScaled := MultiplyByQuantizedMultiplier(acc, outputMultiplier,
+				outputShift)
 			accScaled += outputOffset
 			accScaled = max(accScaled, outputActivationMin)
 			accScaled = min(accScaled, outputActivationMax)
@@ -78,7 +79,11 @@ func FullyConnected(
 // Returns x * quantizedMultiplier * 2^shift, rounded, where
 // quantizedMultiplier is a fixed-point number with the point at bit 31.
 // 'shift' is from -31 to 30, and the result must fit in an int32.
-func MultiplyByQuantizedMultiplier(x int32, quantizedMultiplier int32, shift int) int32 {
+func MultiplyByQuantizedMultiplier(
+	x int32,
+	quantizedMultiplier int32,
+	shift int,
+) int32 {
 	totalShift := 31 - shift
 	round := int64(1) << (totalShift - 1)
 	result := int64(x)*int64(quantizedMultiplier) + round

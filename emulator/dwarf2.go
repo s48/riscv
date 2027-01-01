@@ -202,7 +202,8 @@ func buildDebugLine(address uint64, lines []LineRecord) ([]byte, []setAddressT) 
 			continue
 		}
 		if _, ok := fileIndex[line.Filename]; !ok {
-			fileIndex[line.Filename] = uint64(len(fileNames) + 1) // DWARF <= 4 numbers files from 1
+			// DWARF <= 4 numbers files from 1
+			fileIndex[line.Filename] = uint64(len(fileNames) + 1)
 			fileNames = append(fileNames, line.Filename)
 		}
 	}
@@ -219,11 +220,13 @@ func buildDebugLine(address uint64, lines []LineRecord) ([]byte, []setAddressT) 
 		0xfb, // line_base: -5, as an unsigned byte
 		14,   // line_range
 		13)   // opcode_base: standard opcodes are 1 through 12
-	header = append(header, 0, 1, 1, 1, 1, 0, 0, 0, 1, 0, 0, 1) // standard_opcode_lengths, for opcodes 1-12
-	header = append(header, 0)                                  // include_directories: none, just the terminator
+	// standard_opcode_lengths, for opcodes 1-12
+	header = append(header, 0, 1, 1, 1, 1, 0, 0, 0, 1, 0, 0, 1)
+	header = append(header, 0) // include_directories: none, just the terminator
 	for _, name := range fileNames {
 		header = appendCString(header, name)
-		header = appendUleb128(header, 0) // directory index: the compilation directory
+		// directory index: the compilation directory
+		header = appendUleb128(header, 0)
 		header = appendUleb128(header, 0) // mtime: unknown
 		header = appendUleb128(header, 0) // length: unknown
 	}
@@ -245,7 +248,8 @@ func buildDebugLine(address uint64, lines []LineRecord) ([]byte, []setAddressT) 
 		for i < len(lines) && lines[i].Filename != "" {
 			i++
 		}
-		program = appendLineSequence(program, address, lines, fileIndex, start, i, &setAddresses)
+		program = appendLineSequence(program, address, lines, fileIndex, start, i,
+			&setAddresses)
 	}
 
 	body := slices.Concat(
@@ -408,12 +412,18 @@ func AddObjectLineInfo(object *ObjectT, lines []LineRecord) {
 			Addend: int64(set.address),
 		})
 	}
-	object.AddSection(&ObjectSectionT{Name: ".debug_abbrev", Data: buildDebugAbbrev()})
-	object.AddSection(&ObjectSectionT{Name: ".debug_info", Data: info, Relocs: []*RelocT{
-		{Offset: uint64(fields.abbrevOffset), Type: elf.R_RISCV_32, Symbol: ".debug_abbrev"},
-		{Offset: uint64(fields.lowpc), Type: elf.R_RISCV_64, Symbol: ".text"},
-		{Offset: uint64(fields.highpc), Type: elf.R_RISCV_64, Symbol: ".text", Addend: int64(size)},
-		{Offset: uint64(fields.stmtList), Type: elf.R_RISCV_32, Symbol: ".debug_line"},
-	}})
-	object.AddSection(&ObjectSectionT{Name: ".debug_line", Data: line, Relocs: lineRelocs})
+	object.AddSection(&ObjectSectionT{Name: ".debug_abbrev",
+		Data: buildDebugAbbrev()})
+	object.AddSection(&ObjectSectionT{Name: ".debug_info", Data: info,
+		Relocs: []*RelocT{
+			{Offset: uint64(fields.abbrevOffset), Type: elf.R_RISCV_32,
+				Symbol: ".debug_abbrev"},
+			{Offset: uint64(fields.lowpc), Type: elf.R_RISCV_64, Symbol: ".text"},
+			{Offset: uint64(fields.highpc), Type: elf.R_RISCV_64, Symbol: ".text",
+				Addend: int64(size)},
+			{Offset: uint64(fields.stmtList), Type: elf.R_RISCV_32,
+				Symbol: ".debug_line"},
+		}})
+	object.AddSection(&ObjectSectionT{Name: ".debug_line", Data: line,
+		Relocs: lineRelocs})
 }

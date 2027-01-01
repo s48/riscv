@@ -110,10 +110,13 @@ func WriteElfObject(object *ObjectT, filename string) error {
 	// the relocations, and the section names.
 	sections := []*sectionT{
 		{},
-		{name: ".text", shType: elf.SHT_PROGBITS, flags: elf.SHF_ALLOC | elf.SHF_EXECINSTR,
-			data: object.Text, addralign: 4, relocs: object.TextRelocs},
-		{name: ".data", shType: elf.SHT_PROGBITS, flags: elf.SHF_ALLOC | elf.SHF_WRITE,
-			data: object.Data, addralign: max(8, object.DataAligned), relocs: object.DataRelocs},
+		{name: ".text", shType: elf.SHT_PROGBITS,
+			flags: elf.SHF_ALLOC | elf.SHF_EXECINSTR,
+			data:  object.Text, addralign: 4, relocs: object.TextRelocs},
+		{name: ".data", shType: elf.SHT_PROGBITS,
+			flags: elf.SHF_ALLOC | elf.SHF_WRITE,
+			data:  object.Data, addralign: max(8, object.DataAligned),
+			relocs: object.DataRelocs},
 	}
 	for _, section := range object.Sections {
 		shType := section.Type
@@ -121,8 +124,9 @@ func WriteElfObject(object *ObjectT, filename string) error {
 			shType = elf.SHT_PROGBITS
 		}
 		sections = append(sections, &sectionT{name: section.Name, shType: shType,
-			flags: section.Flags, data: section.Data, addralign: max(1, section.Align),
-			relocs: section.Relocs})
+			flags: section.Flags, data: section.Data,
+			addralign: max(1, section.Align),
+			relocs:    section.Relocs})
 	}
 	contentCount := len(sections) // the null section and those with contents
 	symtabIndex := len(sections)
@@ -140,7 +144,13 @@ func WriteElfObject(object *ObjectT, filename string) error {
 	symtab := make([]byte, symSize) // the null symbol
 	symbolIndexes := map[string]int{}
 	count := 1
-	addSymbol := func(name uint32, info elf.SymType, bind elf.SymBind, shndx int, value, size uint64) {
+	addSymbol := func(
+		name uint32,
+		info elf.SymType,
+		bind elf.SymBind,
+		shndx int,
+		value, size uint64,
+	) {
 		symtab = slices.Concat(symtab,
 			uint32Bytes(name),
 			[]byte{byte(bind)<<4 | byte(info), 0},
@@ -169,7 +179,8 @@ func WriteElfObject(object *ObjectT, filename string) error {
 			}
 			_, found := symbolIndexes[symbol.Name]
 			if found && global {
-				return fmt.Errorf("WriteElfObject: symbol %s is defined twice", symbol.Name)
+				return fmt.Errorf("WriteElfObject: symbol %s is defined twice",
+					symbol.Name)
 			}
 			symbolIndexes[symbol.Name] = count
 			addSymbol(addString(&strtab, symbol.Name), symbol.Type, bind,
@@ -179,7 +190,8 @@ func WriteElfObject(object *ObjectT, filename string) error {
 	sections = append(sections,
 		&sectionT{name: ".symtab", shType: elf.SHT_SYMTAB, data: symtab,
 			link: strtabIndex, info: firstGlobal, addralign: 8, entsize: symSize},
-		&sectionT{name: ".strtab", shType: elf.SHT_STRTAB, data: strtab, addralign: 1})
+		&sectionT{name: ".strtab", shType: elf.SHT_STRTAB, data: strtab,
+			addralign: 1})
 
 	for i := 1; i < contentCount; i++ {
 		section := sections[i]
@@ -190,16 +202,18 @@ func WriteElfObject(object *ObjectT, filename string) error {
 		for _, reloc := range section.relocs {
 			index, found := symbolIndexes[reloc.Symbol]
 			if !found {
-				return fmt.Errorf("WriteElfObject: relocation of unknown symbol %s", reloc.Symbol)
+				return fmt.Errorf("WriteElfObject: relocation of unknown symbol %s",
+					reloc.Symbol)
 			}
 			rela = slices.Concat(rela,
 				uint64Bytes(reloc.Offset),
 				uint64Bytes(uint64(index)<<32|uint64(reloc.Type)),
 				uint64Bytes(uint64(reloc.Addend)))
 		}
-		sections = append(sections, &sectionT{name: ".rela" + section.name, shType: elf.SHT_RELA,
-			flags: elf.SHF_INFO_LINK, data: rela, link: symtabIndex, info: i,
-			addralign: 8, entsize: relaSize})
+		sections = append(sections,
+			&sectionT{name: ".rela" + section.name, shType: elf.SHT_RELA,
+				flags: elf.SHF_INFO_LINK, data: rela, link: symtabIndex, info: i,
+				addralign: 8, entsize: relaSize})
 	}
 	shstrtab := []byte{0}
 	nameOffsets := make([]uint32, len(sections)+1)
@@ -278,8 +292,10 @@ func LoadElf(filename string) (*CpuT, error) {
 			continue
 		}
 		if prog.Vaddr < MemoryStart || ProgramLimit < prog.Vaddr+prog.Memsz {
-			return nil, fmt.Errorf("a segment of %s, at %X-%X, is outside the program's space, %X-%X",
-				filename, prog.Vaddr, prog.Vaddr+prog.Memsz, uint64(MemoryStart), uint64(ProgramLimit))
+			return nil, fmt.Errorf(
+				"a segment of %s, at %X-%X, is outside the program's space, %X-%X",
+				filename, prog.Vaddr, prog.Vaddr+prog.Memsz, uint64(MemoryStart),
+				uint64(ProgramLimit))
 		}
 		data := make([]byte, prog.Memsz)
 		// A segment with nothing in the file, such as .bss, is all
@@ -291,13 +307,15 @@ func LoadElf(filename string) (*CpuT, error) {
 			}
 		}
 		cpu.CopyToMemory(prog.Vaddr, data)
-		cpu.Segments = append(cpu.Segments, SegmentT{Address: prog.Vaddr, Size: prog.Memsz})
+		cpu.Segments = append(cpu.Segments,
+			SegmentT{Address: prog.Vaddr, Size: prog.Memsz})
 	}
 	section := file.Section(ProfileMapSection)
 	if section != nil {
 		cpu.profileMap, err = section.Data()
 		if err != nil {
-			return nil, fmt.Errorf("reading the %s section of %s: %w", ProfileMapSection, filename, err)
+			return nil, fmt.Errorf("reading the %s section of %s: %w",
+				ProfileMapSection, filename, err)
 		}
 	}
 	return cpu, nil

@@ -96,7 +96,8 @@ func makeForwarder(symbol string, selection *types.Selection) forwarderT {
 	// type, as long as it is a struct.
 	_, isStruct := pointerBase(method.Signature().Recv().Type()).Underlying().(*types.Struct)
 	if !isStruct {
-		panicf("method expression %s: methods of non-struct types are not supported", symbol)
+		panicf("method expression %s: methods of non-struct types are not supported",
+			symbol)
 	}
 	signature := selection.Type().(*types.Signature)
 	for i := range signature.Params().Len() {
@@ -143,7 +144,8 @@ func forwarderCode(forwarder forwarderT) *riscvInstsT {
 	at := len(insts.instructions)
 	insts.auipc(0, rTemp)
 	insts.iFormat(0, rTemp, 0, reg(0), 0x67) // jalr zero, 0(t0)
-	insts.instructions[at].fixup = &fixupT{kind: callSymbol, symbol: forwarder.method}
+	insts.instructions[at].fixup = &fixupT{kind: callSymbol,
+		symbol: forwarder.method}
 	return insts
 }
 
@@ -168,7 +170,8 @@ func (object *moduleObjectT) addForwarders(forwarders []forwarderT, global bool)
 			offset: start,
 			global: global,
 		})
-		object.forwarderTargets = append(object.forwarderTargets, forwarderTargetT{start, forwarder.method})
+		object.forwarderTargets = append(object.forwarderTargets,
+			forwarderTargetT{start, forwarder.method})
 	}
 }
 
@@ -184,7 +187,8 @@ func linkForwarders(modules []*moduleObjectT) *moduleObjectT {
 	if len(forwarders) == 0 {
 		return nil
 	}
-	object := &moduleObjectT{packagePath: "method expression forwarders", initProc: -1}
+	object := &moduleObjectT{packagePath: "method expression forwarders",
+		initProc: -1}
 	sorted := slices.SortedFunc(maps.Values(forwarders), func(x, y forwarderT) int {
 		return strings.Compare(x.symbol, y.symbol)
 	})

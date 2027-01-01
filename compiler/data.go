@@ -19,9 +19,9 @@ import (
 // string literals, and then the package variables, each doubleword
 // aligned.  Identical templates and strings are put in only once.  A
 // string literal is its bytes.  The package variables start with their
-// static values, or zero.  Addresses in the data are relocated by the linker, and the
-// relocations are added to the object when the data is written.  Offsets
-// are in bytes from the start of the section.
+// static values, or zero.  Addresses in the data are relocated by the
+// linker, and the relocations are added to the object when the data is
+// written.  Offsets are in bytes from the start of the section.
 type dataSectionT struct {
 	size            int
 	templates       [][]byte
@@ -50,7 +50,8 @@ func makeDataSection(
 	for _, template := range templates {
 		_, found := data.templateOffsets[string(template)]
 		if !found {
-			data.labels[uint64(data.size)] = fmt.Sprintf("data%d", len(data.templates))
+			data.labels[uint64(data.size)] = fmt.Sprintf("data%d",
+				len(data.templates))
 			data.templateOffsets[string(template)] = data.size
 			cps.Push(&data.templates, template)
 			data.size += (len(template) + 7) &^ 7
@@ -91,7 +92,8 @@ func makeObjectVar(packageVar front.PackageVarT) objectVarT {
 	} else if packageVar.Value != nil {
 		value := make([]byte, result.size)
 		if !putConstantInTemplate(value, 0, nativeType, packageVar.Value) {
-			panicf("can't put the value of package variable %s in the data", vart.Name)
+			panicf("can't put the value of package variable %s in the data",
+				vart.Name)
 		}
 		if slices.ContainsFunc(value, func(b byte) bool { return b != 0 }) {
 			result.value = value
@@ -102,7 +104,8 @@ func makeObjectVar(packageVar front.PackageVarT) objectVarT {
 		for _, element := range packageVar.Elements {
 			offset, fieldType := pathOffset(nativeType, element.Path)
 			if !putConstantInTemplate(value, offset, fieldType, element.Value) {
-				panicf("can't put the value of package variable %s in the data", vart.Name)
+				panicf("can't put the value of package variable %s in the data",
+					vart.Name)
 			}
 		}
 		if slices.ContainsFunc(value, func(b byte) bool { return b != 0 }) {
@@ -180,7 +183,8 @@ func (data *dataSectionT) write(object *emulator.ObjectT) {
 				})
 			}
 			parts := make([]byte, packageVar.size)
-			binary.LittleEndian.PutUint64(parts[sliceLength:], uint64(len(packageVar.value)))
+			binary.LittleEndian.PutUint64(parts[sliceLength:],
+				uint64(len(packageVar.value)))
 			put(at, parts)
 		} else if packageVar.value != nil {
 			put(at, packageVar.value)

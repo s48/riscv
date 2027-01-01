@@ -6,7 +6,8 @@ package reuse
 import "example.com/sha512"
 
 // L, the order of the base point.
-var scalarL = IntT{v: [MaxLimbs]uint32{0x5CF5D3ED, 0x5812631A, 0xA2F79CD6, 0x14DEF9DE,
+var scalarL = IntT{v: [MaxLimbs]uint32{0x5CF5D3ED, 0x5812631A, 0xA2F79CD6,
+	0x14DEF9DE,
 	0x00000000, 0x00000000, 0x00000000, 0x10000000}, n: 8}
 
 // The base point, in ordinary form.
@@ -17,9 +18,11 @@ var baseY = IntT{v: [MaxLimbs]uint32{0x66666658, 0x66666666, 0x66666666, 0x66666
 
 // (p+3)/8 = 2^252-2, for square roots, and (p-1)/4 = 2^253-5, for the
 // square root of -1.
-var sqrtExp = IntT{v: [MaxLimbs]uint32{0xFFFFFFFE, 0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF,
+var sqrtExp = IntT{v: [MaxLimbs]uint32{0xFFFFFFFE, 0xFFFFFFFF, 0xFFFFFFFF,
+	0xFFFFFFFF,
 	0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF, 0x0FFFFFFF}, n: 8}
-var sqrtMinus1Exp = IntT{v: [MaxLimbs]uint32{0xFFFFFFFB, 0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF,
+var sqrtMinus1Exp = IntT{v: [MaxLimbs]uint32{0xFFFFFFFB, 0xFFFFFFFF, 0xFFFFFFFF,
+	0xFFFFFFFF,
 	0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF, 0x1FFFFFFF}, n: 8}
 
 type edPointT struct{ x, y IntT }

@@ -14,14 +14,22 @@ import (
 
 type computeT func(vector *vectorStateT, x int64, y int64, old int64) int64
 
-func addElements(_ *vectorStateT, x int64, y int64, _ int64) int64      { return x + y }
-func subtractElements(_ *vectorStateT, x int64, y int64, _ int64) int64 { return x - y }
+func addElements(_ *vectorStateT, x int64, y int64, _ int64) int64 {
+	return x + y
+}
+func subtractElements(_ *vectorStateT, x int64, y int64, _ int64) int64 {
+	return x - y
+}
 func reverseSubtractElements(_ *vectorStateT, x int64, y int64, _ int64) int64 {
 	return y - x
 }
 
-func minElements(_ *vectorStateT, x int64, y int64, _ int64) int64 { return min(x, y) }
-func maxElements(_ *vectorStateT, x int64, y int64, _ int64) int64 { return max(x, y) }
+func minElements(_ *vectorStateT, x int64, y int64, _ int64) int64 {
+	return min(x, y)
+}
+func maxElements(_ *vectorStateT, x int64, y int64, _ int64) int64 {
+	return max(x, y)
+}
 func minUnsignedElements(_ *vectorStateT, x int64, y int64, _ int64) int64 {
 	return int64(min(uint64(x), uint64(y)))
 }
@@ -32,14 +40,30 @@ func maxUnsignedElements(_ *vectorStateT, x int64, y int64, _ int64) int64 {
 //----------------------------------------------------------------
 // Logic, on either elements or the bits of a mask
 
-func andElements(_ *vectorStateT, x int64, y int64, _ int64) int64    { return x & y }
-func orElements(_ *vectorStateT, x int64, y int64, _ int64) int64     { return x | y }
-func xorElements(_ *vectorStateT, x int64, y int64, _ int64) int64    { return x ^ y }
-func andNotElements(_ *vectorStateT, x int64, y int64, _ int64) int64 { return x &^ y }
-func orNotElements(_ *vectorStateT, x int64, y int64, _ int64) int64  { return x | ^y }
-func nandElements(_ *vectorStateT, x int64, y int64, _ int64) int64   { return ^(x & y) }
-func norElements(_ *vectorStateT, x int64, y int64, _ int64) int64    { return ^(x | y) }
-func xnorElements(_ *vectorStateT, x int64, y int64, _ int64) int64   { return ^(x ^ y) }
+func andElements(_ *vectorStateT, x int64, y int64, _ int64) int64 {
+	return x & y
+}
+func orElements(_ *vectorStateT, x int64, y int64, _ int64) int64 {
+	return x | y
+}
+func xorElements(_ *vectorStateT, x int64, y int64, _ int64) int64 {
+	return x ^ y
+}
+func andNotElements(_ *vectorStateT, x int64, y int64, _ int64) int64 {
+	return x &^ y
+}
+func orNotElements(_ *vectorStateT, x int64, y int64, _ int64) int64 {
+	return x | ^y
+}
+func nandElements(_ *vectorStateT, x int64, y int64, _ int64) int64 {
+	return ^(x & y)
+}
+func norElements(_ *vectorStateT, x int64, y int64, _ int64) int64 {
+	return ^(x | y)
+}
+func xnorElements(_ *vectorStateT, x int64, y int64, _ int64) int64 {
+	return ^(x ^ y)
+}
 
 //----------------------------------------------------------------
 // Comparisons
@@ -79,7 +103,9 @@ func greaterUnsignedElements(_ *vectorStateT, x int64, y int64, _ int64) int64 {
 //----------------------------------------------------------------
 // Multiplication
 
-func multiplyElements(_ *vectorStateT, x int64, y int64, _ int64) int64 { return x * y }
+func multiplyElements(_ *vectorStateT, x int64, y int64, _ int64) int64 {
+	return x * y
+}
 
 // The product and the output's old value are added.
 func multiplyAddElements(_ *vectorStateT, x int64, y int64, old int64) int64 {
@@ -93,7 +119,12 @@ func multiplySubtractElements(_ *vectorStateT, x int64, y int64, old int64) int6
 func multiplyOldAddElements(_ *vectorStateT, x int64, y int64, old int64) int64 {
 	return x + old*y
 }
-func multiplyOldSubtractElements(_ *vectorStateT, x int64, y int64, old int64) int64 {
+func multiplyOldSubtractElements(
+	_ *vectorStateT,
+	x int64,
+	y int64,
+	old int64,
+) int64 {
 	return x - old*y
 }
 
@@ -133,7 +164,12 @@ func shiftRightElements(vector *vectorStateT, x int64, y int64, _ int64) int64 {
 	return x >> (y & int64(vector.width*8-1))
 }
 
-func shiftRightUnsignedElements(vector *vectorStateT, x int64, y int64, _ int64) int64 {
+func shiftRightUnsignedElements(
+	vector *vectorStateT,
+	x int64,
+	y int64,
+	_ int64,
+) int64 {
 	return int64(uint64(x) >> (y & int64(vector.width*8-1)))
 }
 
@@ -210,7 +246,12 @@ func addSaturatedElements(vector *vectorStateT, x int64, y int64, _ int64) int64
 	return vector.saturate(sum)
 }
 
-func addSaturatedUnsignedElements(vector *vectorStateT, x int64, y int64, _ int64) int64 {
+func addSaturatedUnsignedElements(
+	vector *vectorStateT,
+	x int64,
+	y int64,
+	_ int64,
+) int64 {
 	sum, carry := bits.Add64(uint64(x), uint64(y), 0)
 	if carry != 0 {
 		vector.saturated = 1
@@ -219,7 +260,12 @@ func addSaturatedUnsignedElements(vector *vectorStateT, x int64, y int64, _ int6
 	return vector.saturateUnsigned(sum)
 }
 
-func subtractSaturatedElements(vector *vectorStateT, x int64, y int64, _ int64) int64 {
+func subtractSaturatedElements(
+	vector *vectorStateT,
+	x int64,
+	y int64,
+	_ int64,
+) int64 {
 	difference := x - y
 	// This has overflowed if the inputs have different signs and the
 	// difference doesn't have that of x.
@@ -230,7 +276,12 @@ func subtractSaturatedElements(vector *vectorStateT, x int64, y int64, _ int64) 
 	return vector.saturate(difference)
 }
 
-func subtractSaturatedUnsignedElements(vector *vectorStateT, x int64, y int64, _ int64) int64 {
+func subtractSaturatedUnsignedElements(
+	vector *vectorStateT,
+	x int64,
+	y int64,
+	_ int64,
+) int64 {
 	if uint64(x) < uint64(y) {
 		vector.saturated = 1
 		return 0
@@ -241,7 +292,12 @@ func subtractSaturatedUnsignedElements(vector *vectorStateT, x int64, y int64, _
 // The inputs and the output are fractions between -1 and 1, so a product has
 // twice as many bits after the point as the output does.  The only one that
 // is too large is -1 times -1.
-func multiplyFractionElements(vector *vectorStateT, x int64, y int64, _ int64) int64 {
+func multiplyFractionElements(
+	vector *vectorStateT,
+	x int64,
+	y int64,
+	_ int64,
+) int64 {
 	if x == y && x == -vector.maxSigned()-1 {
 		vector.saturated = 1
 		return vector.maxSigned()
@@ -255,12 +311,22 @@ func multiplyFractionElements(vector *vectorStateT, x int64, y int64, _ int64) i
 	return high<<1 + int64(low>>63) + vector.roundingBit(low, 63)
 }
 
-func shiftRightRoundedElements(vector *vectorStateT, x int64, y int64, _ int64) int64 {
+func shiftRightRoundedElements(
+	vector *vectorStateT,
+	x int64,
+	y int64,
+	_ int64,
+) int64 {
 	shift := y & int64(vector.width*8-1)
 	return x>>shift + vector.roundingBit(uint64(x), shift)
 }
 
-func shiftRightRoundedUnsignedElements(vector *vectorStateT, x int64, y int64, _ int64) int64 {
+func shiftRightRoundedUnsignedElements(
+	vector *vectorStateT,
+	x int64,
+	y int64,
+	_ int64,
+) int64 {
 	shift := y & int64(vector.width*8-1)
 	return int64(uint64(x)>>shift) + vector.roundingBit(uint64(x), shift)
 }
@@ -274,5 +340,6 @@ func clipElements(vector *vectorStateT, x int64, y int64, _ int64) int64 {
 
 func clipUnsignedElements(vector *vectorStateT, x int64, y int64, _ int64) int64 {
 	shift := y & int64(vector.width*16-1)
-	return vector.saturateUnsigned(uint64(x)>>shift + uint64(vector.roundingBit(uint64(x), shift)))
+	return vector.saturateUnsigned(uint64(x)>>shift +
+		uint64(vector.roundingBit(uint64(x), shift)))
 }

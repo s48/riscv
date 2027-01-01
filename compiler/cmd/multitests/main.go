@@ -41,7 +41,8 @@ func crossForwarders(n int) int {
 	print(lib.GetThroughValue(&c))
 	w := lib.WrappedT{Tag: 1, CounterT: lib.CounterT{N: n + 1}}
 	print(lib.ApplyWrapped((*lib.WrappedT).Get, &w))
-	p := lib.PointingT{Tag: 2, WrappedT: &lib.WrappedT{Tag: 3, CounterT: lib.CounterT{N: n + 2}}}
+	p := lib.PointingT{Tag: 2,
+		WrappedT: &lib.WrappedT{Tag: 3, CounterT: lib.CounterT{N: n + 2}}}
 	print(lib.ApplyPointing(lib.PointingT.Get, p))
 	print(lib.ApplyWeigh((*lib.CounterT).Weigh, &c))
 	return 0

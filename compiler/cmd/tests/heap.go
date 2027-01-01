@@ -41,7 +41,8 @@ func heapObjects(n int) int {
 	first.vals = []int{n, n + 1}
 	first.ptrs = [3]*int{&x, &y, &z}
 	first.inner = hpInnerT{a: 3, p: first, b: 4, s: []byte("abc")}
-	second := &hpNodeT{id: 9, next: first, name: string([]byte("second")), flag: true}
+	second := &hpNodeT{id: 9, next: first, name: string([]byte("second")),
+		flag: true}
 	second.inner = hpInnerT{a: 5, p: second, b: 6, s: make([]byte, n)}
 
 	// Made arrays of pointers, of structs with pointers, of integers,

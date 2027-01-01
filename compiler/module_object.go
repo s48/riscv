@@ -181,7 +181,10 @@ func (modules compiledModulesT) proc(packagePath string, name string) *objectPro
 // What is known of the package variable 'name' of the package
 // 'packagePath', if that package was compiled before the module being
 // compiled, or nil if nothing is.
-func (modules compiledModulesT) variable(packagePath string, name string) *objectVarT {
+func (modules compiledModulesT) variable(
+	packagePath string,
+	name string,
+) *objectVarT {
 	module := modules[packagePath]
 	if module == nil {
 		return nil
@@ -211,14 +214,16 @@ func (module *moduleT) makeObject() *moduleObjectT {
 	for k, block := range module.codeBlocks {
 		at := module.blockOffsets[k]
 		if module.entryBlocks.Contains(k) {
-			object.addWords(at-methodEntrySize, block.String()+" method entry", methodEntry())
+			object.addWords(at-methodEntrySize, block.String()+" method entry",
+				methodEntry())
 		}
 		object.labels = append(object.labels, objectLabelT{at, block.String()})
 		for _, insts := range block.Instructions {
 			for _, inst := range insts {
 				if inst.isBranch {
 					object.branchPlaces = append(object.branchPlaces,
-						branchPlaceT{id: block.Start.Id, branch: at, takenNext: inst.takenNext})
+						branchPlaceT{id: block.Start.Id, branch: at,
+							takenNext: inst.takenNext})
 				}
 				object.addInst(module, at, inst)
 				at++
@@ -258,7 +263,8 @@ func (module *moduleT) makeObject() *moduleObjectT {
 		object.initProc = module.procOffsets[module.initProc]
 	}
 	if module.entryPoint != nil {
-		object.entrySymbol = procSymbol(module.packagePath, module.procs[0].Var, module.entryPoint)
+		object.entrySymbol = procSymbol(module.packagePath, module.procs[0].Var,
+			module.entryPoint)
 		// The entry point's outputs are its continuation, its closure,
 		// and its inputs.
 		object.entryInputs = len(module.entryPoint.Outputs) - 2

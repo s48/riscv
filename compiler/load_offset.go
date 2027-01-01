@@ -68,7 +68,9 @@ func canAddOffset(ref *cps.ReferenceNodeT, offset int) bool {
 	if ref.Index() != 0 {
 		return false
 	}
-	parts := 0 // how many parts the value has: three for a slice, two for a string, otherwise one
+	// how many parts the value has: three for a slice, two for a string,
+	// otherwise one
+	parts := 0
 	switch call.Primop.Name() {
 	case "pointerRef":
 		parts = len(call.Outputs)
@@ -117,9 +119,15 @@ func makeIntLiteral(value int) *cps.LiteralNodeT {
 // after 'pointer'.  'offset' is a literal.
 type loadOffsetPrimopT struct{}
 
-func (primop *loadOffsetPrimopT) Name() string                                 { return "loadOffset" }
-func (primop *loadOffsetPrimopT) SideEffects(call *cps.CallNodeT) cps.EffectsT { return cps.ReadsState }
-func (primop *loadOffsetPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
+func (primop *loadOffsetPrimopT) Name() string {
+	return "loadOffset"
+}
+func (primop *loadOffsetPrimopT) SideEffects(call *cps.CallNodeT) cps.EffectsT {
+	return cps.ReadsState
+}
+func (primop *loadOffsetPrimopT) RegisterUsage(
+	call *cps.CallNodeT,
+) (regUsesT, regUsesT) {
 	return uses(intIn, nil), partOutputUses(call)
 }
 func (primop *loadOffsetPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {
@@ -138,12 +146,15 @@ func (primop *storeOffsetPrimopT) Name() string { return "storeOffset" }
 func (primop *storeOffsetPrimopT) SideEffects(call *cps.CallNodeT) cps.EffectsT {
 	return cps.WritesState
 }
-func (primop *storeOffsetPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
+func (primop *storeOffsetPrimopT) RegisterUsage(
+	call *cps.CallNodeT,
+) (regUsesT, regUsesT) {
 	inputs := partInputUses(call)
 	inputs[1] = nil
 	inputs[2] = nil
 	return inputs, nil
 }
 func (primop *storeOffsetPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {
-	insts.storeValue(call.Inputs[3:], call.Inputs[0], valueAsInt(call.Inputs[1]), valueAsInt(call.Inputs[2]))
+	insts.storeValue(call.Inputs[3:], call.Inputs[0], valueAsInt(call.Inputs[1]),
+		valueAsInt(call.Inputs[2]))
 }

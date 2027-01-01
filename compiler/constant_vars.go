@@ -100,7 +100,11 @@ func (module *moduleT) foldConstantReads() {
 // that 'pointer', which points to 'offset' in it, points to, either through
 // 'pointer' or through a pointer made from it, with the place's offset in
 // the data.  'visit' may replace the read.
-func visitKnownReads(pointer *cps.VariableT, offset int, visit func(read *cps.CallNodeT, offset int)) {
+func visitKnownReads(
+	pointer *cps.VariableT,
+	offset int,
+	visit func(read *cps.CallNodeT, offset int),
+) {
 	for _, ref := range slices.Clone(pointer.Refs) {
 		call := ref.Parent()
 		if call.Primop.Name() == "pointerRef" {
@@ -137,7 +141,8 @@ func literalPointerOffset(call *cps.CallNodeT) (int, bool) {
 	case "aggregateToPointer", "pointerToAggregate":
 		return 0, true
 	case "fieldPointer":
-		offset, _ := fieldOffset(nodeAggregateType(call.Inputs[0]), valueAsInt(call.Inputs[1]))
+		offset, _ := fieldOffset(nodeAggregateType(call.Inputs[0]),
+			valueAsInt(call.Inputs[1]))
 		return offset, true
 	case "aggregatePart":
 		return valueAsInt(call.Inputs[1]), true

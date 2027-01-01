@@ -191,7 +191,9 @@ func loopCheck(i int) {
 		loopFail(4)
 	}
 
-	if len(loopA) != 4 || len(loopB) != 5 || len(loopEnd) != 0 || loopA[2] != i*10+3 || loopB[0] != i*10+3 {
+	if len(loopA) != 4 || len(loopB) != 5 || len(loopEnd) != 0 ||
+		loopA[2] != i*10+3 || loopB[0] != i*10+3 {
+
 		loopFail(5)
 	}
 	loopA[2] = -i - 1
@@ -199,7 +201,9 @@ func loopCheck(i int) {
 		loopFail(6)
 	}
 
-	if len(loopItems) != 3 || loopItems[0] != i+1 || loopItems[2] != i+3 || *loopField != i {
+	if len(loopItems) != 3 || loopItems[0] != i+1 || loopItems[2] != i+3 ||
+		*loopField != i {
+
 		loopFail(7)
 	}
 	if *loopElem != i {
@@ -221,7 +225,9 @@ func loopCheck(i int) {
 		loopFail(12)
 	}
 
-	if loopPair.count != i || loopPair.left.value != 2*i || loopPair.right != loopList {
+	if loopPair.count != i || loopPair.left.value != 2*i ||
+		loopPair.right != loopList {
+
 		loopFail(13)
 	}
 	for j := 0; j < 3 && j <= i; j++ {

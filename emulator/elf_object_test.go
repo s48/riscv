@@ -54,7 +54,8 @@ func TestObjectLineInfo(t *testing.T) {
 		file    string
 		line    int
 	}
-	want := []rowT{{0, "a.go", 3}, {8, "a.go", 4}, {16, "b.go", 10}, {20, "b.go", 12}}
+	want := []rowT{{0, "a.go", 3}, {8, "a.go", 4}, {16, "b.go", 10},
+		{20, "b.go", 12}}
 	got := []rowT{}
 	for {
 		var entry dwarf.LineEntry
@@ -63,7 +64,8 @@ func TestObjectLineInfo(t *testing.T) {
 			break
 		}
 		if !entry.EndSequence {
-			got = append(got, rowT{entry.Address, filepath.Base(entry.File.Name), entry.Line})
+			got = append(got,
+				rowT{entry.Address, filepath.Base(entry.File.Name), entry.Line})
 		}
 	}
 	if len(got) != len(want) {

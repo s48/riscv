@@ -42,7 +42,8 @@ func makeHeapDump(cpu *emulator.CpuT) *heapDumpT {
 	add := func(start uint64, end uint64) {
 		start &^= 7
 		end = (end + 7) &^ 7
-		region := primitives.RegionT{Address: start, Words: make([]uint64, (end-start)/8)}
+		region := primitives.RegionT{Address: start,
+			Words: make([]uint64, (end-start)/8)}
 		for i := range region.Words {
 			region.Words[i] = read(start + uint64(i)*8)
 		}
@@ -55,11 +56,13 @@ func makeHeapDump(cpu *emulator.CpuT) *heapDumpT {
 	// The bitmap has a bit for each word from its base to the end of the
 	// higher space.
 	bitmapBase := read(thread + compiler.ThreadBitmapBase)
-	heapEnd := max(read(thread+compiler.ThreadHeapLimit), read(thread+compiler.ThreadOtherLimit))
+	heapEnd := max(read(thread+compiler.ThreadHeapLimit),
+		read(thread+compiler.ThreadOtherLimit))
 	bitmap := read(thread + compiler.ThreadBitmap)
 	add(bitmap, bitmap+(heapEnd-bitmapBase+63)/64)
 	add(read(thread+compiler.ThreadHeapBase), read(thread+compiler.ThreadHeapLimit))
-	add(read(thread+compiler.ThreadOtherBase), read(thread+compiler.ThreadOtherLimit))
+	add(read(thread+compiler.ThreadOtherBase),
+		read(thread+compiler.ThreadOtherLimit))
 	return dump
 }
 
@@ -89,7 +92,8 @@ func decodeHeapDump(bytes []byte) (*heapDumpT, error) {
 	dump := &heapDumpT{thread: words[0]}
 	for at := 1; at < len(words); {
 		if len(words) < at+2 || uint64(len(words)-at-2) < words[at+1] {
-			return nil, fmt.Errorf("the heap dump's region at word %d is cut off", at)
+			return nil, fmt.Errorf("the heap dump's region at word %d is cut off",
+				at)
 		}
 		count := int(words[at+1])
 		dump.regions = append(dump.regions, primitives.RegionT{
@@ -115,7 +119,9 @@ func (dump *heapDumpT) copy() *heapDumpT {
 // regions.
 func (dump *heapDumpT) read(address uint64) uint64 {
 	for _, region := range dump.regions {
-		if region.Address <= address && address-region.Address < uint64(len(region.Words))*8 {
+		if region.Address <= address &&
+			address-region.Address < uint64(len(region.Words))*8 {
+
 			return region.Words[(address-region.Address)/8]
 		}
 	}

@@ -48,7 +48,8 @@ func passOnStack(proc *cps.CallNodeT) int {
 	if numArgRegs+1 < len(proc.Outputs) {
 		for i, vart := range proc.Outputs[numArgRegs+1:] {
 			if 0 < len(vart.Refs) {
-				load := cps.MakeCall(cps.LookupPrimop("loadIncoming"), []*cps.VariableT{vart},
+				load := cps.MakeCall(cps.LookupPrimop("loadIncoming"),
+					[]*cps.VariableT{vart},
 					stackArgOffsetNode(numArgRegs+i))
 				cps.InsertCallParent(proc.Next[0], load)
 			}
@@ -57,12 +58,14 @@ func passOnStack(proc *cps.CallNodeT) int {
 	}
 	for _, call := range procCalls(proc) {
 		if call.IsProcCall() {
-			outgoing = max(outgoing, storeStackValues(call, procCallFirstArg(call), "storeOutgoing"))
+			outgoing = max(outgoing,
+				storeStackValues(call, procCallFirstArg(call), "storeOutgoing"))
 			if numArgRegs < len(call.Outputs) {
 				outgoing = max(outgoing, len(call.Outputs)-numArgRegs)
 				for i, vart := range call.Outputs[numArgRegs:] {
 					if vart != nil && 0 < len(vart.Refs) {
-						load := cps.MakeCall(cps.LookupPrimop("loadOutgoing"), []*cps.VariableT{vart},
+						load := cps.MakeCall(cps.LookupPrimop("loadOutgoing"),
+							[]*cps.VariableT{vart},
 							stackArgOffsetNode(numArgRegs+i))
 						cps.InsertCallParent(call.Next[0], load)
 					}
@@ -132,10 +135,16 @@ type stackArgPrimopT struct {
 	isIncoming bool
 }
 
-func (primop *stackArgPrimopT) Name() string                                 { return primop.name }
-func (primop *stackArgPrimopT) SideEffects(call *cps.CallNodeT) cps.EffectsT { return cps.WritesState }
-func (primop *stackArgPrimopT) Simplify(call *cps.CallNodeT)                 {}
-func (primop *stackArgPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
+func (primop *stackArgPrimopT) Name() string {
+	return primop.name
+}
+func (primop *stackArgPrimopT) SideEffects(call *cps.CallNodeT) cps.EffectsT {
+	return cps.WritesState
+}
+func (primop *stackArgPrimopT) Simplify(call *cps.CallNodeT) {}
+func (primop *stackArgPrimopT) RegisterUsage(
+	call *cps.CallNodeT,
+) (regUsesT, regUsesT) {
 	if primop.isStore {
 		return uses(intIn, nil), nil
 	}

@@ -172,7 +172,8 @@ func WriteElf(file *File, filename string) {
 			}
 			usedNames[name] = true
 			progSections = append(progSections,
-				loadedSection{name, flags, prog.Vaddr, progDataOffsets[i], len(prog.Data)})
+				loadedSection{name, flags, prog.Vaddr, progDataOffsets[i],
+					len(prog.Data)})
 		}
 
 		// The section header string table: a leading NUL (for the
@@ -201,7 +202,13 @@ func WriteElf(file *File, filename string) {
 			sectionDataBlocks = append(sectionDataBlocks, make([]byte, delta))
 		}
 
-		sectionHeader := func(nameOffset int, shType elf.SectionType, flags elf.SectionFlag, addr uint64, dataOffset, size int) []byte {
+		sectionHeader := func(
+			nameOffset int,
+			shType elf.SectionType,
+			flags elf.SectionFlag,
+			addr uint64,
+			dataOffset, size int,
+		) []byte {
 			return slices.Concat(
 				uint32Bytes(uint32(nameOffset)),
 				uint32Bytes(uint32(shType)),
@@ -219,14 +226,16 @@ func WriteElf(file *File, filename string) {
 		sectionHeaderBlocks = append(sectionHeaderBlocks, make([]byte, shdrSize))
 		for i, section := range progSections {
 			sectionHeaderBlocks = append(sectionHeaderBlocks,
-				sectionHeader(progNameOffsets[i], elf.SHT_PROGBITS, section.flags, section.addr,
+				sectionHeader(progNameOffsets[i], elf.SHT_PROGBITS, section.flags,
+					section.addr,
 					section.dataOffset, section.size))
 		}
 		for i, section := range file.Sections {
 			pad()
 			sectionDataBlocks = append(sectionDataBlocks, section.Data)
 			sectionHeaderBlocks = append(sectionHeaderBlocks,
-				sectionHeader(debugNameOffsets[i], elf.SHT_PROGBITS, 0, 0, offset, len(section.Data)))
+				sectionHeader(debugNameOffsets[i], elf.SHT_PROGBITS, 0, 0, offset,
+					len(section.Data)))
 			offset += len(section.Data)
 		}
 		pad()
@@ -234,12 +243,14 @@ func WriteElf(file *File, filename string) {
 		sectionDataBlocks = append(sectionDataBlocks, shstrtab)
 		offset += len(shstrtab)
 		sectionHeaderBlocks = append(sectionHeaderBlocks,
-			sectionHeader(shstrtabNameOffset, elf.SHT_STRTAB, 0, 0, shstrtabOffset, len(shstrtab)))
+			sectionHeader(shstrtabNameOffset, elf.SHT_STRTAB, 0, 0, shstrtabOffset,
+				len(shstrtab)))
 
 		pad()
 		shoff = offset
-		shnum = len(progSections) + len(file.Sections) + 2 // the reserved entry and .shstrtab
-		shstrndx = shnum - 1                               // .shstrtab is always last
+		// the reserved entry and .shstrtab
+		shnum = len(progSections) + len(file.Sections) + 2
+		shstrndx = shnum - 1 // .shstrtab is always last
 	}
 
 	execHeader := slices.Concat(
@@ -327,7 +338,8 @@ func WriteElfProgramData(
 	file := &File{EntryPoint: startAddress, Progs: []*Prog{prog}}
 	if 0 < len(data) {
 		if dataAddress%progAlign != 0 {
-			panic(fmt.Sprintf("WriteElfProgramData: data address 0x%x is not page aligned",
+			panic(fmt.Sprintf(
+				"WriteElfProgramData: data address 0x%x is not page aligned",
 				dataAddress))
 		}
 		file.Progs = append(file.Progs, &Prog{

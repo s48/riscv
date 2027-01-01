@@ -15,7 +15,8 @@ func TestPathToPrefix(t *testing.T) {
 	} {
 		prefix := pathToPrefix(test.path)
 		if prefix != test.prefix {
-			t.Errorf("pathToPrefix(%q) = %q, want %q", test.path, prefix, test.prefix)
+			t.Errorf("pathToPrefix(%q) = %q, want %q", test.path, prefix,
+				test.prefix)
 		}
 	}
 }

@@ -37,7 +37,8 @@ var libraryRoutines = []libraryRoutineT{
 	{"concatStrings", generateConcatStrings},
 	{"compareStrings", generateCompareStrings},
 	{"compareBytes", func(insts *riscvInstsT) { generateCompareLoop(insts, 1) }},
-	{"compareDoublewords", func(insts *riscvInstsT) { generateCompareLoop(insts, 8) }},
+	{"compareDoublewords",
+		func(insts *riscvInstsT) { generateCompareLoop(insts, 8) }},
 	{"allocateObject", generateAllocateObject},
 	{"allocateArray", generateAllocateArray},
 }
@@ -68,7 +69,8 @@ func routinesObject() *moduleObjectT {
 		}
 		symbol := routineSymbol(routine.name)
 		object.addWords(starts[i], symbol, bits[starts[i]:end])
-		object.procs = append(object.procs, objectProcT{symbol: symbol, offset: starts[i], global: true})
+		object.procs = append(object.procs,
+			objectProcT{symbol: symbol, offset: starts[i], global: true})
 	}
 	return object
 }
@@ -88,7 +90,8 @@ const routineCallSize = 2
 // linker fills in.
 func (insts *riscvInstsT) callRoutine(name string) {
 	insts.auipc(0, rReturn)
-	insts.instructions[len(insts.instructions)-1].fixup = &fixupT{kind: callSymbol, symbol: routineSymbol(name)}
+	insts.instructions[len(insts.instructions)-1].fixup = &fixupT{kind: callSymbol,
+		symbol: routineSymbol(name)}
 	insts.iFormat(0, rReturn, 0, rReturn, 0x67) // jalr ra, 0(ra)
 }
 
@@ -125,14 +128,16 @@ func generateCopyDoublewords(insts *riscvInstsT) {
 	dest, src, count := reg(10), reg(11), reg(12)
 	unrolled := len(insts.instructions)
 	insts.addImm(count, count, -unrolledWords)
-	insts.branch(4, count, r0, (unrolledWords*2+4)*4) // blt: fewer than unrolledWords are left
+	// blt: fewer than unrolledWords are left
+	insts.branch(4, count, r0, (unrolledWords*2+4)*4)
 	for i := range unrolledWords {
 		insts.load(src, i*8, rTemp)
 		insts.store(rTemp, dest, i*8)
 	}
 	insts.addImm(src, src, unrolledWords*8)
 	insts.addImm(dest, dest, unrolledWords*8)
-	insts.jFormat((unrolled-len(insts.instructions))*4, r0, 0x6f) // j: the next unrolledWords
+	// j: the next unrolledWords
+	insts.jFormat((unrolled-len(insts.instructions))*4, r0, 0x6f)
 	insts.addImm(count, count, unrolledWords)
 	single := len(insts.instructions)
 	insts.branch(0, count, r0, 7*4) // beq: done
@@ -183,7 +188,8 @@ func generateMove(insts *riscvInstsT, dest, src, count any) {
 	down.skipIf(0, count, r0, byteLoop(-1))     // beq: done
 	// j: past the downward copy, at the end of the upward one
 	up.jFormat((len(down.instructions)+1)*4, r0, 0x6f)
-	insts.skipIf(6, src, dest, up) // bltu: copy downward if the source is below the destination
+	// bltu: copy downward if the source is below the destination
+	insts.skipIf(6, src, dest, up)
 	insts.instructions = append(insts.instructions, down.instructions...)
 }
 
@@ -198,12 +204,14 @@ func generateZeroDoublewords(insts *riscvInstsT) {
 	address, count := reg(10), reg(11)
 	unrolled := len(insts.instructions)
 	insts.addImm(count, count, -unrolledWords)
-	insts.branch(4, count, r0, (unrolledWords+3)*4) // blt: fewer than unrolledWords are left
+	// blt: fewer than unrolledWords are left
+	insts.branch(4, count, r0, (unrolledWords+3)*4)
 	for i := range unrolledWords {
 		insts.store(r0, address, i*8)
 	}
 	insts.addImm(address, address, unrolledWords*8)
-	insts.jFormat((unrolled-len(insts.instructions))*4, r0, 0x6f) // j: the next unrolledWords
+	// j: the next unrolledWords
+	insts.jFormat((unrolled-len(insts.instructions))*4, r0, 0x6f)
 	insts.addImm(count, count, unrolledWords)
 	single := len(insts.instructions)
 	insts.branch(0, count, r0, 5*4) // beq: done
@@ -219,7 +227,8 @@ func generateZeroDoublewords(insts *riscvInstsT) {
 // leaves -1, 0, or 1 in a0 as the first is less than, equal to, or
 // greater than the second.  a0-a5 are changed.
 func compareStringsClobbers() []cps.RegisterT {
-	return []cps.RegisterT{rReturn, reg(10), reg(11), reg(12), reg(13), reg(14), reg(15)}
+	return []cps.RegisterT{rReturn, reg(10), reg(11), reg(12), reg(13), reg(14),
+		reg(15)}
 }
 
 func generateCompareStrings(insts *riscvInstsT) {
@@ -402,7 +411,8 @@ func generateArrayAllocation(insts *riscvInstsT) {
 	insts.rFormat(0, size, start, 0, next, 0x33) // add
 	insts.addImm(next, next, ArrayHeaderSize)
 	insts.load(rThread, ThreadHeapLimit, size) // the size is no longer needed
-	insts.branch(7, size, next, 8)             // bgeu: skip the ebreak if limit >= next
+	// bgeu: skip the ebreak if limit >= next
+	insts.branch(7, size, next, 8)
 	insts.trap()
 	insts.store(next, rThread, ThreadHeapPointer)
 	insts.store(descriptor, start, 0)
@@ -413,7 +423,12 @@ func generateArrayAllocation(insts *riscvInstsT) {
 
 // Emits a branch that skips 'block' if 'rs1 <funct3> rs2' (see branch),
 // followed by 'block'.
-func (insts *riscvInstsT) skipIf(funct3 uint32, rs1 any, rs2 any, block *riscvInstsT) {
+func (insts *riscvInstsT) skipIf(
+	funct3 uint32,
+	rs1 any,
+	rs2 any,
+	block *riscvInstsT,
+) {
 	insts.branch(funct3, rs1, rs2, (len(block.instructions)+1)*4)
 	insts.instructions = append(insts.instructions, block.instructions...)
 }
@@ -493,7 +508,8 @@ func generateAppend(insts *riscvInstsT, spread bool) {
 		grow.skipIf(0, rTemp, r0, trap) // beq: it is less than 2^20
 	}
 	grow.addImm(byteCount, byteCount, 7)
-	grow.iFormat(-8, byteCount, 7, byteCount, 0x13) // andi: round up to a multiple of 8
+	// andi: round up to a multiple of 8
+	grow.iFormat(-8, byteCount, 7, byteCount, 0x13)
 
 	// Allocate the new array and copy the old elements into it, after
 	// which 'data' is the new array.  The old elements are copied from
@@ -503,8 +519,9 @@ func generateAppend(insts *riscvInstsT, spread bool) {
 	allocate.addImm(arrayDescriptor, reg(11), 0)
 	allocate.addImm(newCapacity, reg(12), 0)
 	generateArrayAllocation(allocate)
-	allocate.rFormat(0x01, elementSize, oldLength, 0, byteCount, 0x33) // mul: the bytes to copy
-	allocate.addImm(data, reg(11), 0)                                  // from the old array
+	// mul: the bytes to copy
+	allocate.rFormat(0x01, elementSize, oldLength, 0, byteCount, 0x33)
+	allocate.addImm(data, reg(11), 0) // from the old array
 	allocate.addImm(reg(10), data, 0)
 	allocate.addImm(reg(10), reg(12), 0) // to the new one
 	generateMove(allocate, reg(12), reg(11), byteCount)
@@ -514,8 +531,9 @@ func generateAppend(insts *riscvInstsT, spread bool) {
 	// This is the 'else' of the allocation, which it jumps over.
 	empty := &riscvInstsT{}
 	empty.addImm(rThread, data, threadZeroObject)
-	empty.jFormat((len(allocate.instructions)+1)*4, r0, 0x6f) // j: past the allocation
-	grow.skipIf(1, byteCount, r0, empty)                      // bne: the size is not zero
+	// j: past the allocation
+	empty.jFormat((len(allocate.instructions)+1)*4, r0, 0x6f)
+	grow.skipIf(1, byteCount, r0, empty) // bne: the size is not zero
 	grow.instructions = append(grow.instructions, allocate.instructions...)
 	grow.addImm(newCapacity, capacity, 0)
 
@@ -528,9 +546,11 @@ func generateAppend(insts *riscvInstsT, spread bool) {
 	// elements there.  They may overlap the slice's own elements, as
 	// in append(s[:1], s...), which generateMove allows for.
 	insts.rFormat(0x01, elementSize, oldLength, 0, oldLength, 0x33) // mul: the old elements' bytes
-	insts.rFormat(0, oldLength, data, 0, reg(13), 0x33)             // add: the first new element
+	// add: the first new element
+	insts.rFormat(0, oldLength, data, 0, reg(13), 0x33)
 	if spread {
-		insts.rFormat(0x01, elementSize, added, 0, byteCount, 0x33) // mul: the new elements' bytes
+		// mul: the new elements' bytes
+		insts.rFormat(0x01, elementSize, added, 0, byteCount, 0x33)
 		generateMove(insts, reg(13), sourceData, byteCount)
 	}
 
@@ -575,15 +595,17 @@ func generateConcatStrings(insts *riscvInstsT) {
 	insts.addImm(rThread, data, threadZeroObject)
 	allocate := &riscvInstsT{}
 	allocate.addImm(length, reg(10), 7)
-	allocate.iFormat(-8, reg(10), 7, reg(10), 0x13) // andi: round up to a multiple of 8
-	allocate.addImm(arrayDescriptor, reg(11), 0)    // the array descriptor
-	allocate.addImm(length, reg(12), 0)             // the count
+	// andi: round up to a multiple of 8
+	allocate.iFormat(-8, reg(10), 7, reg(10), 0x13)
+	allocate.addImm(arrayDescriptor, reg(11), 0) // the array descriptor
+	allocate.addImm(length, reg(12), 0)          // the count
 	generateArrayAllocation(allocate)
 	allocate.addImm(reg(10), data, 0)
 	allocate.addImm(firstLength, copied, 0)
 	allocate.addImm(data, dest, 0)
 	generateMove(allocate, dest, firstData, firstLength)
-	allocate.rFormat(0, copied, data, 0, dest, 0x33) // add: just past the first string's bytes
+	// add: just past the first string's bytes
+	allocate.rFormat(0, copied, data, 0, dest, 0x33)
 	generateMove(allocate, dest, secondData, secondLength)
 	insts.skipIf(0, length, r0, allocate) // beq: there are no bytes
 
@@ -599,11 +621,13 @@ func generateConcatStrings(insts *riscvInstsT) {
 // elements.  a4 is the descriptor of the array.  The array is left in
 // a0.  It changes ra and a0-a7.
 func sliceToArrayClobbers() []cps.RegisterT {
-	return []cps.RegisterT{rReturn, reg(10), reg(11), reg(12), reg(13), reg(14), reg(15), reg(16), reg(17)}
+	return []cps.RegisterT{rReturn, reg(10), reg(11), reg(12), reg(13), reg(14),
+		reg(15), reg(16), reg(17)}
 }
 
 func generateSliceToArray(insts *riscvInstsT) {
-	data, length, count, byteCount, descriptor := reg(10), reg(11), reg(12), reg(13), reg(14)
+	data, length, count, byteCount, descriptor := reg(10), reg(11), reg(12),
+		reg(13), reg(14)
 	sourceData, copyCount, dest := reg(15), reg(16), reg(17)
 	trap := &riscvInstsT{}
 	trap.trap()

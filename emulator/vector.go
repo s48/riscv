@@ -312,7 +312,8 @@ func (cpu *CpuT) vectorMask(register int) *vectorGroupT {
 func (cpu *CpuT) checkGroup(group *vectorGroupT) *vectorGroupT {
 	count := group.registerCount()
 	if group.register%count != 0 {
-		cpu.vectorPanic("a group of %d registers starts at v%d", count, group.register)
+		cpu.vectorPanic("a group of %d registers starts at v%d", count,
+			group.register)
 	}
 	cpu.vector.largestGroup = max(cpu.vector.largestGroup, count)
 	return group
@@ -321,7 +322,11 @@ func (cpu *CpuT) checkGroup(group *vectorGroupT) *vectorGroupT {
 // Panics if the instruction may not have 'dest' as its output and 'sources'
 // as its inputs.  Overlapping groups are allowed only if the elements can be
 // done in order, with none of the inputs overwritten before it is used.
-func (cpu *CpuT) checkOverlaps(inst uint32, dest *vectorGroupT, sources ...*vectorGroupT) {
+func (cpu *CpuT) checkOverlaps(
+	inst uint32,
+	dest *vectorGroupT,
+	sources ...*vectorGroupT,
+) {
 	cpu.checkMaskOverlap(inst, dest)
 	for _, source := range sources {
 		if !dest.overlaps(source) || dest.width == source.width {
@@ -338,20 +343,26 @@ func (cpu *CpuT) checkOverlaps(inst uint32, dest *vectorGroupT, sources ...*vect
 			// The input has to be at the end of the output.
 			continue
 		}
-		cpu.vectorPanic("the output, v%d, overlaps an input, v%d", dest.register, source.register)
+		cpu.vectorPanic("the output, v%d, overlaps an input, v%d", dest.register,
+			source.register)
 	}
 	cpu.checkSources(inst, sources...)
 }
 
 // The same, but for instructions where the output may not overlap any of the
 // inputs, as the elements come from other places in the inputs.
-func (cpu *CpuT) checkDisjoint(inst uint32, dest *vectorGroupT, sources ...*vectorGroupT) {
+func (cpu *CpuT) checkDisjoint(
+	inst uint32,
+	dest *vectorGroupT,
+	sources ...*vectorGroupT,
+) {
 	if isMasked(inst) && dest.register == 0 {
 		cpu.vectorPanic("the output overlaps the mask")
 	}
 	for _, source := range sources {
 		if dest.overlaps(source) {
-			cpu.vectorPanic("the output, v%d, overlaps an input, v%d", dest.register, source.register)
+			cpu.vectorPanic("the output, v%d, overlaps an input, v%d", dest.register,
+				source.register)
 		}
 	}
 	cpu.checkSources(inst, sources...)
@@ -374,14 +385,19 @@ func (cpu *CpuT) checkSources(inst uint32, sources ...*vectorGroupT) {
 	for i, source := range sources {
 		for _, other := range sources[:i] {
 			if source.width != other.width && source.overlaps(other) {
-				cpu.vectorPanic("v%d is read with two element widths", source.register)
+				cpu.vectorPanic("v%d is read with two element widths",
+					source.register)
 			}
 		}
 	}
 }
 
 // The bytes of the group's elements from 'from' up to 'to'.
-func (vector *vectorStateT) elementBytes(group *vectorGroupT, from int, to int) []byte {
+func (vector *vectorStateT) elementBytes(
+	group *vectorGroupT,
+	from int,
+	to int,
+) []byte {
 	start := group.register * vectorBytes
 	return vector.registers[start+from*group.width : start+to*group.width]
 }
@@ -470,7 +486,8 @@ func (cpu *CpuT) finishTail(dest *vectorGroupT, from int) {
 			vector.setMaskBit(dest.register, i, true)
 		}
 	} else if vector.tailAgnostic {
-		tail := vector.elementBytes(dest, from, dest.registerCount()*vectorBytes/dest.width)
+		tail := vector.elementBytes(dest, from,
+			dest.registerCount()*vectorBytes/dest.width)
 		for i := range tail {
 			tail[i] = 0xFF
 		}
@@ -499,7 +516,9 @@ func (cpu *CpuT) executeVectorMemory(inst uint32, isStore bool) {
 	count := int(inst>>29) + 1
 
 	if mode == 0 && rs2 == 8 { // whole registers
-		if isMasked(inst) || bits.OnesCount(uint(count)) != 1 || (isStore && width != 1) {
+		if isMasked(inst) || bits.OnesCount(uint(count)) != 1 ||
+			(isStore && width != 1) {
+
 			cpu.vectorPanic("not a load or store of whole registers")
 		}
 		group := cpu.checkGroup(&vectorGroupT{vdField(inst), width, count * 8})
@@ -568,12 +587,24 @@ func (cpu *CpuT) executeVectorMemory(inst uint32, isStore bool) {
 
 // Loads or stores the group's first 'count' elements, which are next to
 // each other in memory.
-func (cpu *CpuT) moveElements(group *vectorGroupT, address uint64, count int, isStore bool) {
-	cpu.moveBytes(cpu.vector.elementBytes(group, 0, count), group.width, address, isStore)
+func (cpu *CpuT) moveElements(
+	group *vectorGroupT,
+	address uint64,
+	count int,
+	isStore bool,
+) {
+	cpu.moveBytes(cpu.vector.elementBytes(group, 0, count), group.width, address,
+		isStore)
 }
 
-func (cpu *CpuT) moveElement(group *vectorGroupT, i int, address uint64, isStore bool) {
-	cpu.moveBytes(cpu.vector.elementBytes(group, i, i+1), group.width, address, isStore)
+func (cpu *CpuT) moveElement(
+	group *vectorGroupT,
+	i int,
+	address uint64,
+	isStore bool,
+) {
+	cpu.moveBytes(cpu.vector.elementBytes(group, i, i+1), group.width, address,
+		isStore)
 }
 
 func (cpu *CpuT) moveBytes(data []byte, width int, address uint64, isStore bool) {
@@ -647,11 +678,15 @@ type vectorOpT struct {
 // The operations, by their funct6.
 var opiOps = map[uint32]*vectorOpT{
 	0x00: {"vadd", "vxi", signed, addElements, executeElements, disassembleElements},
-	0x02: {"vsub", "vx", signed, subtractElements, executeElements, disassembleElements},
-	0x03: {"vrsub", "xi", signed, reverseSubtractElements, executeElements, disassembleElements},
-	0x04: {"vminu", "vx", unsigned, minUnsignedElements, executeElements, disassembleElements},
+	0x02: {"vsub", "vx", signed, subtractElements, executeElements,
+		disassembleElements},
+	0x03: {"vrsub", "xi", signed, reverseSubtractElements, executeElements,
+		disassembleElements},
+	0x04: {"vminu", "vx", unsigned, minUnsignedElements, executeElements,
+		disassembleElements},
 	0x05: {"vmin", "vx", signed, minElements, executeElements, disassembleElements},
-	0x06: {"vmaxu", "vx", unsigned, maxUnsignedElements, executeElements, disassembleElements},
+	0x06: {"vmaxu", "vx", unsigned, maxUnsignedElements, executeElements,
+		disassembleElements},
 	0x07: {"vmax", "vx", signed, maxElements, executeElements, disassembleElements},
 	0x09: {"vand", "vxi", signed, andElements, executeElements, disassembleElements},
 	0x0A: {"vor", "vxi", signed, orElements, executeElements, disassembleElements},
@@ -659,31 +694,55 @@ var opiOps = map[uint32]*vectorOpT{
 	0x0C: {"vrgather", "vxu", signed, nil, executeGather, disassembleElements},
 	0x0E: {"vslideup", "xu", signed, nil, executeSlideUp, disassembleElements},
 	0x0F: {"vslidedown", "xu", signed, nil, executeSlideDown, disassembleElements},
-	0x17: {"vmerge", "vxi", signed, nil, executeMerge, disassembleMerge}, // vmv.v if it isn't masked
-	0x18: {"vmseq", "vxi", signed, equalElements, executeCompare, disassembleElements},
-	0x19: {"vmsne", "vxi", signed, notEqualElements, executeCompare, disassembleElements},
-	0x1A: {"vmsltu", "vx", unsigned, lessUnsignedElements, executeCompare, disassembleElements},
+	// vmv.v if it isn't masked
+	0x17: {"vmerge", "vxi", signed, nil, executeMerge, disassembleMerge},
+	0x18: {"vmseq", "vxi", signed, equalElements, executeCompare,
+		disassembleElements},
+	0x19: {"vmsne", "vxi", signed, notEqualElements, executeCompare,
+		disassembleElements},
+	0x1A: {"vmsltu", "vx", unsigned, lessUnsignedElements, executeCompare,
+		disassembleElements},
 	0x1B: {"vmslt", "vx", signed, lessElements, executeCompare, disassembleElements},
-	0x1C: {"vmsleu", "vxi", unsigned, lessOrEqualUnsignedElements, executeCompare, disassembleElements},
-	0x1D: {"vmsle", "vxi", signed, lessOrEqualElements, executeCompare, disassembleElements},
-	0x1E: {"vmsgtu", "xi", unsigned, greaterUnsignedElements, executeCompare, disassembleElements},
-	0x1F: {"vmsgt", "xi", signed, greaterElements, executeCompare, disassembleElements},
-	0x20: {"vsaddu", "vxi", unsigned, addSaturatedUnsignedElements, executeElements, disassembleElements},
-	0x21: {"vsadd", "vxi", signed, addSaturatedElements, executeElements, disassembleElements},
-	0x22: {"vssubu", "vx", unsigned, subtractSaturatedUnsignedElements, executeElements, disassembleElements},
-	0x23: {"vssub", "vx", signed, subtractSaturatedElements, executeElements, disassembleElements},
-	0x25: {"vsll", "vxu", signed, shiftLeftElements, executeElements, disassembleElements},
-	0x27: {"vsmul", "vx", signed, multiplyFractionElements, executeElements, disassembleElements},
-	0x28: {"vsrl", "vxu", unsigned, shiftRightUnsignedElements, executeElements, disassembleElements},
-	0x29: {"vsra", "vxu", signed, shiftRightElements, executeElements, disassembleElements},
-	0x2A: {"vssrl", "vxu", unsigned, shiftRightRoundedUnsignedElements, executeElements, disassembleElements},
-	0x2B: {"vssra", "vxu", signed, shiftRightRoundedElements, executeElements, disassembleElements},
-	0x2C: {"vnsrl", "vxu", unsigned, narrowUnsignedElements, executeNarrow, disassembleWideFirst},
-	0x2D: {"vnsra", "vxu", signed, narrowElements, executeNarrow, disassembleWideFirst},
-	0x2E: {"vnclipu", "vxu", unsigned, clipUnsignedElements, executeNarrow, disassembleWideFirst},
-	0x2F: {"vnclip", "vxu", signed, clipElements, executeNarrow, disassembleWideFirst},
-	0x30: {"vwredsumu", "v", unsigned, addElements, executeWidenReduction, disassembleReduction},
-	0x31: {"vwredsum", "v", signed, addElements, executeWidenReduction, disassembleReduction},
+	0x1C: {"vmsleu", "vxi", unsigned, lessOrEqualUnsignedElements, executeCompare,
+		disassembleElements},
+	0x1D: {"vmsle", "vxi", signed, lessOrEqualElements, executeCompare,
+		disassembleElements},
+	0x1E: {"vmsgtu", "xi", unsigned, greaterUnsignedElements, executeCompare,
+		disassembleElements},
+	0x1F: {"vmsgt", "xi", signed, greaterElements, executeCompare,
+		disassembleElements},
+	0x20: {"vsaddu", "vxi", unsigned, addSaturatedUnsignedElements, executeElements,
+		disassembleElements},
+	0x21: {"vsadd", "vxi", signed, addSaturatedElements, executeElements,
+		disassembleElements},
+	0x22: {"vssubu", "vx", unsigned, subtractSaturatedUnsignedElements,
+		executeElements, disassembleElements},
+	0x23: {"vssub", "vx", signed, subtractSaturatedElements, executeElements,
+		disassembleElements},
+	0x25: {"vsll", "vxu", signed, shiftLeftElements, executeElements,
+		disassembleElements},
+	0x27: {"vsmul", "vx", signed, multiplyFractionElements, executeElements,
+		disassembleElements},
+	0x28: {"vsrl", "vxu", unsigned, shiftRightUnsignedElements, executeElements,
+		disassembleElements},
+	0x29: {"vsra", "vxu", signed, shiftRightElements, executeElements,
+		disassembleElements},
+	0x2A: {"vssrl", "vxu", unsigned, shiftRightRoundedUnsignedElements,
+		executeElements, disassembleElements},
+	0x2B: {"vssra", "vxu", signed, shiftRightRoundedElements, executeElements,
+		disassembleElements},
+	0x2C: {"vnsrl", "vxu", unsigned, narrowUnsignedElements, executeNarrow,
+		disassembleWideFirst},
+	0x2D: {"vnsra", "vxu", signed, narrowElements, executeNarrow,
+		disassembleWideFirst},
+	0x2E: {"vnclipu", "vxu", unsigned, clipUnsignedElements, executeNarrow,
+		disassembleWideFirst},
+	0x2F: {"vnclip", "vxu", signed, clipElements, executeNarrow,
+		disassembleWideFirst},
+	0x30: {"vwredsumu", "v", unsigned, addElements, executeWidenReduction,
+		disassembleReduction},
+	0x31: {"vwredsum", "v", signed, addElements, executeWidenReduction,
+		disassembleReduction},
 }
 
 // Those whose funct6 is that of an operation above, which doesn't have these
@@ -694,51 +753,90 @@ var otherOpiOps = map[uint32]*vectorOpT{
 }
 
 var opmOps = map[uint32]*vectorOpT{
-	0x00: {"vredsum", "v", signed, addElements, executeReduction, disassembleReduction},
-	0x01: {"vredand", "v", signed, andElements, executeReduction, disassembleReduction},
-	0x02: {"vredor", "v", signed, orElements, executeReduction, disassembleReduction},
-	0x03: {"vredxor", "v", signed, xorElements, executeReduction, disassembleReduction},
-	0x04: {"vredminu", "v", unsigned, minUnsignedElements, executeReduction, disassembleReduction},
-	0x05: {"vredmin", "v", signed, minElements, executeReduction, disassembleReduction},
-	0x06: {"vredmaxu", "v", unsigned, maxUnsignedElements, executeReduction, disassembleReduction},
-	0x07: {"vredmax", "v", signed, maxElements, executeReduction, disassembleReduction},
+	0x00: {"vredsum", "v", signed, addElements, executeReduction,
+		disassembleReduction},
+	0x01: {"vredand", "v", signed, andElements, executeReduction,
+		disassembleReduction},
+	0x02: {"vredor", "v", signed, orElements, executeReduction,
+		disassembleReduction},
+	0x03: {"vredxor", "v", signed, xorElements, executeReduction,
+		disassembleReduction},
+	0x04: {"vredminu", "v", unsigned, minUnsignedElements, executeReduction,
+		disassembleReduction},
+	0x05: {"vredmin", "v", signed, minElements, executeReduction,
+		disassembleReduction},
+	0x06: {"vredmaxu", "v", unsigned, maxUnsignedElements, executeReduction,
+		disassembleReduction},
+	0x07: {"vredmax", "v", signed, maxElements, executeReduction,
+		disassembleReduction},
 	0x0E: {"vslide1up", "x", signed, nil, executeSlideUpOne, disassembleElements},
-	0x0F: {"vslide1down", "x", signed, nil, executeSlideDownOne, disassembleElements},
-	0x10: {"vmv", "vx", signed, nil, executeMoveScalar, disassembleMoveScalar}, // and vcpop and vfirst
+	0x0F: {"vslide1down", "x", signed, nil, executeSlideDownOne,
+		disassembleElements},
+	// and vcpop and vfirst
+	0x10: {"vmv", "vx", signed, nil, executeMoveScalar, disassembleMoveScalar},
 	0x12: {"vext", "v", signed, nil, executeExtend, disassembleExtend},
-	0x14: {"vid", "v", signed, nil, executeMaskUnary, disassembleMaskUnary}, // and others, mostly on masks
+	// and others, mostly on masks
+	0x14: {"vid", "v", signed, nil, executeMaskUnary, disassembleMaskUnary},
 	0x17: {"vcompress", "v", signed, nil, executeCompress, disassembleCompress},
-	0x18: {"vmandn", "v", signed, andNotElements, executeMaskLogic, disassembleMaskLogic},
-	0x19: {"vmand", "v", signed, andElements, executeMaskLogic, disassembleMaskLogic},
+	0x18: {"vmandn", "v", signed, andNotElements, executeMaskLogic,
+		disassembleMaskLogic},
+	0x19: {"vmand", "v", signed, andElements, executeMaskLogic,
+		disassembleMaskLogic},
 	0x1A: {"vmor", "v", signed, orElements, executeMaskLogic, disassembleMaskLogic},
-	0x1B: {"vmxor", "v", signed, xorElements, executeMaskLogic, disassembleMaskLogic},
-	0x1C: {"vmorn", "v", signed, orNotElements, executeMaskLogic, disassembleMaskLogic},
-	0x1D: {"vmnand", "v", signed, nandElements, executeMaskLogic, disassembleMaskLogic},
-	0x1E: {"vmnor", "v", signed, norElements, executeMaskLogic, disassembleMaskLogic},
-	0x1F: {"vmxnor", "v", signed, xnorElements, executeMaskLogic, disassembleMaskLogic},
-	0x24: {"vmulhu", "vx", unsigned, multiplyHighElements(unsigned), executeElements, disassembleElements},
-	0x25: {"vmul", "vx", signed, multiplyElements, executeElements, disassembleElements},
-	0x26: {"vmulhsu", "vx", signedFirst, multiplyHighElements(signedFirst), executeElements, disassembleElements},
-	0x27: {"vmulh", "vx", signed, multiplyHighElements(signed), executeElements, disassembleElements},
-	0x29: {"vmadd", "vx", signed, multiplyOldAddElements, executeElements, disassembleMultiplyAdd},
-	0x2B: {"vnmsub", "vx", signed, multiplyOldSubtractElements, executeElements, disassembleMultiplyAdd},
-	0x2D: {"vmacc", "vx", signed, multiplyAddElements, executeElements, disassembleMultiplyAdd},
-	0x2F: {"vnmsac", "vx", signed, multiplySubtractElements, executeElements, disassembleMultiplyAdd},
+	0x1B: {"vmxor", "v", signed, xorElements, executeMaskLogic,
+		disassembleMaskLogic},
+	0x1C: {"vmorn", "v", signed, orNotElements, executeMaskLogic,
+		disassembleMaskLogic},
+	0x1D: {"vmnand", "v", signed, nandElements, executeMaskLogic,
+		disassembleMaskLogic},
+	0x1E: {"vmnor", "v", signed, norElements, executeMaskLogic,
+		disassembleMaskLogic},
+	0x1F: {"vmxnor", "v", signed, xnorElements, executeMaskLogic,
+		disassembleMaskLogic},
+	0x24: {"vmulhu", "vx", unsigned, multiplyHighElements(unsigned), executeElements,
+		disassembleElements},
+	0x25: {"vmul", "vx", signed, multiplyElements, executeElements,
+		disassembleElements},
+	0x26: {"vmulhsu", "vx", signedFirst, multiplyHighElements(signedFirst),
+		executeElements, disassembleElements},
+	0x27: {"vmulh", "vx", signed, multiplyHighElements(signed), executeElements,
+		disassembleElements},
+	0x29: {"vmadd", "vx", signed, multiplyOldAddElements, executeElements,
+		disassembleMultiplyAdd},
+	0x2B: {"vnmsub", "vx", signed, multiplyOldSubtractElements, executeElements,
+		disassembleMultiplyAdd},
+	0x2D: {"vmacc", "vx", signed, multiplyAddElements, executeElements,
+		disassembleMultiplyAdd},
+	0x2F: {"vnmsac", "vx", signed, multiplySubtractElements, executeElements,
+		disassembleMultiplyAdd},
 	0x30: {"vwaddu", "vx", unsigned, addElements, executeWiden, disassembleElements},
 	0x31: {"vwadd", "vx", signed, addElements, executeWiden, disassembleElements},
-	0x32: {"vwsubu", "vx", unsigned, subtractElements, executeWiden, disassembleElements},
-	0x33: {"vwsub", "vx", signed, subtractElements, executeWiden, disassembleElements},
-	0x34: {"vwaddu", "vx", unsigned, addElements, executeWidenSecond, disassembleWideFirst},
-	0x35: {"vwadd", "vx", signed, addElements, executeWidenSecond, disassembleWideFirst},
-	0x36: {"vwsubu", "vx", unsigned, subtractElements, executeWidenSecond, disassembleWideFirst},
-	0x37: {"vwsub", "vx", signed, subtractElements, executeWidenSecond, disassembleWideFirst},
-	0x38: {"vwmulu", "vx", unsigned, multiplyElements, executeWiden, disassembleElements},
-	0x3A: {"vwmulsu", "vx", signedFirst, multiplyElements, executeWiden, disassembleElements},
-	0x3B: {"vwmul", "vx", signed, multiplyElements, executeWiden, disassembleElements},
-	0x3C: {"vwmaccu", "vx", unsigned, multiplyAddElements, executeWidenMultiplyAdd, disassembleMultiplyAdd},
-	0x3D: {"vwmacc", "vx", signed, multiplyAddElements, executeWidenMultiplyAdd, disassembleMultiplyAdd},
-	0x3E: {"vwmaccus", "x", signedFirst, multiplyAddElements, executeWidenMultiplyAdd, disassembleMultiplyAdd},
-	0x3F: {"vwmaccsu", "vx", signedSecond, multiplyAddElements, executeWidenMultiplyAdd, disassembleMultiplyAdd},
+	0x32: {"vwsubu", "vx", unsigned, subtractElements, executeWiden,
+		disassembleElements},
+	0x33: {"vwsub", "vx", signed, subtractElements, executeWiden,
+		disassembleElements},
+	0x34: {"vwaddu", "vx", unsigned, addElements, executeWidenSecond,
+		disassembleWideFirst},
+	0x35: {"vwadd", "vx", signed, addElements, executeWidenSecond,
+		disassembleWideFirst},
+	0x36: {"vwsubu", "vx", unsigned, subtractElements, executeWidenSecond,
+		disassembleWideFirst},
+	0x37: {"vwsub", "vx", signed, subtractElements, executeWidenSecond,
+		disassembleWideFirst},
+	0x38: {"vwmulu", "vx", unsigned, multiplyElements, executeWiden,
+		disassembleElements},
+	0x3A: {"vwmulsu", "vx", signedFirst, multiplyElements, executeWiden,
+		disassembleElements},
+	0x3B: {"vwmul", "vx", signed, multiplyElements, executeWiden,
+		disassembleElements},
+	0x3C: {"vwmaccu", "vx", unsigned, multiplyAddElements, executeWidenMultiplyAdd,
+		disassembleMultiplyAdd},
+	0x3D: {"vwmacc", "vx", signed, multiplyAddElements, executeWidenMultiplyAdd,
+		disassembleMultiplyAdd},
+	0x3E: {"vwmaccus", "x", signedFirst, multiplyAddElements,
+		executeWidenMultiplyAdd, disassembleMultiplyAdd},
+	0x3F: {"vwmaccsu", "vx", signedSecond, multiplyAddElements,
+		executeWidenMultiplyAdd, disassembleMultiplyAdd},
 }
 
 func (cpu *CpuT) executeVector(inst uint32) {
@@ -808,7 +906,8 @@ func (cpu *CpuT) secondInput(op *vectorOpT, inst uint32) *secondInputT {
 	case formOPIVV, formOPMVV:
 		return &secondInputT{group: cpu.vectorGroup(int(field), width)}
 	default:
-		return &secondInputT{value: extendElement(cpu.secondScalar(op, inst), width, op.signs.second())}
+		return &secondInputT{value: extendElement(cpu.secondScalar(op, inst), width,
+			op.signs.second())}
 	}
 }
 
@@ -824,7 +923,11 @@ func (cpu *CpuT) secondScalar(op *vectorOpT, inst uint32) uint64 {
 	return uint64(signExtend(uint64(field), 5))
 }
 
-func (vector *vectorStateT) secondElement(op *vectorOpT, input *secondInputT, i int) int64 {
+func (vector *vectorStateT) secondElement(
+	op *vectorOpT,
+	input *secondInputT,
+	i int,
+) int64 {
 	if input.group == nil {
 		return input.value
 	}
@@ -873,7 +976,12 @@ func executeNarrow(cpu *CpuT, op *vectorOpT, inst uint32) {
 // Computes each element of an output with elements of 'destWidth' bytes from
 // a first input with elements of 'firstWidth' bytes, and a second one with
 // those of the width in vtype.
-func (cpu *CpuT) computeElements(op *vectorOpT, inst uint32, destWidth int, firstWidth int) {
+func (cpu *CpuT) computeElements(
+	op *vectorOpT,
+	inst uint32,
+	destWidth int,
+	firstWidth int,
+) {
 	vector := &cpu.vector
 	dest := cpu.vectorGroup(vdField(inst), destWidth)
 	first := cpu.vectorGroup(vs2Field(inst), firstWidth)
@@ -954,7 +1062,8 @@ func (cpu *CpuT) reduceElements(op *vectorOpT, inst uint32, resultWidth int) {
 	result := vector.element(start, 0, isSigned)
 	for i := range vector.vl {
 		if !isMasked(inst) || vector.maskBit(0, i) {
-			result = op.compute(vector, vector.element(source, i, isSigned), result, 0)
+			result = op.compute(vector, vector.element(source, i, isSigned),
+				result, 0)
 		}
 	}
 	vector.setElement(dest, 0, result)

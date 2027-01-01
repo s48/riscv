@@ -13,7 +13,8 @@ func addSlices(z []int32, x []int32, y []int32) {
 		length := primitives.VectorLength(len(z) - start)
 		xs := primitives.VectorLoad(x[start:], length)
 		ys := primitives.VectorLoad(y[start:], length)
-		primitives.VectorStore(z[start:], primitives.VectorAdd(xs, ys, length), length)
+		primitives.VectorStore(z[start:],
+			primitives.VectorAdd(xs, ys, length), length)
 		start += length
 	}
 }

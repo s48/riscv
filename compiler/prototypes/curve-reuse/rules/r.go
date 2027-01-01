@@ -70,7 +70,13 @@ func rLocalArray10(x int) int {
 	print(t)
 	return 0
 }
-func rPassThrough(x int) int { var a bT; a.n = x; b := passThrough(a); print(b.n); return 0 }
+func rPassThrough(x int) int {
+	var a bT
+	a.n = x
+	b := passThrough(a)
+	print(b.n)
+	return 0
+}
 func rSliceOfLocal10(x int) int {
 	var a [16]uint32
 	t := 0

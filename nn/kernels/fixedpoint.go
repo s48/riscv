@@ -94,7 +94,8 @@ func expOnIntervalBetweenNegativeOneQuarterAnd0Excl(a int32) int32 {
 	// x^4/24 + x^3/6 + x^2/2
 	higherTerms := roundingDivideByPOT(
 		saturatingRoundingDoublingHighMul(x4Over4+x3, constant1Over3)+x2, 1)
-	return constantTerm + saturatingRoundingDoublingHighMul(constantTerm, x+higherTerms)
+	return constantTerm +
+		saturatingRoundingDoublingHighMul(constantTerm, x+higherTerms)
 }
 
 // Returns e^a in Q0.31, where 'a' is Q5.26 and not positive.
@@ -146,9 +147,11 @@ func oneOverOnePlusXForXIn01(a int32) int32 {
 	// https://en.wikipedia.org/wiki/Division_algorithm#Newton.E2.80.93Raphson_division
 	// Refer to that page for the logic behind the 48/17 and 32/17 constants.
 	// x is Q2.29, and becomes 1/halfDenominator.
-	x := constant48Over17 + saturatingRoundingDoublingHighMul(halfDenominator, constantNeg32Over17)
+	x := constant48Over17 +
+		saturatingRoundingDoublingHighMul(halfDenominator, constantNeg32Over17)
 	for i := 0; i < 3; i++ {
-		halfDenominatorTimesX := saturatingRoundingDoublingHighMul(halfDenominator, x)
+		halfDenominatorTimesX := saturatingRoundingDoublingHighMul(halfDenominator,
+			x)
 		oneMinusHalfDenominatorTimesX := oneQ2 - halfDenominatorTimesX
 		// The product is Q4.27.
 		x += saturatingMultiplyByPOT(

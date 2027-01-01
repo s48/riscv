@@ -32,8 +32,12 @@ func init() {
 // Load(address) returns the 64-bit word at 'address'.
 type loadPrimopT struct{}
 
-func (primop *loadPrimopT) Name() string                                 { return "Load" }
-func (primop *loadPrimopT) SideEffects(call *cps.CallNodeT) cps.EffectsT { return cps.ReadsState }
+func (primop *loadPrimopT) Name() string {
+	return "Load"
+}
+func (primop *loadPrimopT) SideEffects(call *cps.CallNodeT) cps.EffectsT {
+	return cps.ReadsState
+}
 func (primop *loadPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
 	return uses(intIn), uses(intOut)
 }
@@ -44,8 +48,12 @@ func (primop *loadPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {
 // Store(address, value) puts 'value' in the 64-bit word at 'address'.
 type storePrimopT struct{}
 
-func (primop *storePrimopT) Name() string                                 { return "Store" }
-func (primop *storePrimopT) SideEffects(call *cps.CallNodeT) cps.EffectsT { return cps.WritesState }
+func (primop *storePrimopT) Name() string {
+	return "Store"
+}
+func (primop *storePrimopT) SideEffects(call *cps.CallNodeT) cps.EffectsT {
+	return cps.WritesState
+}
 func (primop *storePrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
 	return uses(intIn, intIn), nil
 }
@@ -57,16 +65,26 @@ func (primop *storePrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {
 // copyDoublewords library routine, if 'count' is not zero.
 type copyWordsPrimopT struct{}
 
-func (primop *copyWordsPrimopT) Name() string                                 { return "CopyWords" }
-func (primop *copyWordsPrimopT) SideEffects(call *cps.CallNodeT) cps.EffectsT { return cps.WritesState }
-func (primop *copyWordsPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
-	return uses(argSpec(0, cps.EarlyRegUse), argSpec(1, cps.EarlyRegUse), argSpec(2, cps.EarlyRegUse)), nil
+func (primop *copyWordsPrimopT) Name() string {
+	return "CopyWords"
 }
-func (primop *copyWordsPrimopT) ClobberedRegisters(call *cps.CallNodeT) []cps.RegisterT {
+func (primop *copyWordsPrimopT) SideEffects(call *cps.CallNodeT) cps.EffectsT {
+	return cps.WritesState
+}
+func (primop *copyWordsPrimopT) RegisterUsage(
+	call *cps.CallNodeT,
+) (regUsesT, regUsesT) {
+	return uses(argSpec(0, cps.EarlyRegUse), argSpec(1, cps.EarlyRegUse),
+		argSpec(2, cps.EarlyRegUse)), nil
+}
+func (primop *copyWordsPrimopT) ClobberedRegisters(
+	call *cps.CallNodeT,
+) []cps.RegisterT {
 	return copyRoutineClobbers()
 }
 func (primop *copyWordsPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {
-	insts.branch(0, reg(12), r0, 4+routineCallSize*4) // beq: skip the call if the count is zero
+	// beq: skip the call if the count is zero
+	insts.branch(0, reg(12), r0, 4+routineCallSize*4)
 	insts.callRoutine("copyDoublewords")
 }
 
@@ -74,12 +92,20 @@ func (primop *copyWordsPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT
 // zeroDoublewords library routine, which allows a count of zero.
 type zeroWordsPrimopT struct{}
 
-func (primop *zeroWordsPrimopT) Name() string                                 { return "ZeroWords" }
-func (primop *zeroWordsPrimopT) SideEffects(call *cps.CallNodeT) cps.EffectsT { return cps.WritesState }
-func (primop *zeroWordsPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
+func (primop *zeroWordsPrimopT) Name() string {
+	return "ZeroWords"
+}
+func (primop *zeroWordsPrimopT) SideEffects(call *cps.CallNodeT) cps.EffectsT {
+	return cps.WritesState
+}
+func (primop *zeroWordsPrimopT) RegisterUsage(
+	call *cps.CallNodeT,
+) (regUsesT, regUsesT) {
 	return uses(argSpec(0, cps.EarlyRegUse), argSpec(1, cps.EarlyRegUse)), nil
 }
-func (primop *zeroWordsPrimopT) ClobberedRegisters(call *cps.CallNodeT) []cps.RegisterT {
+func (primop *zeroWordsPrimopT) ClobberedRegisters(
+	call *cps.CallNodeT,
+) []cps.RegisterT {
 	return zeroRoutineClobbers()
 }
 func (primop *zeroWordsPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {
@@ -90,7 +116,9 @@ func (primop *zeroWordsPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT
 type threadPrimopT struct{}
 
 func (primop *threadPrimopT) Name() string { return "Thread" }
-func (primop *threadPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
+func (primop *threadPrimopT) RegisterUsage(
+	call *cps.CallNodeT,
+) (regUsesT, regUsesT) {
 	return nil, uses(intOut)
 }
 func (primop *threadPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {
@@ -121,17 +149,28 @@ func (primop *sysReadWritePrimopT) InputKept(call *cps.CallNodeT, i int) bool {
 	return false
 }
 
-func (primop *sysReadWritePrimopT) AddEscapeEdges(graph *backend.EscapeGraphT, call *cps.CallNodeT) {
+func (primop *sysReadWritePrimopT) AddEscapeEdges(
+	graph *backend.EscapeGraphT,
+	call *cps.CallNodeT,
+) {
 	graph.ContentsEscape(call)
 }
-func (primop *sysReadWritePrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
-	inputs := uses(argSpec(0, cps.EarlyRegUse), argSpec(1, cps.EarlyRegUse), argSpec(2, cps.EarlyRegUse))
+func (primop *sysReadWritePrimopT) RegisterUsage(
+	call *cps.CallNodeT,
+) (regUsesT, regUsesT) {
+	inputs := uses(argSpec(0, cps.EarlyRegUse), argSpec(1, cps.EarlyRegUse),
+		argSpec(2, cps.EarlyRegUse))
 	return inputs, uses(argSpec(0, cps.LateRegUse))
 }
-func (primop *sysReadWritePrimopT) ClobberedRegisters(call *cps.CallNodeT) []cps.RegisterT {
+func (primop *sysReadWritePrimopT) ClobberedRegisters(
+	call *cps.CallNodeT,
+) []cps.RegisterT {
 	return systemCallClobbers(reg(10), reg(11), reg(12), rArg7)
 }
-func (primop *sysReadWritePrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {
+func (primop *sysReadWritePrimopT) generate(
+	insts *riscvInstsT,
+	call *cps.CallNodeT,
+) {
 	insts.loadImmediate(primop.number, rArg7)
 	insts.iFormat(0, r0, 0, r0, 0x73) // ecall
 }
@@ -146,7 +185,9 @@ type csrPrimopT struct{ name string }
 func (primop *csrPrimopT) Name() string { return primop.name }
 
 // Reads can have effects, as seed's do.
-func (primop *csrPrimopT) SideEffects(call *cps.CallNodeT) cps.EffectsT { return cps.WritesState }
+func (primop *csrPrimopT) SideEffects(call *cps.CallNodeT) cps.EffectsT {
+	return cps.WritesState
+}
 
 func (primop *csrPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
 	// The CSR number is not in a register, nor is a zero value.
@@ -191,8 +232,12 @@ func isZeroLiteral(node cps.NodeT) bool {
 // Trap() stops the program with an ebreak.
 type trapPrimopT struct{}
 
-func (primop *trapPrimopT) Name() string                                 { return "Trap" }
-func (primop *trapPrimopT) SideEffects(call *cps.CallNodeT) cps.EffectsT { return cps.MayTrap }
+func (primop *trapPrimopT) Name() string {
+	return "Trap"
+}
+func (primop *trapPrimopT) SideEffects(call *cps.CallNodeT) cps.EffectsT {
+	return cps.MayTrap
+}
 func (primop *trapPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
 	return nil, nil
 }

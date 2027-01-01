@@ -39,7 +39,11 @@ type lineEntryT struct {
 // finds its one compile unit.  It returns a nil *dwarf.Data, and no
 // error, if the file has no DWARF info at all (that's not always a
 // test failure: it's the expected result when every record is empty).
-func writeAndOpenDwarf(t *testing.T, address uint64, lines []LineRecord) (*dwarf.Data, *dwarf.Entry) {
+func writeAndOpenDwarf(
+	t *testing.T,
+	address uint64,
+	lines []LineRecord,
+) (*dwarf.Data, *dwarf.Entry) {
 	t.Helper()
 	return writeAndOpenDwarfCode(t, address, testCode, lines)
 }
@@ -47,7 +51,12 @@ func writeAndOpenDwarf(t *testing.T, address uint64, lines []LineRecord) (*dwarf
 // writeAndOpenDwarfCode is writeAndOpenDwarf with the code to match
 // lines against given explicitly, for tests that need a different
 // number of instructions than testCode has.
-func writeAndOpenDwarfCode(t *testing.T, address uint64, code []byte, lines []LineRecord) (*dwarf.Data, *dwarf.Entry) {
+func writeAndOpenDwarfCode(
+	t *testing.T,
+	address uint64,
+	code []byte,
+	lines []LineRecord,
+) (*dwarf.Data, *dwarf.Entry) {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "test.elf")
 	WriteElfProgram(code, address, address, lines, path)
@@ -67,7 +76,11 @@ func writeAndOpenDwarfCode(t *testing.T, address uint64, code []byte, lines []Li
 
 // writeAndReadLines is writeAndOpenDwarf followed by a sequential walk
 // of the whole line number program, across every sequence.
-func writeAndReadLines(t *testing.T, address uint64, lines []LineRecord) []lineEntryT {
+func writeAndReadLines(
+	t *testing.T,
+	address uint64,
+	lines []LineRecord,
+) []lineEntryT {
 	t.Helper()
 	d, cu := writeAndOpenDwarf(t, address, lines)
 	if d == nil {
@@ -80,7 +93,8 @@ func writeAndReadLines(t *testing.T, address uint64, lines []LineRecord) []lineE
 	var result []lineEntryT
 	var entry dwarf.LineEntry
 	for lr.Next(&entry) == nil {
-		result = append(result, lineEntryT{entry.Address, entry.File.Name, entry.Line, entry.EndSequence})
+		result = append(result, lineEntryT{entry.Address, entry.File.Name,
+			entry.Line, entry.EndSequence})
 	}
 	return result
 }
@@ -90,7 +104,12 @@ func writeAndReadLines(t *testing.T, address uint64, lines []LineRecord) []lineE
 // walking the whole table as writeAndReadLines does.  ok is false if
 // pc isn't covered by any sequence -- the gap behavior this file's
 // tests are mainly concerned with.
-func lineAt(t *testing.T, d *dwarf.Data, cu *dwarf.Entry, pc uint64) (file string, line int, ok bool) {
+func lineAt(
+	t *testing.T,
+	d *dwarf.Data,
+	cu *dwarf.Entry,
+	pc uint64,
+) (file string, line int, ok bool) {
 	t.Helper()
 	lr, err := d.LineReader(cu)
 	if err != nil {
@@ -133,7 +152,8 @@ func TestLineInfoRoundTrip(t *testing.T) {
 		{base + 4, "foo.c", 10, true}, // end_sequence, closing out the first run
 		{base + 8, "foo.c", 11, false},
 		{base + 12, "bar.c", 3, false},
-		{base + 16, "bar.c", 3, true}, // end_sequence, at one past the last instruction
+		// end_sequence, at one past the last instruction
+		{base + 16, "bar.c", 3, true},
 	}
 	if !lineEntriesEqual(got, want) {
 		t.Errorf("got line table %+v, want %+v", got, want)
@@ -158,14 +178,19 @@ func TestGapInstructionHasNoLineInfo(t *testing.T) {
 		t.Fatal("got no DWARF info")
 	}
 
-	if file, line, ok := lineAt(t, d, cu, base); !ok || file != "foo.c" || line != 5 {
+	if file, line, ok := lineAt(t, d, cu, base); !ok || file != "foo.c" ||
+		line != 5 {
+
 		t.Errorf("pc=base: got (%q, %d, %v), want (foo.c, 5, true)", file, line, ok)
 	}
 	if _, _, ok := lineAt(t, d, cu, base+4); ok {
 		t.Errorf("pc=base+4 (the gap): got a line info entry, want none")
 	}
-	if file, line, ok := lineAt(t, d, cu, base+8); !ok || file != "foo.c" || line != 6 {
-		t.Errorf("pc=base+8: got (%q, %d, %v), want (foo.c, 6, true)", file, line, ok)
+	if file, line, ok := lineAt(t, d, cu, base+8); !ok || file != "foo.c" ||
+		line != 6 {
+
+		t.Errorf("pc=base+8: got (%q, %d, %v), want (foo.c, 6, true)", file,
+			line, ok)
 	}
 	// One past the end of the code is outside every sequence too.
 	if _, _, ok := lineAt(t, d, cu, base+16); ok {
@@ -193,8 +218,11 @@ func TestMultiInstructionGap(t *testing.T) {
 			t.Errorf("pc=%#x (in the gap): got a line info entry, want none", pc)
 		}
 	}
-	if file, line, ok := lineAt(t, d, cu, base+12); !ok || file != "foo.c" || line != 2 {
-		t.Errorf("pc=base+12: got (%q, %d, %v), want (foo.c, 2, true)", file, line, ok)
+	if file, line, ok := lineAt(t, d, cu, base+12); !ok || file != "foo.c" ||
+		line != 2 {
+
+		t.Errorf("pc=base+12: got (%q, %d, %v), want (foo.c, 2, true)", file,
+			line, ok)
 	}
 }
 
@@ -216,8 +244,11 @@ func TestLeadingAndTrailingGaps(t *testing.T) {
 	if _, _, ok := lineAt(t, d, cu, base); ok {
 		t.Errorf("pc=base (leading gap): got a line info entry, want none")
 	}
-	if file, line, ok := lineAt(t, d, cu, base+4); !ok || file != "foo.c" || line != 1 {
-		t.Errorf("pc=base+4: got (%q, %d, %v), want (foo.c, 1, true)", file, line, ok)
+	if file, line, ok := lineAt(t, d, cu, base+4); !ok || file != "foo.c" ||
+		line != 1 {
+
+		t.Errorf("pc=base+4: got (%q, %d, %v), want (foo.c, 1, true)", file,
+			line, ok)
 	}
 	if _, _, ok := lineAt(t, d, cu, base+12); ok {
 		t.Errorf("pc=base+12 (trailing gap): got a line info entry, want none")
@@ -244,7 +275,8 @@ func TestMismatchedLineCountPanics(t *testing.T) {
 		}
 	}()
 	path := filepath.Join(t.TempDir(), "test.elf")
-	WriteElfProgram(testCode, MemoryStart, MemoryStart, []LineRecord{{Filename: "foo.c", Line: 1}}, path)
+	WriteElfProgram(testCode, MemoryStart, MemoryStart,
+		[]LineRecord{{Filename: "foo.c", Line: 1}}, path)
 }
 
 // A run of instructions that all say the same file and line should
@@ -266,10 +298,14 @@ func TestRepeatedLineIsCompressed(t *testing.T) {
 	}
 
 	// Every address reads back correctly, repeated or not.
-	want := map[uint64]int{base: 1, base + 4: 1, base + 8: 1, base + 12: 2, base + 16: 2}
+	want := map[uint64]int{base: 1, base + 4: 1, base + 8: 1, base + 12: 2,
+		base + 16: 2}
 	for pc, wantLine := range want {
-		if file, line, ok := lineAt(t, d, cu, pc); !ok || file != "foo.c" || line != wantLine {
-			t.Errorf("pc=%#x: got (%q, %d, %v), want (foo.c, %d, true)", pc, file, line, ok, wantLine)
+		if file, line, ok := lineAt(t, d, cu, pc); !ok || file != "foo.c" ||
+			line != wantLine {
+
+			t.Errorf("pc=%#x: got (%q, %d, %v), want (foo.c, %d, true)", pc, file,
+				line, ok, wantLine)
 		}
 	}
 
@@ -282,7 +318,8 @@ func TestRepeatedLineIsCompressed(t *testing.T) {
 	var got []lineEntryT
 	var entry dwarf.LineEntry
 	for lr.Next(&entry) == nil {
-		got = append(got, lineEntryT{entry.Address, entry.File.Name, entry.Line, entry.EndSequence})
+		got = append(got, lineEntryT{entry.Address, entry.File.Name, entry.Line,
+			entry.EndSequence})
 	}
 	wantRows := []lineEntryT{
 		{base, "foo.c", 1, false},

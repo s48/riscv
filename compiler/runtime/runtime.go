@@ -29,5 +29,6 @@ const (
 // headers included.
 func HeapUsed() uint64 {
 	thread := primitives.Thread()
-	return primitives.Load(thread+ThreadHeapPointer) - primitives.Load(thread+ThreadHeapBase)
+	return primitives.Load(thread+ThreadHeapPointer) -
+		primitives.Load(thread+ThreadHeapBase)
 }

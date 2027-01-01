@@ -42,7 +42,8 @@ import (
 // defined in the same object.
 
 var linker = flag.String("ld", "riscv64-unknown-elf-ld", "GNU ld for RISC-V.")
-var objectDir = flag.String("objdir", "", "Keep the objects and the linker script in this directory.")
+var objectDir = flag.String("objdir", "",
+	"Keep the objects and the linker script in this directory.")
 
 // An object being built: its contents, its data section, where each
 // module's code starts, the source line of each instruction, the symbols
@@ -78,7 +79,11 @@ func (object *objectBuilderT) makeText(instCount int) {
 // Puts the instruction 'bits' at byte offset 'at' in .text, from 'line'
 // in the source if it has one, listing it, with the line number, if
 // asked.
-func (object *objectBuilderT) putInst(at int, bits uint32, line emulator.LineRecord) {
+func (object *objectBuilderT) putInst(
+	at int,
+	bits uint32,
+	line emulator.LineRecord,
+) {
 	binary.LittleEndian.PutUint32(object.contents.Text[at:], bits)
 	object.lines[at/4] = line
 	if *printListing {
@@ -268,7 +273,8 @@ func (object *objectBuilderT) writeModuleText(module *moduleObjectT) {
 			symbol, target := object.addressTarget(fixup)
 			if symbol == "" {
 				// Fill in the auipc and the addi after it.
-				code[fixup.at], code[fixup.at+1] = dataAddress(code[fixup.at], code[fixup.at+1], base+target-at)
+				code[fixup.at], code[fixup.at+1] = dataAddress(code[fixup.at],
+					code[fixup.at+1], base+target-at)
 			} else {
 				object.relocateAddress(at, symbol, target)
 			}
@@ -278,7 +284,9 @@ func (object *objectBuilderT) writeModuleText(module *moduleObjectT) {
 	next := 0 // the next label to list
 	for _, run := range module.lines {
 		for range run.count {
-			for *printListing && next < len(module.labels) && module.labels[next].offset <= i {
+			for *printListing && next < len(module.labels) &&
+				module.labels[next].offset <= i {
+
 				fmt.Printf("%s:\n", module.labels[next].name)
 				next++
 			}
@@ -287,7 +295,8 @@ func (object *objectBuilderT) writeModuleText(module *moduleObjectT) {
 		}
 	}
 	if i != len(code) {
-		panicf("%s has lines for %d of its %d instructions", module.packagePath, i, len(code))
+		panicf("%s has lines for %d of its %d instructions", module.packagePath,
+			i, len(code))
 	}
 }
 
@@ -464,7 +473,11 @@ func pathToPrefix(path string) string {
 // loaded.  The objects and the executable are in
 // a temporary directory, or in the -objdir directory, and the executable
 // is copied to 'executableName' if that is not empty.
-func link(modules []*moduleObjectT, entry string, executableName string) *emulator.CpuT {
+func link(
+	modules []*moduleObjectT,
+	entry string,
+	executableName string,
+) *emulator.CpuT {
 	dir := *objectDir
 	if dir != "" {
 		err := os.MkdirAll(dir, 0755)
@@ -560,8 +573,11 @@ var heapSpaceSize = flag.Int("heapspace", 0x10000,
 // The size of each space, checked.
 func spaceSize() int {
 	size := *heapSpaceSize
-	if size <= 0 || size%emulator.BlockSize != 0 || emulator.MaxHeapSpaceSize < size {
-		panicf("-heapspace %d is not a multiple of %d up to %d", size, emulator.BlockSize, emulator.MaxHeapSpaceSize)
+	if size <= 0 || size%emulator.BlockSize != 0 ||
+		emulator.MaxHeapSpaceSize < size {
+
+		panicf("-heapspace %d is not a multiple of %d up to %d", size,
+			emulator.BlockSize, emulator.MaxHeapSpaceSize)
 	}
 	return size
 }
@@ -579,7 +595,8 @@ func startObject(entry string) *emulator.ObjectT {
 	insts := &riscvInstsT{}
 	object := &emulator.ObjectT{
 		Symbols: []*emulator.ObjectSymbolT{
-			{Name: "_start", Section: emulator.TextSection, Global: true, Type: elf.STT_FUNC},
+			{Name: "_start", Section: emulator.TextSection, Global: true,
+				Type: elf.STT_FUNC},
 			{Name: entry, Section: emulator.UndefinedSection, Global: true},
 		},
 	}
@@ -588,7 +605,8 @@ func startObject(entry string) *emulator.ObjectT {
 		at := len(insts.instructions) * 4
 		label := ".L" + name
 		object.AddSymbol(&emulator.ObjectSymbolT{
-			Name: label, Section: emulator.TextSection, Value: uint64(at), Type: elf.STT_NOTYPE})
+			Name: label, Section: emulator.TextSection, Value: uint64(at),
+			Type: elf.STT_NOTYPE})
 		object.AddSymbol(&emulator.ObjectSymbolT{
 			Name: name, Section: emulator.UndefinedSection, Global: true})
 		object.AddTextReloc(&emulator.RelocT{
@@ -650,7 +668,8 @@ func startObject(entry string) *emulator.ObjectT {
 	insts.addImm(rStack, rStack, frameSize)
 
 	object.AddTextReloc(&emulator.RelocT{
-		Offset: uint64(len(insts.instructions) * 4), Type: elf.R_RISCV_JAL, Symbol: entry})
+		Offset: uint64(len(insts.instructions) * 4), Type: elf.R_RISCV_JAL,
+		Symbol: entry})
 	insts.jFormat(0, rReturn, 0x6f)       // jal ra, entry
 	insts.iFormat(93, r0, 0, rArg7, 0x13) // li a7, 93: exit with the value in a0
 	insts.iFormat(0, r0, 0, r0, 0x73)     // ecall

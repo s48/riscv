@@ -49,7 +49,8 @@ func disassembleVectorSet(inst uint32) string {
 		return format("vsetivli", rdName(inst), length, vtypeName((inst>>20)&0x3FF))
 	}
 	if inst>>31 == 0 {
-		return format("vsetvli", rdName(inst), rs1Name(inst), vtypeName((inst>>20)&0x7FF))
+		return format("vsetvli", rdName(inst), rs1Name(inst),
+			vtypeName((inst>>20)&0x7FF))
 	}
 	if inst>>25 == 0x40 {
 		return format("vsetvl", rdName(inst), rs1Name(inst), rs2Name(inst))
@@ -89,7 +90,9 @@ func disassembleVectorMemory(inst uint32, isStore bool) string {
 	count := int(inst>>29) + 1
 
 	if mode == 0 && rs2Field(inst) == 8 { // whole registers
-		if isMasked(inst) || bits.OnesCount(uint(count)) != 1 || (isStore && width != 8) {
+		if isMasked(inst) || bits.OnesCount(uint(count)) != 1 ||
+			(isStore && width != 8) {
+
 			return unknown(inst)
 		}
 		name := fmt.Sprintf("%s%dr", prefix, count)
@@ -103,7 +106,8 @@ func disassembleVectorMemory(inst uint32, isStore bool) string {
 	}
 	switch {
 	case mode == 0 && rs2Field(inst) == 0:
-		return formatMasked(inst, fmt.Sprintf("%se%d.v", prefix, width), vdName(inst), address)
+		return formatMasked(inst, fmt.Sprintf("%se%d.v", prefix, width),
+			vdName(inst), address)
 	case mode == 0 && rs2Field(inst) == 11 && width == 8 && !isMasked(inst):
 		return format(prefix+"m.v", vdName(inst), address)
 	case mode == 2:
@@ -194,7 +198,8 @@ func disassembleMultiplyAdd(op *vectorOpT, form string, inst uint32) string {
 
 // The "s" is because only the first element of the second input is used.
 func disassembleReduction(op *vectorOpT, form string, inst uint32) string {
-	return formatMasked(inst, op.name+".vs", vdName(inst), vs2Name(inst), vs1Name(inst))
+	return formatMasked(inst, op.name+".vs", vdName(inst), vs2Name(inst),
+		vs1Name(inst))
 }
 
 // The mask in a vmerge is an input, and doesn't have the usual ".t".
@@ -243,7 +248,8 @@ func disassembleExtend(op *vectorOpT, form string, inst uint32) string {
 	}
 	name := []string{"vzext", "vsext"}[kind&1]
 	fraction := 1 << (4 - kind/2)
-	return formatMasked(inst, fmt.Sprintf("%s.vf%d", name, fraction), vdName(inst), vs2Name(inst))
+	return formatMasked(inst, fmt.Sprintf("%s.vf%d", name, fraction), vdName(inst),
+		vs2Name(inst))
 }
 
 func disassembleMaskUnary(op *vectorOpT, form string, inst uint32) string {

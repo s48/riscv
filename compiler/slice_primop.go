@@ -79,11 +79,16 @@ func (insts *riscvInstsT) trap() {
 
 type lenPrimopT struct{}
 
-func (primop *lenPrimopT) Name() string                              { return "len" }
-func (primop *lenPrimopT) Simplify(call *cps.CallNodeT)              { letInput(call, 1) }
+func (primop *lenPrimopT) Name() string { return "len" }
+func (primop *lenPrimopT) Simplify(call *cps.CallNodeT) {
+	letInput(call, 1)
+}
 func (primop *lenPrimopT) InputKept(call *cps.CallNodeT, i int) bool { return false }
 
-func (primop *lenPrimopT) AddEscapeEdges(graph *backend.EscapeGraphT, call *cps.CallNodeT) {
+func (primop *lenPrimopT) AddEscapeEdges(
+	graph *backend.EscapeGraphT,
+	call *cps.CallNodeT,
+) {
 	graph.ContentsEscape(call)
 }
 func (primop *lenPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
@@ -95,11 +100,16 @@ func (primop *lenPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {
 
 type capPrimopT struct{}
 
-func (primop *capPrimopT) Name() string                              { return "cap" }
-func (primop *capPrimopT) Simplify(call *cps.CallNodeT)              { letInput(call, 2) }
+func (primop *capPrimopT) Name() string { return "cap" }
+func (primop *capPrimopT) Simplify(call *cps.CallNodeT) {
+	letInput(call, 2)
+}
 func (primop *capPrimopT) InputKept(call *cps.CallNodeT, i int) bool { return false }
 
-func (primop *capPrimopT) AddEscapeEdges(graph *backend.EscapeGraphT, call *cps.CallNodeT) {
+func (primop *capPrimopT) AddEscapeEdges(
+	graph *backend.EscapeGraphT,
+	call *cps.CallNodeT,
+) {
 	graph.ContentsEscape(call)
 }
 func (primop *capPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
@@ -157,12 +167,19 @@ func (primop *sliceIndexPrimopT) Simplify(call *cps.CallNodeT) {
 	call.Primop = cps.LookupPrimop("dataIndex")
 	cps.MarkChanged(call)
 }
-func (primop *sliceIndexPrimopT) InputKept(call *cps.CallNodeT, i int) bool { return false }
+func (primop *sliceIndexPrimopT) InputKept(call *cps.CallNodeT, i int) bool {
+	return false
+}
 
-func (primop *sliceIndexPrimopT) AddEscapeEdges(graph *backend.EscapeGraphT, call *cps.CallNodeT) {
+func (primop *sliceIndexPrimopT) AddEscapeEdges(
+	graph *backend.EscapeGraphT,
+	call *cps.CallNodeT,
+) {
 	graph.ContentsEscape(call)
 }
-func (primop *sliceIndexPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
+func (primop *sliceIndexPrimopT) RegisterUsage(
+	call *cps.CallNodeT,
+) (regUsesT, regUsesT) {
 	return nil, nil
 }
 func (primop *sliceIndexPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {
@@ -186,17 +203,24 @@ func (primop *dataIndexPrimopT) SideEffects(call *cps.CallNodeT) cps.EffectsT {
 	return 0
 }
 
-func (primop *dataIndexPrimopT) InputKept(call *cps.CallNodeT, i int) bool { return false }
+func (primop *dataIndexPrimopT) InputKept(call *cps.CallNodeT, i int) bool {
+	return false
+}
 
 // The output points into the object that the data pointer points into.
 func (primop *dataIndexPrimopT) PointerIntoInput(call *cps.CallNodeT, i int) bool {
 	return i == 0
 }
 
-func (primop *dataIndexPrimopT) AddEscapeEdges(graph *backend.EscapeGraphT, call *cps.CallNodeT) {
+func (primop *dataIndexPrimopT) AddEscapeEdges(
+	graph *backend.EscapeGraphT,
+	call *cps.CallNodeT,
+) {
 	graph.PointsInto(call, 0)
 }
-func (primop *dataIndexPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
+func (primop *dataIndexPrimopT) RegisterUsage(
+	call *cps.CallNodeT,
+) (regUsesT, regUsesT) {
 	if len(call.Inputs) == 3 {
 		return uses(intIn, intIn, intIn), uses(intOut)
 	}
@@ -232,7 +256,9 @@ func (primop *dataIndexPrimopT) Simplify(call *cps.CallNodeT) {
 
 // Without the length, the address is data + index*size, which is linear
 // arithmetic.  With it, the call may trap.
-func (primop *dataIndexPrimopT) Expression(call *cps.CallNodeT) (cps.ExpressionT, int64) {
+func (primop *dataIndexPrimopT) Expression(
+	call *cps.CallNodeT,
+) (cps.ExpressionT, int64) {
 	if len(call.Inputs) == 3 {
 		return cps.NoExpression, 0
 	}
@@ -246,7 +272,8 @@ func (primop *dataIndexPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT
 	index := call.Inputs[len(call.Inputs)-1]
 	out := call.Outputs[0]
 	if len(call.Inputs) == 3 {
-		insts.branch(6, index, call.Inputs[1], 8) // bltu: skip the ebreak if index < length
+		// bltu: skip the ebreak if index < length
+		insts.branch(6, index, call.Inputs[1], 8)
 		insts.trap()
 	}
 	offset, isImmediate := dataIndexOffset(call)
@@ -299,11 +326,17 @@ func (primop *pointerDifferencePrimopT) AddEscapeEdges(
 	call *cps.CallNodeT,
 ) {
 }
-func (primop *pointerDifferencePrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
+func (primop *pointerDifferencePrimopT) RegisterUsage(
+	call *cps.CallNodeT,
+) (regUsesT, regUsesT) {
 	return uses(intIn, intIn), uses(intOut)
 }
-func (primop *pointerDifferencePrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {
-	insts.rFormat(0x20, call.Inputs[1], call.Inputs[0], 0, call.Outputs[0], 0x33) // sub
+func (primop *pointerDifferencePrimopT) generate(
+	insts *riscvInstsT,
+	call *cps.CallNodeT,
+) {
+	// sub
+	insts.rFormat(0x20, call.Inputs[1], call.Inputs[0], 0, call.Outputs[0], 0x33)
 }
 
 //----------------------------------------------------------------
@@ -353,7 +386,8 @@ func (primop *slicePrimopT) ToCps(
 	}
 	if *AddRuntimeChecks {
 		calls.BuildNoOutputCall("checkSliceBounds",
-			cps.CopyNodeTree(low), cps.CopyNodeTree(high), cps.CopyNodeTree(max), capacity)
+			cps.CopyNodeTree(low), cps.CopyNodeTree(high), cps.CopyNodeTree(max),
+			capacity)
 	} else {
 		cps.Erase(capacity)
 	}
@@ -374,13 +408,20 @@ func (primop *slicePrimopT) ToCps(
 type checkSliceBoundsPrimopT struct{}
 
 func (primop *checkSliceBoundsPrimopT) Name() string { return "checkSliceBounds" }
-func (primop *checkSliceBoundsPrimopT) SideEffects(call *cps.CallNodeT) cps.EffectsT {
+func (primop *checkSliceBoundsPrimopT) SideEffects(
+	call *cps.CallNodeT,
+) cps.EffectsT {
 	return cps.MayTrap
 }
-func (primop *checkSliceBoundsPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
+func (primop *checkSliceBoundsPrimopT) RegisterUsage(
+	call *cps.CallNodeT,
+) (regUsesT, regUsesT) {
 	return uses(intIn, intIn, intIn, intIn), nil
 }
-func (primop *checkSliceBoundsPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {
+func (primop *checkSliceBoundsPrimopT) generate(
+	insts *riscvInstsT,
+	call *cps.CallNodeT,
+) {
 	for i := range 3 {
 		// bgeu: skip the ebreak if the next bound is at least this one
 		insts.branch(7, call.Inputs[i+1], call.Inputs[i], 8)
@@ -409,7 +450,9 @@ func (primop *slicePointerPrimopT) Simplify(call *cps.CallNodeT) {
 		return
 	}
 	low := call.Inputs[1]
-	if nodeType(call.Inputs[0]).kind() == pointerType && cps.IsLiteralNode(low) && valueAsInt(low) == 0 {
+	if nodeType(call.Inputs[0]).kind() == pointerType && cps.IsLiteralNode(low) &&
+		valueAsInt(low) == 0 {
+
 		letInput(call, 0)
 		return
 	}
@@ -418,18 +461,31 @@ func (primop *slicePointerPrimopT) Simplify(call *cps.CallNodeT) {
 
 // The output points into the array, or into the object that the data
 // pointer points into.
-func (primop *slicePointerPrimopT) PointerIntoInput(call *cps.CallNodeT, i int) bool {
+func (primop *slicePointerPrimopT) PointerIntoInput(
+	call *cps.CallNodeT,
+	i int,
+) bool {
 	return i == 0
 }
-func (primop *slicePointerPrimopT) InputKept(call *cps.CallNodeT, i int) bool { return false }
+func (primop *slicePointerPrimopT) InputKept(call *cps.CallNodeT, i int) bool {
+	return false
+}
 
-func (primop *slicePointerPrimopT) AddEscapeEdges(graph *backend.EscapeGraphT, call *cps.CallNodeT) {
+func (primop *slicePointerPrimopT) AddEscapeEdges(
+	graph *backend.EscapeGraphT,
+	call *cps.CallNodeT,
+) {
 	graph.PointsInto(call, 0)
 }
-func (primop *slicePointerPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
+func (primop *slicePointerPrimopT) RegisterUsage(
+	call *cps.CallNodeT,
+) (regUsesT, regUsesT) {
 	return uses(intIn, intIn), uses(intOut)
 }
-func (primop *slicePointerPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {
+func (primop *slicePointerPrimopT) generate(
+	insts *riscvInstsT,
+	call *cps.CallNodeT,
+) {
 	x := call.Inputs[0]
 	low := call.Inputs[1]
 	out := call.Outputs[0]
@@ -475,7 +531,8 @@ func (primop *makePrimopT) ToCps(
 		capacity = cps.CopyNodeTree(length)
 	}
 	calls.BuildNoOutputCall("checkSliceBounds",
-		0, cps.CopyNodeTree(length), cps.CopyNodeTree(capacity), cps.CopyNodeTree(capacity))
+		0, cps.CopyNodeTree(length), cps.CopyNodeTree(capacity),
+		cps.CopyNodeTree(capacity))
 	calls.BuildVarCall("newArray", resultVars[0], cps.CopyNodeTree(capacity))
 	calls.BuildVarCall("let", resultVars[1], length)
 	calls.BuildVarCall("let", resultVars[2], capacity)
@@ -494,10 +551,14 @@ func (primop *newArrayPrimopT) Name() string { return "newArray" }
 func (primop *newArrayPrimopT) SideEffects(call *cps.CallNodeT) cps.EffectsT {
 	return cps.MayTrap | cps.Allocates
 }
-func (primop *newArrayPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
+func (primop *newArrayPrimopT) RegisterUsage(
+	call *cps.CallNodeT,
+) (regUsesT, regUsesT) {
 	return uses(argSpec(2, cps.EarlyRegUse)), uses(argSpec(0, cps.LateRegUse))
 }
-func (primop *newArrayPrimopT) ClobberedRegisters(call *cps.CallNodeT) []cps.RegisterT {
+func (primop *newArrayPrimopT) ClobberedRegisters(
+	call *cps.CallNodeT,
+) []cps.RegisterT {
 	return allocateClobbers()
 }
 func (primop *newArrayPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {
@@ -507,7 +568,8 @@ func (primop *newArrayPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT)
 	elementSize := element.sizeBytes()
 	tooBig := func(value any) {
 		insts.iFormat(20, value, 5, rTemp, 0x13) // srli
-		insts.branch(0, rTemp, r0, 8)            // beq: skip the ebreak if it is zero
+		// beq: skip the ebreak if it is zero
+		insts.branch(0, rTemp, r0, 8)
 		insts.trap()
 	}
 	tooBig(count)
@@ -531,12 +593,20 @@ func (primop *newArrayPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT)
 
 type stringConversionPrimopT struct{ name string }
 
-func (primop *stringConversionPrimopT) Name() string                 { return primop.name }
+func (primop *stringConversionPrimopT) Name() string {
+	return primop.name
+}
 func (primop *stringConversionPrimopT) Simplify(call *cps.CallNodeT) {}
-func (primop *stringConversionPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
+func (primop *stringConversionPrimopT) RegisterUsage(
+	call *cps.CallNodeT,
+) (regUsesT, regUsesT) {
 	return nil, nil
 }
-func (primop *stringConversionPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {}
+func (primop *stringConversionPrimopT) generate(
+	insts *riscvInstsT,
+	call *cps.CallNodeT,
+) {
+}
 
 func (primop *stringConversionPrimopT) ToCps(
 	args []cps.NodeT,
@@ -571,17 +641,29 @@ func (primop *copyByteCountPrimopT) InputWritten(call *cps.CallNodeT, i int) boo
 	return i == 0
 }
 
-func (primop *copyByteCountPrimopT) AddEscapeEdges(graph *backend.EscapeGraphT, call *cps.CallNodeT) {
+func (primop *copyByteCountPrimopT) AddEscapeEdges(
+	graph *backend.EscapeGraphT,
+	call *cps.CallNodeT,
+) {
 	graph.ContentsEscape(call)
 }
-func (primop *copyByteCountPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
-	return uses(argSpec(0, cps.EarlyRegUse), argSpec(1, cps.EarlyRegUse), argSpec(2, cps.EarlyRegUse)), nil
+func (primop *copyByteCountPrimopT) RegisterUsage(
+	call *cps.CallNodeT,
+) (regUsesT, regUsesT) {
+	return uses(argSpec(0, cps.EarlyRegUse), argSpec(1, cps.EarlyRegUse),
+		argSpec(2, cps.EarlyRegUse)), nil
 }
-func (primop *copyByteCountPrimopT) ClobberedRegisters(call *cps.CallNodeT) []cps.RegisterT {
+func (primop *copyByteCountPrimopT) ClobberedRegisters(
+	call *cps.CallNodeT,
+) []cps.RegisterT {
 	return copyRoutineClobbers()
 }
-func (primop *copyByteCountPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {
-	insts.branch(0, reg(12), r0, 4+routineCallSize*4) // beq: skip the call if the count is zero
+func (primop *copyByteCountPrimopT) generate(
+	insts *riscvInstsT,
+	call *cps.CallNodeT,
+) {
+	// beq: skip the call if the count is zero
+	insts.branch(0, reg(12), r0, 4+routineCallSize*4)
 	insts.callRoutine("copyBytes")
 }
 
@@ -600,9 +682,13 @@ func (primop *copyByteCountPrimopT) generate(insts *riscvInstsT, call *cps.CallN
 
 type copyPrimopT struct{}
 
-func (primop *copyPrimopT) Name() string                                 { return "copy" }
-func (primop *copyPrimopT) SideEffects(call *cps.CallNodeT) cps.EffectsT { return cps.WritesState }
-func (primop *copyPrimopT) Simplify(call *cps.CallNodeT)                 {}
+func (primop *copyPrimopT) Name() string {
+	return "copy"
+}
+func (primop *copyPrimopT) SideEffects(call *cps.CallNodeT) cps.EffectsT {
+	return cps.WritesState
+}
+func (primop *copyPrimopT) Simplify(call *cps.CallNodeT) {}
 func (primop *copyPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
 	return nil, nil
 }
@@ -634,7 +720,8 @@ func (primop *copyPrimopT) ToCps(
 	elementSize := convertType(dataType.Elem()).sizeBytes()
 	if elementSize != 1 {
 		product := cps.MakeVariable("v", intType)
-		calls.BuildVarCall("*", product, byteCount, cps.MakeLiteral(int64(elementSize), intType))
+		calls.BuildVarCall("*", product, byteCount,
+			cps.MakeLiteral(int64(elementSize), intType))
 		byteCount = cps.MakeReferenceNode(product)
 	}
 	calls.BuildNoOutputCall("moveByteCount", destData, sourceData, byteCount)
@@ -648,7 +735,9 @@ type minMaxPrimopT struct{ name string }
 
 func (primop *minMaxPrimopT) Name() string                 { return primop.name }
 func (primop *minMaxPrimopT) Simplify(call *cps.CallNodeT) {}
-func (primop *minMaxPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
+func (primop *minMaxPrimopT) RegisterUsage(
+	call *cps.CallNodeT,
+) (regUsesT, regUsesT) {
 	return nil, nil
 }
 func (primop *minMaxPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {}
@@ -661,7 +750,8 @@ func (primop *minMaxPrimopT) ToCps(
 	result := resultVars[0]
 	basic, isBasic := result.Type.Underlying().(*types.Basic)
 	if !isBasic || basic.Info()&types.IsInteger == 0 {
-		panicf("%s of %s is not supported, only of integers", primop.name, result.Type)
+		panicf("%s of %s is not supported, only of integers", primop.name,
+			result.Type)
 	}
 	if len(args) == 1 {
 		calls.BuildVarCall("let", result, args[0])
@@ -684,7 +774,9 @@ func (primop *minMaxPrimopT) ToCps(
 type minMaxIntPrimopT struct{ name string }
 
 func (primop *minMaxIntPrimopT) Name() string { return primop.name }
-func (primop *minMaxIntPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
+func (primop *minMaxIntPrimopT) RegisterUsage(
+	call *cps.CallNodeT,
+) (regUsesT, regUsesT) {
 	// The output is written while the inputs are still needed.
 	return uses(intIn, intIn), uses(intEarlyOut)
 }
@@ -718,16 +810,27 @@ func (primop *moveByteCountPrimopT) InputWritten(call *cps.CallNodeT, i int) boo
 	return i == 0
 }
 
-func (primop *moveByteCountPrimopT) AddEscapeEdges(graph *backend.EscapeGraphT, call *cps.CallNodeT) {
+func (primop *moveByteCountPrimopT) AddEscapeEdges(
+	graph *backend.EscapeGraphT,
+	call *cps.CallNodeT,
+) {
 	graph.ContentsEscape(call)
 }
-func (primop *moveByteCountPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
-	return uses(argSpec(0, cps.EarlyRegUse), argSpec(1, cps.EarlyRegUse), argSpec(2, cps.EarlyRegUse)), nil
+func (primop *moveByteCountPrimopT) RegisterUsage(
+	call *cps.CallNodeT,
+) (regUsesT, regUsesT) {
+	return uses(argSpec(0, cps.EarlyRegUse), argSpec(1, cps.EarlyRegUse),
+		argSpec(2, cps.EarlyRegUse)), nil
 }
-func (primop *moveByteCountPrimopT) ClobberedRegisters(call *cps.CallNodeT) []cps.RegisterT {
+func (primop *moveByteCountPrimopT) ClobberedRegisters(
+	call *cps.CallNodeT,
+) []cps.RegisterT {
 	return copyRoutineClobbers()
 }
-func (primop *moveByteCountPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {
+func (primop *moveByteCountPrimopT) generate(
+	insts *riscvInstsT,
+	call *cps.CallNodeT,
+) {
 	insts.callRoutine("moveBytes")
 }
 
@@ -760,7 +863,9 @@ func (primop *appendPrimopT) SideEffects(call *cps.CallNodeT) cps.EffectsT {
 	return cps.WritesState | cps.Allocates
 }
 func (primop *appendPrimopT) Simplify(call *cps.CallNodeT) {}
-func (primop *appendPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
+func (primop *appendPrimopT) RegisterUsage(
+	call *cps.CallNodeT,
+) (regUsesT, regUsesT) {
 	return nil, nil
 }
 func (primop *appendPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {}
@@ -781,11 +886,14 @@ func (primop *appendPrimopT) ToCps(
 	// append(s, x...) is the only form whose arguments after 's' are the
 	// parts of a single value whose data pointer has the same type as
 	// s's: a slice of the same type, or a string added to a []byte.
-	if (len(rest) == 3 || len(rest) == 2) && types.Identical(goNodeType(rest[0]), dataType) {
+	if (len(rest) == 3 || len(rest) == 2) &&
+		types.Identical(goNodeType(rest[0]), dataType) {
+
 		if len(rest) == 3 {
 			cps.Erase(rest[2]) // the slice's capacity
 		}
-		calls.AddPrimopVarsCall("appendSpread", resultVars, data, length, capacity, rest[0], rest[1])
+		calls.AddPrimopVarsCall("appendSpread", resultVars, data, length, capacity,
+			rest[0], rest[1])
 		return
 	}
 	// An aggregate element is stored in place, so its address is its
@@ -807,10 +915,12 @@ func (primop *appendPrimopT) ToCps(
 		pointer := first
 		if 0 < i {
 			pointer = cps.MakeVariable("v", pointerType)
-			calls.BuildVarCall("aggregatePart", pointer, cps.MakeReferenceNode(first), i*elementSize)
+			calls.BuildVarCall("aggregatePart", pointer,
+				cps.MakeReferenceNode(first), i*elementSize)
 		}
 		if isAggregateElement {
-			calls.BuildNoOutputCall("copyAggregate", cps.MakeReferenceNode(pointer), element[0])
+			calls.BuildNoOutputCall("copyAggregate", cps.MakeReferenceNode(pointer),
+				element[0])
 		} else {
 			inputs := append([]cps.NodeT{cps.MakeReferenceNode(pointer)}, element...)
 			calls.AddPrimopVarsCall("pointerSet", nil, inputs...)
@@ -838,13 +948,18 @@ func (primop *appendRoutinePrimopT) InputKept(call *cps.CallNodeT, i int) bool {
 // The new slice's data pointer, and appendElements' pointer to its first
 // new element, may point into the slice's data, if there is room in it.
 // Otherwise the elements are copied to a new array on the heap.
-func (primop *appendRoutinePrimopT) AddEscapeEdges(graph *backend.EscapeGraphT, call *cps.CallNodeT) {
+func (primop *appendRoutinePrimopT) AddEscapeEdges(
+	graph *backend.EscapeGraphT,
+	call *cps.CallNodeT,
+) {
 	graph.ContentsEscape(call)
 	for i := range call.Outputs {
 		graph.AddEdge(graph.Output(call, i), graph.Input(call, 0), 0, "")
 	}
 }
-func (primop *appendRoutinePrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
+func (primop *appendRoutinePrimopT) RegisterUsage(
+	call *cps.CallNodeT,
+) (regUsesT, regUsesT) {
 	inputs := regUsesT{}
 	for i := range call.Inputs {
 		inputs = append(inputs, argSpec(i, cps.EarlyRegUse))
@@ -855,13 +970,19 @@ func (primop *appendRoutinePrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT
 	}
 	return inputs, outputs
 }
-func (primop *appendRoutinePrimopT) ClobberedRegisters(call *cps.CallNodeT) []cps.RegisterT {
+func (primop *appendRoutinePrimopT) ClobberedRegisters(
+	call *cps.CallNodeT,
+) []cps.RegisterT {
 	return appendClobbers()
 }
-func (primop *appendRoutinePrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {
+func (primop *appendRoutinePrimopT) generate(
+	insts *riscvInstsT,
+	call *cps.CallNodeT,
+) {
 	dataType, isPointer := call.Outputs[0].Type.(*nativePointerT)
 	if !isPointer {
-		panicf("%s with a data pointer of type %s", primop.name, call.Outputs[0].Type)
+		panicf("%s with a data pointer of type %s", primop.name,
+			call.Outputs[0].Type)
 	}
 	element := dataType.contents
 	insts.loadImmediate(element.sizeBytes(), reg(15))
@@ -894,16 +1015,27 @@ func (primop *sliceToArrayPrimopT) InputKept(call *cps.CallNodeT, i int) bool {
 	return false
 }
 
-func (primop *sliceToArrayPrimopT) AddEscapeEdges(graph *backend.EscapeGraphT, call *cps.CallNodeT) {
+func (primop *sliceToArrayPrimopT) AddEscapeEdges(
+	graph *backend.EscapeGraphT,
+	call *cps.CallNodeT,
+) {
 	graph.ContentsEscape(call)
 }
-func (primop *sliceToArrayPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
-	return uses(argSpec(0, cps.EarlyRegUse), argSpec(1, cps.EarlyRegUse)), uses(argSpec(0, cps.LateRegUse))
+func (primop *sliceToArrayPrimopT) RegisterUsage(
+	call *cps.CallNodeT,
+) (regUsesT, regUsesT) {
+	return uses(argSpec(0, cps.EarlyRegUse), argSpec(1, cps.EarlyRegUse)),
+		uses(argSpec(0, cps.LateRegUse))
 }
-func (primop *sliceToArrayPrimopT) ClobberedRegisters(call *cps.CallNodeT) []cps.RegisterT {
+func (primop *sliceToArrayPrimopT) ClobberedRegisters(
+	call *cps.CallNodeT,
+) []cps.RegisterT {
 	return sliceToArrayClobbers()
 }
-func (primop *sliceToArrayPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {
+func (primop *sliceToArrayPrimopT) generate(
+	insts *riscvInstsT,
+	call *cps.CallNodeT,
+) {
 	array, isArray := call.Outputs[0].Type.(*nativeArrayT)
 	if !isArray {
 		panicf("sliceToArray to %s", call.Outputs[0].Type)
@@ -926,10 +1058,15 @@ func (primop *errorMessagePrimopT) Name() string { return "errorMessage" }
 func (primop *errorMessagePrimopT) SideEffects(call *cps.CallNodeT) cps.EffectsT {
 	return cps.ReadsState
 }
-func (primop *errorMessagePrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
+func (primop *errorMessagePrimopT) RegisterUsage(
+	call *cps.CallNodeT,
+) (regUsesT, regUsesT) {
 	return uses(intIn), partOutputUses(call)
 }
-func (primop *errorMessagePrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {
+func (primop *errorMessagePrimopT) generate(
+	insts *riscvInstsT,
+	call *cps.CallNodeT,
+) {
 	insts.loadParts(call.Inputs[0], 0, call.Outputs)
 }
 
@@ -949,18 +1086,28 @@ func (primop *concatStringsPrimopT) InputKept(call *cps.CallNodeT, i int) bool {
 	return false
 }
 
-func (primop *concatStringsPrimopT) AddEscapeEdges(graph *backend.EscapeGraphT, call *cps.CallNodeT) {
+func (primop *concatStringsPrimopT) AddEscapeEdges(
+	graph *backend.EscapeGraphT,
+	call *cps.CallNodeT,
+) {
 	graph.ContentsEscape(call)
 }
-func (primop *concatStringsPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
+func (primop *concatStringsPrimopT) RegisterUsage(
+	call *cps.CallNodeT,
+) (regUsesT, regUsesT) {
 	inputs := uses(argSpec(0, cps.EarlyRegUse), argSpec(1, cps.EarlyRegUse),
 		argSpec(2, cps.EarlyRegUse), argSpec(3, cps.EarlyRegUse))
 	return inputs, uses(argSpec(0, cps.LateRegUse), argSpec(1, cps.LateRegUse))
 }
-func (primop *concatStringsPrimopT) ClobberedRegisters(call *cps.CallNodeT) []cps.RegisterT {
+func (primop *concatStringsPrimopT) ClobberedRegisters(
+	call *cps.CallNodeT,
+) []cps.RegisterT {
 	return appendClobbers()
 }
-func (primop *concatStringsPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {
+func (primop *concatStringsPrimopT) generate(
+	insts *riscvInstsT,
+	call *cps.CallNodeT,
+) {
 	insts.loadDescriptorAddress(madeArrayDescriptor(theUint8Type), reg(14))
 	insts.callRoutine("concatStrings")
 	insts.generator.usesHeap = true
@@ -975,12 +1122,20 @@ func (primop *concatStringsPrimopT) generate(insts *riscvInstsT, call *cps.CallN
 
 type constantPartsPrimopT struct{}
 
-func (primop *constantPartsPrimopT) Name() string                 { return "constantParts" }
+func (primop *constantPartsPrimopT) Name() string {
+	return "constantParts"
+}
 func (primop *constantPartsPrimopT) Simplify(call *cps.CallNodeT) {}
-func (primop *constantPartsPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
+func (primop *constantPartsPrimopT) RegisterUsage(
+	call *cps.CallNodeT,
+) (regUsesT, regUsesT) {
 	return nil, nil
 }
-func (primop *constantPartsPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {}
+func (primop *constantPartsPrimopT) generate(
+	insts *riscvInstsT,
+	call *cps.CallNodeT,
+) {
+}
 
 func (primop *constantPartsPrimopT) ToCps(
 	args []cps.NodeT,

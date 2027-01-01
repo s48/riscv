@@ -103,10 +103,13 @@ func (d *DigestT) compress() {
 		s0 := rotr(w[i-15], 1) ^ rotr(w[i-15], 8) ^ (w[i-15] >> 7)
 		w[i] = s1 + w[i-7] + s0 + w[i-16]
 	}
-	a, b, c, dd, e, f, g, h := d.h[0], d.h[1], d.h[2], d.h[3], d.h[4], d.h[5], d.h[6], d.h[7]
+	a, b, c, dd, e, f, g, h := d.h[0], d.h[1], d.h[2], d.h[3], d.h[4], d.h[5],
+		d.h[6], d.h[7]
 	for i := range 80 {
-		t1 := (rotr(e, 14) ^ rotr(e, 18) ^ rotr(e, 41)) + ((e & f) ^ (^e & g)) + h + k[i] + w[i]
-		t2 := (rotr(a, 28) ^ rotr(a, 34) ^ rotr(a, 39)) + ((a & b) ^ (a & c) ^ (b & c))
+		t1 := (rotr(e, 14) ^ rotr(e, 18) ^ rotr(e, 41)) + ((e & f) ^ (^e & g)) + h +
+			k[i] + w[i]
+		t2 := (rotr(a, 28) ^ rotr(a, 34) ^ rotr(a, 39)) +
+			((a & b) ^ (a & c) ^ (b & c))
 		h, g, f, e = g, f, e, dd+t1
 		dd, c, b, a = c, b, a, t1+t2
 	}
