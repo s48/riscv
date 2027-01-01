@@ -504,6 +504,7 @@ type nativeVectorT struct {
 // The types that the primitives package declares for vectors.  They are
 // pointers there, for its simulation of the vector primops, but not here.
 var vectorTypes = map[string]*nativeVectorT{
+	"Int8VectorT":  &nativeVectorT{theInt8Type},
 	"Int32VectorT": &nativeVectorT{theInt32Type},
 }
 

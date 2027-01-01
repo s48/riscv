@@ -122,21 +122,45 @@ func Trap() { panic("Trap") }
 
 // An Int32VectorT is a vector of int32s.  In the simulation it is a pointer
 // to an array that is not changed once it has been returned.
-type Int32VectorT *[int32Lanes]int32
+type Int32VectorT *[vectorLanes]int32
 
-// The compiler assumes that a vector register has 256 bits.
-const int32Lanes = 8
+// An Int8VectorT is a vector of int8s.  It has as many lanes as an Int32VectorT,
+// so it uses only part of a register.
+type Int8VectorT *[vectorLanes]int8
+
+// The compiler assumes that a vector register has 256 bits, which is eight
+// int32s.
+const vectorLanes = 8
 
 // VectorLength returns the number of lanes to use when 'count' elements,
 // which can't be negative, are left to be done.  It is zero only if 'count'
 // is.
-func VectorLength(count int) int { return min(count, int32Lanes) }
+func VectorLength(count int) int { return min(count, vectorLanes) }
 
 // VectorLoad returns a vector of the first 'length' elements of 'from',
 // which must have that many.  The compiled code doesn't check this.
 func VectorLoad(from []int32, length int) Int32VectorT {
 	result := undefinedLanes()
 	copy(result[:length], from[:length])
+	return result
+}
+
+// VectorLoadInt8 is the same as VectorLoad but for int8s.
+func VectorLoadInt8(from []int8, length int) Int8VectorT {
+	result := new([vectorLanes]int8)
+	for i := range result {
+		result[i] = -1 // as undefinedLanes does for int32s
+	}
+	copy(result[:length], from[:length])
+	return result
+}
+
+// VectorExtend returns the first 'length' lanes of 'x' as int32s.
+func VectorExtend(x Int8VectorT, length int) Int32VectorT {
+	result := undefinedLanes()
+	for i := range length {
+		result[i] = int32(x[i])
+	}
 	return result
 }
 
@@ -168,7 +192,7 @@ func VectorSplat(value int32, length int) Int32VectorT {
 // VectorAccumulate returns 'totals' with the first 'length' lanes of 'x' added
 // to it.  Its other lanes are the same as in 'totals'.
 func VectorAccumulate(totals Int32VectorT, x Int32VectorT, length int) Int32VectorT {
-	result := new([int32Lanes]int32)
+	result := new([vectorLanes]int32)
 	*result = *totals
 	for i := range length {
 		result[i] += x[i]
@@ -202,7 +226,7 @@ func VectorMultiply(x Int32VectorT, y Int32VectorT, length int) Int32VectorT {
 // A new vector whose lanes all have a value that is unlikely to be right, for
 // those that are not set.
 func undefinedLanes() Int32VectorT {
-	result := new([int32Lanes]int32)
+	result := new([vectorLanes]int32)
 	for i := range result {
 		result[i] = -1
 	}

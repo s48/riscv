@@ -28,8 +28,10 @@ func init() {
 	addPrimop(&vectorLengthPrimopT{"VectorLengthKeep", true})
 	addPrimop(&setVectorLengthPrimopT{"setVectorLength", false})
 	addPrimop(&setVectorLengthPrimopT{"setVectorLengthKeep", true})
-	addPrimop(&vectorLoadPrimopT{})
+	addPrimop(&vectorLoadPrimopT{"VectorLoad", 4})
+	addPrimop(&vectorLoadPrimopT{"VectorLoadInt8", 1})
 	addPrimop(&vectorStorePrimopT{})
+	addPrimop(&vectorExtendPrimopT{})
 	addPrimop(&vectorAddPrimopT{})
 	addPrimop(&vectorMultiplyPrimopT{})
 	addPrimop(&vectorSplatPrimopT{})
@@ -47,8 +49,11 @@ func systemCallClobbers(changed ...cps.RegisterT) []cps.RegisterT {
 //----------------------------------------------------------------
 
 // The vtype for int32 lanes that each take 32 bits of a register, so that a
-// vector is one register.  There is only one width, as all lanes are int32s.
-func int32VectorType(keepsLanes bool) int {
+// vector is one register.  This is also used for int8 vectors, which have as
+// many lanes and so take up a quarter of a register.  All that is done with
+// those is to load them, which has their width in the instruction, and extend
+// them, which goes by the width of its output.
+func vectorTypeBits(keepsLanes bool) int {
 	vtype := 2<<3 | // the lanes' width is 8 << 2 bits
 		1<<7 // the lanes that a mask leaves out may be changed
 	if !keepsLanes {
@@ -76,7 +81,7 @@ func (primop *vectorLengthPrimopT) Simplify(call *cps.CallNodeT) {
 		simplify.DefaultSimplify(call)
 		return
 	}
-	literal.Value = constant.MakeInt64(int64(min(valueAsInt(literal), int32Lanes)))
+	literal.Value = constant.MakeInt64(int64(min(valueAsInt(literal), vectorLanes)))
 	call.Primop = cps.LookupPrimop("let")
 	cps.MarkChanged(call)
 }
@@ -90,7 +95,7 @@ func (primop *vectorLengthPrimopT) generate(
 	call *cps.CallNodeT,
 ) {
 	// vsetvli
-	insts.iFormat(int32VectorType(primop.keepsLanes), call.Inputs[0], 7,
+	insts.iFormat(vectorTypeBits(primop.keepsLanes), call.Inputs[0], 7,
 		call.Outputs[0], 0x57)
 }
 
@@ -119,7 +124,7 @@ func (primop *setVectorLengthPrimopT) generate(
 	insts *riscvInstsT,
 	call *cps.CallNodeT,
 ) {
-	vtype := int32VectorType(primop.keepsLanes)
+	vtype := vectorTypeBits(primop.keepsLanes)
 	length := lengthOf(call.Inputs[0])
 	if length.variable != nil {
 		insts.iFormat(vtype, call.Inputs[0], 7, r0, 0x57) // vsetvli
@@ -130,11 +135,15 @@ func (primop *setVectorLengthPrimopT) generate(
 	insts.iFormat(vtype-1<<10, reg(length.literal), 7, r0, 0x57)
 }
 
-// VectorLoad(from, length) loads the elements that 'from' points to.  In Go
-// 'from' is a slice, whose length and capacity the simplifier removes.
-type vectorLoadPrimopT struct{}
+// VectorLoad(from, length) loads the int32s that 'from' points to, and
+// VectorLoadInt8(from, length) does the same for int8s.  In Go 'from' is a slice,
+// whose length and capacity the simplifier removes.
+type vectorLoadPrimopT struct {
+	name        string
+	elementSize int // in bytes
+}
 
-func (primop *vectorLoadPrimopT) Name() string { return "VectorLoad" }
+func (primop *vectorLoadPrimopT) Name() string { return primop.name }
 func (primop *vectorLoadPrimopT) SideEffects(
 	call *cps.CallNodeT,
 ) cps.EffectsT {
@@ -163,7 +172,8 @@ func (primop *vectorLoadPrimopT) RegisterUsage(
 	return uses(intIn, nil), uses(vectorOut)
 }
 func (primop *vectorLoadPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {
-	insts.vectorMemory(0x07, call.Inputs[0], call.Outputs[0]) // vle32.v
+	// vle32.v or vle8.v
+	insts.vectorMemory(0x07, primop.elementSize, call.Inputs[0], call.Outputs[0])
 }
 
 // VectorStore(to, value, length) stores 'value' in the elements that 'to'
@@ -192,7 +202,7 @@ func (primop *vectorStorePrimopT) RegisterUsage(
 	return uses(intIn, vectorIn, nil), nil
 }
 func (primop *vectorStorePrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {
-	insts.vectorMemory(0x27, call.Inputs[0], call.Inputs[1]) // vse32.v
+	insts.vectorMemory(0x27, 4, call.Inputs[0], call.Inputs[1]) // vse32.v
 }
 
 // Removes the length and capacity of the slice that is the first input of
@@ -207,8 +217,40 @@ func simplifyVectorMemory(call *cps.CallNodeT, count int) {
 }
 
 // Loads 'vector' from 'address', or stores it there, depending on 'op'.
-func (insts *riscvInstsT) vectorMemory(op uint32, address any, vector any) {
-	insts.rFormat(1, r0, address, 6, vector, op) // 1 = no mask, 6 = 32-bit elements
+// 'elementSize' is the size of its elements in bytes, which is 1 or 4.
+func (insts *riscvInstsT) vectorMemory(
+	op uint32,
+	elementSize int,
+	address any,
+	vector any,
+) {
+	width := uint32(0) // 8 bits
+	if elementSize == 4 {
+		width = 6 // 32 bits
+	}
+	insts.rFormat(1, r0, address, width, vector, op) // 1 = no mask
+}
+
+// VectorExtend(x, length) converts the int8 in each lane of 'x' to an int32.
+type vectorExtendPrimopT struct{}
+
+func (primop *vectorExtendPrimopT) Name() string           { return "VectorExtend" }
+func (primop *vectorExtendPrimopT) lengthUse() (int, bool) { return 1, false }
+
+// 'x' is used late because the instruction isn't allowed to have the same
+// register for its input and its output, as the lanes are not in the same places
+// in the two.
+func (primop *vectorExtendPrimopT) RegisterUsage(
+	call *cps.CallNodeT,
+) (regUsesT, regUsesT) {
+	return uses(vectorLateIn, nil), uses(vectorOut)
+}
+func (primop *vectorExtendPrimopT) generate(
+	insts *riscvInstsT,
+	call *cps.CallNodeT,
+) {
+	// vsext.vf4, whose number goes where that of a second input would.
+	insts.rFormat(0x12<<1|1, call.Inputs[0], reg(5), 2, call.Outputs[0], 0x57)
 }
 
 // VectorAdd(x, y, length) adds the elements in each lane.  Either 'x' or 'y',
@@ -468,8 +510,9 @@ func (insts *riscvInstsT) vectorArith(funct6 uint32, x any, y cps.NodeT, out any
 // Vectorizing loops, for which these are cps.VectorizablePrimopTs.  Only
 // loads, stores, additions, and multiplications of int32s can be vectorized.
 
-// The compiler assumes that a vector register has 256 bits.
-const int32Lanes = 8
+// The number of lanes in a vector, whatever the type of its elements.  The
+// compiler assumes that a vector register has 256 bits, which is eight int32s.
+const vectorLanes = 8
 
 // The vector version of a call that is done by 'primopName' on int32s.
 // 'addressIndex' is the index of its input that is an address, or -1.
@@ -480,7 +523,7 @@ func int32VectorCall(primopName string, addressIndex int) *cps.VectorCallT {
 		AddressIndex: addressIndex,
 		TotalIndex:   -1,
 		ElementSize:  4,
-		Lanes:        int32Lanes,
+		Lanes:        vectorLanes,
 	}
 }
 

@@ -389,6 +389,60 @@ func vectorMultiply(n int) int {
 	return 0
 }
 
+// The same loop as in the fully connected and convolution kernels.
+func dotInt8s(x []int8, y []int8, xOffset int32, yOffset int32) int32 {
+	totals := primitives.VectorSplat(0, 8)
+	for i := 0; i < len(x); {
+		length := primitives.VectorLength(len(x) - i)
+		xs := primitives.VectorExtend(
+			primitives.VectorLoadInt8(x[i:], length), length)
+		ys := primitives.VectorExtend(
+			primitives.VectorLoadInt8(y[i:], length), length)
+		xs = primitives.VectorAdd(xs, primitives.VectorSplat(xOffset, 8), length)
+		ys = primitives.VectorAdd(ys, primitives.VectorSplat(yOffset, 8), length)
+		totals = primitives.VectorAccumulate(totals,
+			primitives.VectorMultiply(xs, ys, length), length)
+		i += length
+	}
+	return primitives.VectorSum(totals, 8)
+}
+
+// Vectors of int8s that are loop variables, and that are still needed after they
+// have been extended.
+func rotateInt8s(z []int32, x []int8, count int) {
+	a := primitives.VectorLoadInt8(x, 8)
+	b := primitives.VectorLoadInt8(x[3:], 8)
+	c := primitives.VectorLoadInt8(x[9:], 5)
+	totals := primitives.VectorSplat(0, 8)
+	for range count {
+		totals = primitives.VectorAdd(totals, primitives.VectorExtend(a, 8), 8)
+		a, b, c = b, c, a
+	}
+	primitives.VectorStore(z, totals, 8)
+	primitives.VectorStore(z[8:], primitives.VectorExtend(a, 5), 5)
+	primitives.VectorStore(z[16:], primitives.VectorExtend(b, 5), 5)
+}
+
+func vectorInt8(n int) int {
+	x := make([]int8, n+16)
+	y := make([]int8, n+16)
+	for i := range x {
+		x[i] = int8(i*i*37 - 128)
+		y[i] = int8(127 - i*91)
+	}
+	z := make([]int32, 24)
+	sum := 0
+	for count := range n + 1 {
+		// The addresses are not multiples of four.
+		sum = sum*31 + int(dotInt8s(x[:count], y[1:], 128, int32(count)))
+		sum = sum*31 + int(dotInt8s(x[3:3+count], x[2:], int32(-count), 7))
+		rotateInt8s(z, x[count:], count%5)
+		sum = vectorMix(sum, z)
+	}
+	print(sum)
+	return 0
+}
+
 // The rest are errors, as they need what the compiler can't do yet.
 
 // 'xs' is in a register that the call to print changes.

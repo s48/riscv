@@ -56,7 +56,7 @@ func lengthOf(node cps.NodeT) vectorLengthT {
 		return vectorLengthT{variable: ref.Variable}
 	}
 	literal := valueAsInt(node)
-	if literal < 0 || int32Lanes < literal {
+	if literal < 0 || vectorLanes < literal {
 		panicf("a vector can't have %d lanes", literal)
 	}
 	return vectorLengthT{literal: literal}
