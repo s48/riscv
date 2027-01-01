@@ -368,7 +368,7 @@ var tests = []*testT{
 	{"vectorVariables", []uint64{12},
 		[]uint64{uint64(-535235916192361031 & 0xFFFFFFFFFFFFFFFF)}, 0},
 	{"vectorLengths", []uint64{20},
-		[]uint64{uint64(-4930610119365875828 & 0xFFFFFFFFFFFFFFFF)}, 486},
+		[]uint64{uint64(-4930610119365875828 & 0xFFFFFFFFFFFFFFFF)}, 483},
 	{"vectorMultiply", []uint64{12},
 		[]uint64{3804104343423887786}, 0},
 	{"vectorInt8", []uint64{40},
@@ -545,14 +545,14 @@ var bugTests = []*testT{}
 var vectorizeTests = []*testT{
 	{"vectorizeAdd", []uint64{40}, []uint64{696089676487012676}, 222},
 	{"vectorizeOverlap", []uint64{10},
-		[]uint64{uint64(-7654717683956322174 & 0xFFFFFFFFFFFFFFFF)}, 172},
+		[]uint64{uint64(-7654717683956322174 & 0xFFFFFFFFFFFFFFFF)}, 170},
 	{"vectorizeKnown", []uint64{40}, []uint64{
 		uint64(-8253642581744774399 & 0xFFFFFFFFFFFFFFFF),
 		uint64(-149817991976681049 & 0xFFFFFFFFFFFFFFFF),
 	}, 252},
 	{"vectorizeCounts", []uint64{30},
-		[]uint64{5656127416508266492, 1715472239670536555}, 528},
-	{"vectorizeUniform", []uint64{40}, []uint64{2782454402139536630}, 612},
+		[]uint64{5656127416508266492, 1715472239670536555}, 520},
+	{"vectorizeUniform", []uint64{40}, []uint64{2782454402139536630}, 522},
 	{"vectorizeNot", []uint64{20}, []uint64{
 		uint64(-7600217463863741658 & 0xFFFFFFFFFFFFFFFF),
 		301742784,
@@ -560,13 +560,13 @@ var vectorizeTests = []*testT{
 	}, 534},
 	{"vectorizeNotStop", []uint64{20}, []uint64{409181780034748213}, 123},
 	{"vectorizeSums", []uint64{40},
-		[]uint64{7447074239539544948, uint64(-448549595 & 0xFFFFFFFFFFFFFFFF)}, 866},
+		[]uint64{7447074239539544948, uint64(-448549595 & 0xFFFFFFFFFFFFFFFF)}, 790},
 	{"vectorizeNotSums", []uint64{30},
 		[]uint64{uint64(-628103555099099813 & 0xFFFFFFFFFFFFFFFF)}, 338},
 	{"vectorizeInt8s", []uint64{40},
 		[]uint64{6135734296265944814, uint64(-334 & 0xFFFFFFFFFFFFFFFF)}, 460},
 	{"vectorizeNotInt8s", []uint64{20},
-		[]uint64{uint64(-6176663244038866109 & 0xFFFFFFFFFFFFFFFF)}, 331},
+		[]uint64{uint64(-6176663244038866109 & 0xFFFFFFFFFFFFFFFF)}, 327},
 }
 
 // Tests in trap.go of the run-time checks, each of which must end by

@@ -526,6 +526,29 @@ instructions per multiply-accumulate, against g++'s 13.7, 11.7 and
     by up to 1%.
   - The TLS client's code shrank from 135,092 bytes to 134,704. Compiling
     and running `averagePool` takes about 1% longer, and 5% with `-unroll`.
+- **Spilling by where the loads go** (done, 2027-01-01). When there was no
+  register for part of a value's path to a use, the register allocator still
+  put as much of the rest of the path in registers as it could. That loads
+  the value as early as possible, even if it is only needed on a path that is
+  almost never executed. Spilling part of a value now looks at all of the
+  value's links that could be in memory, uses a minimum cut to find where
+  loading it takes the fewest loads according to the block counts, and spills
+  the links that are then of no use, including ones that already had
+  registers (`spill` in transform's `regs/reg_spill.go`).
+  - Unchecked and with `-unroll`, `keywordSpotting` went from 23,521,248
+    instructions to 23,066,598, and from 15,422,207 to 14,967,557 with
+    `-vectorize` as well. With a profile the second is 14,913,181, down
+    from 15,248,827.
+  - With estimated counts `averagePool` executes 64 more instructions, one
+    for each output, and `softmax` 45 more. With a profile both execute
+    fewer than before.
+  - Doing the cut once, after registers had been assigned, was tried first.
+    It did as well on most kernels, but the registers that it freed couldn't
+    be used for anything else, and `depthwiseConvolution` was 0.3% slower
+    with a profile.
+  - Constants are only looked at when some part of their path is spilled.
+    Doing it for every constant made `depthwiseConvolution` 0.9% slower with
+    a profile and none of the kernels faster.
 - **Load and store offsets** (done, 2026-12-29). A load or a store at a
   fixed distance from a pointer, such as of a field or an element with a
   constant index, uses the instruction's 12-bit offset instead of

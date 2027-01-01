@@ -59,8 +59,12 @@ would make this repeatable on the TLS code.
   that reorders calls to reduce pressure.
 - **The register allocator** (noted 2026-12-29) never reconsiders a link
   that it has spilled. Merging now refuses a link only if the coloring
-  algorithm would then fail (see `COMPLETED.md`), so what is left to
-  improve is which links are spilled. Two things that were tried:
+  algorithm would then fail, and spilling one also spills the others that
+  are then of no use (see `COMPLETED.md` for both). What is left to improve
+  is the order in which links get registers, and where values are stored.
+  A value that is ever in memory is stored where it is created, even if
+  that is executed more often than the places where it is spilled. Two
+  things that were tried, before the change to spilling:
   - A link for a variable that is live across a loop but not used in it is
     as long as the whole loop, so that it comes after shorter links with
     similar counts. Counting its length as zero, or putting it before
