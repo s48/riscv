@@ -64,13 +64,16 @@ func checkVectorLengths(proc *cps.CallNodeT) {
 		if isUser {
 			ref, isRef := call.Inputs[primop.lengthInput()].(*cps.ReferenceNodeT)
 			if length == nil || !isRef || ref.Variable != length {
-				panicf("the length of %s is not from the last VectorLength before it", call.Primop.Name())
+				panicf("the length of %s is not from the last VectorLength before it",
+					call.Primop.Name())
 			}
 		}
 		clobbers, isClobberer := call.Primop.(cps.ClobbersRegistersT)
 		if call.Primop.Name() == "VectorLength" {
 			length = call.Outputs[0]
-		} else if isClobberer && slices.Contains(clobbers.ClobberedRegisters(call), vectorRegs[0]) {
+		} else if isClobberer &&
+			slices.Contains(clobbers.ClobberedRegisters(call), vectorRegs[0]) {
+
 			length = nil // what changes the vector registers can also change vl
 		}
 		for _, input := range call.Inputs {
@@ -98,28 +101,49 @@ const int32VectorType = 2<<3 | // the lanes' width is 8 << 2 bits
 type vectorLengthPrimopT struct{}
 
 func (primop *vectorLengthPrimopT) Name() string { return "VectorLength" }
-func (primop *vectorLengthPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
+func (primop *vectorLengthPrimopT) RegisterUsage(
+	call *cps.CallNodeT,
+) (regUsesT, regUsesT) {
 	return uses(intIn), uses(intOut)
 }
-func (primop *vectorLengthPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {
-	insts.iFormat(int32VectorType, call.Inputs[0], 7, call.Outputs[0], 0x57) // vsetvli
+func (primop *vectorLengthPrimopT) generate(
+	insts *riscvInstsT,
+	call *cps.CallNodeT,
+) {
+	// vsetvli
+	insts.iFormat(int32VectorType, call.Inputs[0], 7, call.Outputs[0], 0x57)
 }
 
 // VectorLoad(from, length) loads the elements that 'from' points to.  In Go
 // 'from' is a slice, whose length and capacity the simplifier removes.
 type vectorLoadPrimopT struct{}
 
-func (primop *vectorLoadPrimopT) Name() string                                 { return "VectorLoad" }
-func (primop *vectorLoadPrimopT) SideEffects(call *cps.CallNodeT) cps.EffectsT { return cps.ReadsState }
-func (primop *vectorLoadPrimopT) lengthInput() int                             { return 1 }
+func (primop *vectorLoadPrimopT) Name() string { return "VectorLoad" }
+func (primop *vectorLoadPrimopT) SideEffects(
+	call *cps.CallNodeT,
+) cps.EffectsT {
+	return cps.ReadsState
+}
+func (primop *vectorLoadPrimopT) lengthInput() int { return 1 }
 func (primop *vectorLoadPrimopT) Simplify(call *cps.CallNodeT) {
 	simplifyVectorMemory(call, 2)
 }
-func (primop *vectorLoadPrimopT) InputKept(call *cps.CallNodeT, i int) bool { return false }
+func (primop *vectorLoadPrimopT) InputKept(
+	call *cps.CallNodeT,
+	i int,
+) bool {
+	return false
+}
 
 // What is loaded has no pointers in it.
-func (primop *vectorLoadPrimopT) AddEscapeEdges(graph *backend.EscapeGraphT, call *cps.CallNodeT) {}
-func (primop *vectorLoadPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
+func (primop *vectorLoadPrimopT) AddEscapeEdges(
+	graph *backend.EscapeGraphT,
+	call *cps.CallNodeT,
+) {
+}
+func (primop *vectorLoadPrimopT) RegisterUsage(
+	call *cps.CallNodeT,
+) (regUsesT, regUsesT) {
 	return uses(intIn, nil), uses(vectorOut)
 }
 func (primop *vectorLoadPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {
@@ -146,7 +170,9 @@ func (primop *vectorStorePrimopT) AddEscapeEdges(
 	call *cps.CallNodeT,
 ) {
 }
-func (primop *vectorStorePrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
+func (primop *vectorStorePrimopT) RegisterUsage(
+	call *cps.CallNodeT,
+) (regUsesT, regUsesT) {
 	return uses(intIn, vectorIn, nil), nil
 }
 func (primop *vectorStorePrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {
@@ -169,16 +195,60 @@ func (insts *riscvInstsT) vectorMemory(op uint32, address any, vector any) {
 	insts.rFormat(1, r0, address, 6, vector, op) // 1 = no mask, 6 = 32-bit elements
 }
 
-// VectorAdd(x, y, length) adds the elements in each lane.
+// VectorAdd(x, y, length) adds the elements in each lane.  Either 'x' or 'y',
+// but not both, can be an int32, which is added to every lane.
 type vectorAddPrimopT struct{}
 
 func (primop *vectorAddPrimopT) Name() string     { return "VectorAdd" }
 func (primop *vectorAddPrimopT) lengthInput() int { return 2 }
-func (primop *vectorAddPrimopT) RegisterUsage(call *cps.CallNodeT) (regUsesT, regUsesT) {
-	return uses(vectorIn, vectorIn, nil), uses(vectorOut)
+func (primop *vectorAddPrimopT) RegisterUsage(
+	call *cps.CallNodeT,
+) (regUsesT, regUsesT) {
+	return uses(operandUse(call.Inputs[0]), operandUse(call.Inputs[1]), nil),
+		uses(vectorOut)
 }
 func (primop *vectorAddPrimopT) generate(insts *riscvInstsT, call *cps.CallNodeT) {
-	insts.rFormat(1, call.Inputs[0], call.Inputs[1], 0, call.Outputs[0], 0x57) // vadd.vv, 1 = no mask
+	x, y := call.Inputs[0], call.Inputs[1]
+	if !isVectorType(nodeType(x)) {
+		x, y = y, x
+	}
+	insts.vectorArith(0, x, y, call.Outputs[0]) // vadd
+}
+
+// The register usage of 'node', an input of a vector operation that can be a
+// vector or a value to use for every lane.
+func operandUse(node cps.NodeT) *cps.RegUseSpecT {
+	if isVectorType(nodeType(node)) {
+		return vectorIn
+	}
+	_, isImmediate := vectorImmediate(node)
+	if isImmediate {
+		return nil
+	}
+	return intIn
+}
+
+// The value of 'node', and whether it is a literal that fits in the immediate
+// field of a vector instruction, which has five bits and is signed.
+func vectorImmediate(node cps.NodeT) (int, bool) {
+	value, isImmediate := immediateValue(node)
+	return value, isImmediate && signedLen(value) <= 5
+}
+
+// Does the operation 'funct6' on 'x', a vector, and 'y', which is as for
+// operandUse, with no mask.
+func (insts *riscvInstsT) vectorArith(funct6 uint32, x any, y cps.NodeT, out any) {
+	funct7 := funct6<<1 | 1 // 1 = no mask
+	immediate, isImmediate := vectorImmediate(y)
+	switch {
+	case isImmediate:
+		// The immediate goes where the number of the register otherwise would.
+		insts.rFormat(funct7, x, reg(immediate&31), 3, out, 0x57) // .vi
+	case isVectorType(nodeType(y)):
+		insts.rFormat(funct7, x, y, 0, out, 0x57) // .vv
+	default:
+		insts.rFormat(funct7, x, y, 4, out, 0x57) // .vx
+	}
 }
 
 //----------------------------------------------------------------
@@ -234,9 +304,16 @@ func (primop *binopPrimopT) VectorCall(
 	inputs []cps.VectorStatusT,
 ) *cps.VectorCallT {
 	if primop.name == "+" && call.Outputs[0].Type == theInt32Type &&
-		inputs[0].Kind == cps.VectorValue && inputs[1].Kind == cps.VectorValue {
+		isOperand(inputs[0]) && isOperand(inputs[1]) &&
+		(inputs[0].Kind == cps.VectorValue || inputs[1].Kind == cps.VectorValue) {
 
 		return int32VectorCall("VectorAdd", -1)
 	}
 	return nil
+}
+
+// Whether a value with 'status' can be an input of a vector operation that
+// has another input that is a vector (see operandUse).
+func isOperand(status cps.VectorStatusT) bool {
+	return status.Kind == cps.VectorValue || status.Kind == cps.UniformValue
 }

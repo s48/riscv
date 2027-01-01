@@ -380,7 +380,13 @@ var vectorizeTests = []*testT{
 	{"vectorizeOverlap", []uint64{10}, []uint64{uint64(-7654717683956322174 & 0xFFFFFFFFFFFFFFFF)}, 172},
 	{"vectorizeKnown", []uint64{40}, []uint64{uint64(-8253642581744774399 & 0xFFFFFFFFFFFFFFFF)}, 183},
 	{"vectorizeCounts", []uint64{30}, []uint64{5656127416508266492, 1715472239670536555}, 528},
-	{"vectorizeNot", []uint64{20}, []uint64{uint64(-270643074 & 0xFFFFFFFFFFFFFFFF), 6281895808735560102, 301742784, 1655662680}, 537},
+	{"vectorizeUniform", []uint64{40}, []uint64{2782454402139536630}, 612},
+	{"vectorizeNot", []uint64{20}, []uint64{
+		uint64(-270643074 & 0xFFFFFFFFFFFFFFFF),
+		uint64(-7600217463863741658 & 0xFFFFFFFFFFFFFFFF),
+		301742784,
+		1655662680,
+	}, 551},
 	{"vectorizeNotStop", []uint64{20}, []uint64{409181780034748213}, 123},
 }
 

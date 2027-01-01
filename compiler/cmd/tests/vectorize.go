@@ -174,6 +174,70 @@ func vectorizeCounts(n int) int {
 	return 0
 }
 
+// Values that are the same for every element.
+
+func addValue(z []int32, x []int32, y int32) {
+	for i := range z {
+		z[i] = x[i] + y
+	}
+}
+
+// Literals from -16 to 15 fit in the instruction.
+func addLiterals(z []int32, x []int32) {
+	for i := range z {
+		z[i] = x[i] + 15
+	}
+	for i := range z {
+		z[i] = -16 + z[i]
+	}
+	for i := range z {
+		z[i] = z[i] + 16
+	}
+	for i := range z {
+		z[i] = z[i] - 17
+	}
+	for i := range z {
+		z[i] = z[i] + 0x7654321
+	}
+}
+
+// The value that is the same is first, and changes from row to row.
+func addToRows(z []int32, x []int32, columns int) {
+	for i := range len(z) / columns {
+		value := x[i]
+		for j := range columns {
+			z[i*columns+j] = value + z[i*columns+j]
+		}
+	}
+}
+
+// Two of these values are the same for every element.
+func addThree(z []int32, x []int32, y int32, w int32) {
+	for i := range z {
+		z[i] = y + x[i] + w + z[i]
+	}
+}
+
+func vectorizeUniform(n int) int {
+	x := make([]int32, n)
+	z := make([]int32, n+8)
+	vectorizeFill(x, 13)
+	vectorizeFill(z, 14)
+	sum := 0
+	for count := range n + 1 {
+		addValue(z[:count], x, x[count/2])
+		sum = vectorizeMix(sum, z)
+		addLiterals(z[:count], z)
+		sum = vectorizeMix(sum, z)
+		addToRows(z[:n], x, count+1)
+		sum = vectorizeMix(sum, z)
+		addThree(z[:count], x, int32(count), -2147483648)
+		sum = vectorizeMix(sum, z)
+	}
+	print(sum)
+	return 0
+}
+
 // Loops that can't be vectorized, at least not yet.
 
 func notSum(x []int32) int32 {
@@ -184,9 +248,10 @@ func notSum(x []int32) int32 {
 	return sum
 }
 
-func notSameValue(z []int32, x []int32, y int32) {
+// The store might change x[3].
+func notSameElement(z []int32, x []int32) {
 	for i := range z {
-		z[i] = x[i] + y
+		z[i] = x[i] + x[3]
 	}
 }
 
@@ -294,7 +359,8 @@ func vectorizeNot(n int) int {
 		wide[i] = i * 0x123456789
 	}
 	print(int(notSum(x)))
-	notSameValue(z, x, int32(n))
+	notSameElement(z, x)
+	notSameElement(z, z)
 	notIndex(y, x)
 	sum := vectorizeMix(vectorizeMix(0, y), z)
 	notStride(z, x, n)
