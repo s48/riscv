@@ -563,6 +563,10 @@ var vectorizeTests = []*testT{
 		[]uint64{7447074239539544948, uint64(-448549595 & 0xFFFFFFFFFFFFFFFF)}, 866},
 	{"vectorizeNotSums", []uint64{30},
 		[]uint64{uint64(-628103555099099813 & 0xFFFFFFFFFFFFFFFF)}, 338},
+	{"vectorizeInt8s", []uint64{40},
+		[]uint64{6135734296265944814, uint64(-334 & 0xFFFFFFFFFFFFFFFF)}, 460},
+	{"vectorizeNotInt8s", []uint64{20},
+		[]uint64{uint64(-6176663244038866109 & 0xFFFFFFFFFFFFFFFF)}, 331},
 }
 
 // Tests in trap.go of the run-time checks, each of which must end by

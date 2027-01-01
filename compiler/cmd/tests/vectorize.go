@@ -381,7 +381,181 @@ func vectorizeSums(n int) int {
 	return 0
 }
 
+// Loops with int8s.
+
+func sumInt8s(x []int8) int32 {
+	sum := int32(0)
+	for _, value := range x {
+		sum += int32(value)
+	}
+	return sum
+}
+
+// The inner loop of the fully connected kernel.
+func dotInt8sWithOffsets(x []int8, y []int8, xOffset int32, yOffset int32) int32 {
+	sum := int32(0)
+	for i := range x {
+		xValue := int32(x[i])
+		yValue := int32(y[i])
+		sum += (yValue + yOffset) * (xValue + xOffset)
+	}
+	return sum
+}
+
+// Only one of these has an offset, which is a constant that is too big to be in
+// an instruction, and the values of the other are used twice.
+func dotInt8sTwice(x []int8, y []int8) int32 {
+	sum := int32(3)
+	squares := int32(0)
+	for i := range x {
+		value := int32(y[i])
+		sum += (128 + int32(x[i])) * value
+		squares += value * value
+	}
+	return sum ^ (squares << 8)
+}
+
+// The elements that are loaded have different sizes.
+func dotMixed(x []int8, weights []int32) int32 {
+	sum := int32(0)
+	for i := range x {
+		sum += weights[i] * int32(x[i])
+	}
+	return sum
+}
+
+// The inner loops of a convolution, whose total goes through all of them.
+func convolveInt8s(x []int8, filter []int8, size int, depth int) int32 {
+	sum := int32(0)
+	for row := range size {
+		for column := range size {
+			if row == 1 && column == 0 {
+				continue
+			}
+			for i := range depth {
+				sum += int32(filter[(row*size+column)*depth+i]) *
+					(int32(x[(row+column)*depth+i]) + 9)
+			}
+		}
+	}
+	return sum
+}
+
+func sumInt8Array(x *[21]int8) int32 {
+	sum := int32(0)
+	for _, value := range x {
+		sum += int32(value)
+	}
+	return sum
+}
+
+func vectorizeFillInt8(values []int8, seed int) {
+	for i := range values {
+		seed = seed*1103515245 + 12345
+		values[i] = int8(seed >> 16)
+	}
+}
+
+func vectorizeInt8s(n int) int {
+	x := make([]int8, 9*n+1)
+	y := make([]int8, 9*n+1)
+	weights := make([]int32, n)
+	vectorizeFillInt8(x, 22)
+	vectorizeFillInt8(y, 23)
+	vectorizeFill(weights, 24)
+	sum := 0
+	for count := range n + 1 {
+		sum = sum*31 + int(sumInt8s(x[1:1+count]))
+		sum = sum*31 + int(dotInt8sWithOffsets(x[:count], y[1:], 128, int32(count)))
+		sum = sum*31 + int(dotInt8sTwice(x[count:2*count], y))
+		sum = sum*31 + int(dotMixed(x[:count], weights))
+		sum = sum*31 + int(convolveInt8s(x, y, 3, count))
+	}
+	print(sum)
+	var a [21]int8
+	vectorizeFillInt8(a[:], 25)
+	print(int(sumInt8Array(&a)))
+	return 0
+}
+
 // Loops that can't be vectorized, at least not yet.
+
+// The elements that are loaded and stored have different sizes.
+func notExtend(z []int32, x []int8) {
+	for i := range z {
+		z[i] = int32(x[i])
+	}
+}
+
+func notAddInt8s(z []int8, x []int8) {
+	for i := range z {
+		z[i] = z[i] + x[i]
+	}
+}
+
+func notCopyInt8s(z []int8, x []int8) {
+	for i := range z {
+		z[i] = x[i]
+	}
+}
+
+func notInt8Total(x []int8) int8 {
+	sum := int8(0)
+	for _, value := range x {
+		sum += value
+	}
+	return sum
+}
+
+func notWideInt8s(x []int8) int {
+	sum := 0
+	for _, value := range x {
+		sum += int(value)
+	}
+	return sum
+}
+
+func notUnsigned(x []uint8) int32 {
+	sum := int32(0)
+	for _, value := range x {
+		sum += int32(value)
+	}
+	return sum
+}
+
+func notEveryInt8(x []int8, n int) int32 {
+	sum := int32(0)
+	for i := range n {
+		sum += int32(x[4*i])
+	}
+	return sum
+}
+
+func vectorizeNotInt8s(n int) int {
+	x := make([]int8, 4*n)
+	y := make([]int8, n)
+	bytes := make([]uint8, n)
+	z := make([]int32, n)
+	vectorizeFillInt8(x, 26)
+	vectorizeFillInt8(y, 27)
+	for i := range bytes {
+		bytes[i] = uint8(x[i])
+	}
+	sum := 0
+	for count := range n + 1 {
+		notExtend(z[:count], x)
+		sum = vectorizeMix(sum, z)
+		notAddInt8s(y[:count], x)
+		sum = sum*31 + int(notInt8Total(y[:count]))
+		sum = sum*31 + notWideInt8s(y)
+		sum = sum*31 + int(notUnsigned(bytes[:count]))
+		sum = sum*31 + int(notEveryInt8(x, count))
+		notCopyInt8s(y[:count], x[count:])
+		sum = sum*31 + notWideInt8s(y)
+	}
+	print(sum)
+	return 0
+}
 
 // The total is used in the loop.
 func notPrefixSum(z []int32, x []int32) {

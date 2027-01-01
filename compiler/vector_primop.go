@@ -508,37 +508,45 @@ func (insts *riscvInstsT) vectorArith(funct6 uint32, x any, y cps.NodeT, out any
 
 //----------------------------------------------------------------
 // Vectorizing loops, for which these are cps.VectorizablePrimopTs.  Only
-// loads, stores, additions, and multiplications of int32s can be vectorized.
+// loads, stores, additions, and multiplications of int32s, loads of int8s, and
+// conversions from int8 to int32 can be vectorized.
 
 // The number of lanes in a vector, whatever the type of its elements.  The
 // compiler assumes that a vector register has 256 bits, which is eight int32s.
 const vectorLanes = 8
 
-// The vector version of a call that is done by 'primopName' on int32s.
-// 'addressIndex' is the index of its input that is an address, or -1.
+// The vector version of a call that is done by 'primopName' and whose output, if
+// it has one, is a vector of int32s.  'addressIndex' is the index of its input
+// that is an address, or -1.
 func int32VectorCall(primopName string, addressIndex int) *cps.VectorCallT {
 	return &cps.VectorCallT{
 		Primop:       cps.LookupPrimop(primopName),
 		OutputType:   vectorTypes["Int32VectorT"],
 		AddressIndex: addressIndex,
 		TotalIndex:   -1,
-		ElementSize:  4,
 		Lanes:        vectorLanes,
 	}
 }
 
-// The status of the address of a different int32 in each lane, each just after
-// the one in the lane before.
+// The statuses of the address of a different int32 or int8 in each lane, each
+// just after the one in the lane before.
 var int32Addresses = cps.VectorStatusT{Kind: cps.SteppedValue, Step: 4}
+var int8Addresses = cps.VectorStatusT{Kind: cps.SteppedValue, Step: 1}
 
 func (primop *pointerRefPrimopT) VectorCall(
 	call *cps.CallNodeT,
 	inputs []cps.VectorStatusT,
 ) *cps.VectorCallT {
-	if len(call.Outputs) == 1 && call.Outputs[0].Type == theInt32Type &&
-		inputs[0] == int32Addresses {
-
+	if len(call.Outputs) != 1 {
+		return nil
+	}
+	switch {
+	case call.Outputs[0].Type == theInt32Type && inputs[0] == int32Addresses:
 		return int32VectorCall("VectorLoad", 0)
+	case call.Outputs[0].Type == theInt8Type && inputs[0] == int8Addresses:
+		vectorCall := int32VectorCall("VectorLoadInt8", 0)
+		vectorCall.OutputType = vectorTypes["Int8VectorT"]
+		return vectorCall
 	}
 	return nil
 }
@@ -552,6 +560,18 @@ func (primop *pointerSetPrimopT) VectorCall(
 		inputs[0] == int32Addresses && inputs[1].Kind == cps.VectorValue {
 
 		return int32VectorCall("VectorStore", 0)
+	}
+	return nil
+}
+
+func (primop *convertIntPrimopT) VectorCall(
+	call *cps.CallNodeT,
+	inputs []cps.VectorStatusT,
+) *cps.VectorCallT {
+	if nodeType(call.Inputs[0]) == theInt8Type &&
+		call.Outputs[0].Type == theInt32Type && inputs[0].Kind == cps.VectorValue {
+
+		return int32VectorCall("VectorExtend", -1)
 	}
 	return nil
 }

@@ -64,7 +64,7 @@ also results for g++ with `-funroll-loops`.  Those programs end in
 
 The results for g++ marked "vector" are with integer vector instructions
 as well (`-march=rv64im_zve64x_zvl128b`), and those programs end in
-`-gcc-rvv.elf`.  The Go compiler doesn't have vector instructions yet.
+`-gcc-rvv.elf`.  Those for Go are with `-vectorize` as well as `-unroll`.
 The emulator's vector registers are 256 bits, as in the SpacemiT K1.  A
 vector instruction counts as one however many elements it does, so these
 counts say less about time than the others do.
@@ -80,13 +80,14 @@ results natively.
 | Instructions per call | `fullyConnected` (256 inputs, 64 outputs) | `anomalyDetection` (one inference) |
 |---|---|---|
 | Go, this compiler, unchecked | 108,572 | 1,507,742 |
+| Go, this compiler, unchecked, vector | 27,041 | 428,022 |
 | C++, g++ 16.1 -O2 | 149,821 | 2,438,114 |
 | C++, g++ 16.1 -O2 -funroll-loops | 107,064 | 1,751,249 |
 | C++, g++ 16.1 -O2, vector | 28,091 | 486,816 |
 | C++, clang++ 14 -O2 | 166,511 | 2,709,529 |
 | Go, this compiler, checked | 201,437 | 3,009,034 |
 
-(C++ 2026-12-26 and, with `-funroll-loops`, 2026-12-29, Go and vector C++ 2026-12-30; `compiler/COMPLETED.md` and `compiler/IMPROVEMENTS.md` say
+(C++ 2026-12-26 and, with `-funroll-loops`, 2026-12-29, Go and vector C++ 2026-12-30, vector Go 2026-12-31; `compiler/COMPLETED.md` and `compiler/IMPROVEMENTS.md` say
 where the difference is.)
 
 The convolutions are `convolution`, a 3x3 convolution of a 10x10 image
@@ -98,13 +99,14 @@ versions are `conv`, `pw` and `dw` in `c/bin`.
 | Instructions per call | `convolution` | `pointwiseConvolution` | `depthwiseConvolution` |
 |---|---|---|---|
 | Go, this compiler, unchecked | 1,125,251 | 583,551 | 1,377,903 |
+| Go, this compiler, unchecked, vector | 811,651 | 329,599 | 1,377,903 |
 | C++, g++ 16.1 -O2 | 1,370,052 | 769,128 | 1,619,577 |
 | C++, g++ 16.1 -O2 -funroll-loops | 1,143,478 | 602,746 | 1,606,424 |
 | C++, g++ 16.1 -O2, vector | 818,245 | 381,815 | 1,619,577 |
 | C++, clang++ 14 -O2 | 1,442,960 | 864,453 | 1,379,026 |
 | Go, this compiler, checked | 1,690,252 | 976,776 | 1,527,816 |
 
-(C++ 2026-12-26 and, with `-funroll-loops`, 2026-12-29, Go and vector C++ 2026-12-30.)
+(C++ 2026-12-26 and, with `-funroll-loops`, 2026-12-29, Go and vector C++ 2026-12-30, vector Go 2026-12-31.)
 
 `averagePool` averages each of the 64 channels of a 25x5 image, the size
 of the one in MLPerf Tiny's keyword-spotting model, and `softmax` is of
@@ -114,13 +116,14 @@ of the one in MLPerf Tiny's keyword-spotting model, and `softmax` is of
 | Instructions per call | `averagePool` | `softmax` |
 |---|---|---|
 | Go, this compiler, unchecked | 79,162 | 74,581 |
+| Go, this compiler, unchecked, vector | 79,162 | 74,581 |
 | C++, g++ 16.1 -O2 | 66,449 | 74,702 |
 | C++, g++ 16.1 -O2 -funroll-loops | 80,847 | 74,738 |
 | C++, g++ 16.1 -O2, vector | 66,448 | 73,139 |
 | C++, clang++ 14 -O2 | 106,370 | 90,761 |
 | Go, this compiler, checked | 93,757 | 80,592 |
 
-(C++ 2026-12-28 and, with `-funroll-loops`, 2026-12-29, Go and vector C++ 2026-12-30.)
+(C++ 2026-12-28 and, with `-funroll-loops`, 2026-12-29, Go and vector C++ 2026-12-30, vector Go 2026-12-31.)
 
 `keywordSpotting` is one inference with `kws01`, whose C++ version is
 `kws` in `c/bin`. `keywordSpottingLayers` runs only the first layers,
@@ -128,16 +131,16 @@ and has their number as a second input (`-inputs 1,3` for three layers).
 In C++ that is `-a1`, which is 0 for the whole model. A layer's cost is
 the difference between the costs of two numbers of layers.
 
-| Instructions per call | Go, unchecked | g++ | g++ -funroll-loops | g++, vector | clang++ | Go, checked |
-|---|---|---|---|---|---|---|
-| 1: 10x4 convolution, 1 channel into 64 | 5,151,410 | 12,085,150 | 13,437,767 | 14,919,872 | 11,237,665 | 5,996,115 |
-| 2: 3x3 depthwise convolution | 1,303,402 | 3,029,863 | 3,004,073 | 3,029,850 | 2,616,285 | 1,742,181 |
-| 3: 1x1 convolution | 3,270,143 | 5,049,156 | 3,728,173 | 1,840,675 | 5,678,090 | 6,214,186 |
-| 4-9: 2 and 3, three more times | 13,719,698 | 24,236,776 | 20,196,457 | 14,611,294 | 24,883,476 | 23,868,158 |
-| 10: average pooling | 70,563 | 66,553 | 80,950 | 66,539 | 106,426 | 85,038 |
-| 11: fully connected | 4,632 | 7,477 | 5,503 | 1,932 | 8,305 | 9,092 |
-| 12: softmax | 1,437 | 1,631 | 1,600 | 1,558 | 2,059 | 1,561 |
-| `keywordSpotting` | 23,521,248 | 44,476,606 | 40,454,523 | 34,471,720 | 44,532,306 | 37,916,297 |
+| Instructions per call | Go, unchecked | Go, unchecked, vector | g++ | g++ -funroll-loops | g++, vector | clang++ | Go, checked |
+|---|---|---|---|---|---|---|---|
+| 1: 10x4 convolution, 1 channel into 64 | 5,151,410 | 5,151,410 | 12,085,150 | 13,437,767 | 14,919,872 | 11,237,665 | 5,996,115 |
+| 2: 3x3 depthwise convolution | 1,303,402 | 1,303,402 | 3,029,863 | 3,004,073 | 3,029,850 | 2,616,285 | 1,742,181 |
+| 3: 1x1 convolution | 3,270,143 | 1,246,139 | 5,049,156 | 3,728,173 | 1,840,675 | 5,678,090 | 6,214,186 |
+| 4-9: 2 and 3, three more times | 13,719,698 | 7,647,686 | 24,236,776 | 20,196,457 | 14,611,294 | 24,883,476 | 23,868,158 |
+| 10: average pooling | 70,563 | 70,563 | 66,553 | 80,950 | 66,539 | 106,426 | 85,038 |
+| 11: fully connected | 4,632 | 1,607 | 7,477 | 5,503 | 1,932 | 8,305 | 9,092 |
+| 12: softmax | 1,437 | 1,437 | 1,631 | 1,600 | 1,558 | 2,059 | 1,561 |
+| `keywordSpotting` | 23,521,248 | 15,422,207 | 44,476,606 | 40,454,523 | 34,471,720 | 44,532,306 | 37,916,297 |
 
 The Go compiler makes copies of the kernels with the model's parameters
 and shapes built in (see `compiler/specialize.go`), and then unrolls
@@ -147,15 +150,16 @@ in TensorFlow Lite Micro. In one file with the model, g++ -O3 does the
 same and also unrolls loops: 24.9 million instructions, or 29.6 million
 without the unrolling.
 
-g++ uses vector instructions only for the innermost loops.  In the
-convolutions that is the loop over the input channels, so they help most in
-the 1x1 convolutions, which have 64.  The first layer has only one, and is
-slower with them.  They aren't used at all in the depthwise convolutions'
-loops.
+Both compilers use vector instructions only for the innermost loops.  In
+the convolutions that is the loop over the input channels, so they help
+most in the 1x1 convolutions, which have 64.  The first layer has only
+one, and g++'s code is slower with them.  The Go compiler has already
+removed that loop.  They aren't used at all in the depthwise
+convolutions' loops.
 
 The two buffers for the layers' outputs are 16,000 bytes in all, and the
 convolutions and depthwise convolutions need all of it. (C++ 2026-12-28 and,
-with `-funroll-loops`, 2026-12-29, Go and vector C++ 2026-12-30.)
+with `-funroll-loops`, 2026-12-29, Go and vector C++ 2026-12-30, vector Go 2026-12-31.)
 
 ## Converting a model
 
