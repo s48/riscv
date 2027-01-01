@@ -113,8 +113,9 @@ func bindProcValues(procs []*cps.CallNodeT) {
 		vart := cps.MakeVariable(lambda.Name, theProcType)
 		cps.DetachInput(lambda)
 		cps.AttachInput(call, index, cps.MakeReferenceNode(vart))
-		cps.InsertCallParent(call,
-			cps.MakeCall(cps.LookupPrimop("let"), []*cps.VariableT{vart}, lambda))
+		calls := cps.MakeCalls()
+		calls.BuildVarCall("let", vart, lambda)
+		calls.InsertBefore(call)
 	}
 }
 
@@ -356,12 +357,13 @@ func (conv *closureConverterT) makeCodeClosure(ref *cps.ReferenceNodeT) {
 	procVar := ref.Variable
 	call := ref.Parent()
 	structType := closureStructType([]types.Type{theUint64Type})
-	closure := cps.MakeVariable(procVar.Name+"Closure", structType)
-	cps.InsertCallParent(call,
-		cps.MakeCall(cps.LookupPrimop("new"), []*cps.VariableT{closure}))
-	conv.setCode(call, closure, procVar)
-	cps.ReplaceInput(ref, cps.MakeReferenceNode(conv.closureValue(call, closure,
-		procVar.Name)))
+	calls := cps.MakeCalls()
+	closure := calls.BuildCall("new", procVar.Name+"Closure", structType)
+	storeCode(calls, closure, procVar)
+	value := calls.BuildCall("aggregateToPointer", procVar.Name, theProcType,
+		closure)
+	calls.InsertBefore(call)
+	cps.ReplaceInput(ref, cps.MakeReferenceNode(value))
 }
 
 // Makes 'proc' a closure.  A closure used as a value has the code
@@ -399,23 +401,24 @@ func (conv *closureConverterT) makeClosure(proc *cps.CallNodeT, isValue bool) {
 	// procedure is bound, for its code pointer.  The procedure gets it as
 	// a parameter, and reads the free variables from it.
 	body := binder.Next[0]
-	structVar := cps.MakeVariable(proc.Name+"Closure", structType)
-	cps.InsertCallParent(body,
-		cps.MakeCall(cps.LookupPrimop("new"), []*cps.VariableT{structVar}))
+	calls := cps.MakeCalls()
+	structVar := calls.BuildCall("new", proc.Name+"Closure", structType)
 	if isValue {
-		conv.setCode(body, structVar, procVar)
+		storeCode(calls, structVar, procVar)
 	}
 	closureVar := addClosureParam(proc, structType)
 	for i, vart := range freeVars {
-		conv.storeField(body, structVar, first+i, vart, freeVarsOf(free.parent))
+		conv.storeField(calls, structVar, first+i, vart, freeVarsOf(free.parent))
 		for _, ref := range free.free[vart] {
 			conv.readField(ref, closureVar, first+i, vart)
 		}
 	}
 	closureValue := structVar
 	if isValue {
-		closureValue = conv.closureValue(body, structVar, procVar.Name)
+		closureValue = calls.BuildCall("aggregateToPointer", procVar.Name,
+			theProcType, structVar)
 	}
+	calls.InsertBefore(body)
 
 	// Known calls pass the closure's value, which replaces the procedure
 	// where it is used as a value.
@@ -451,12 +454,11 @@ func (conv *closureConverterT) fieldType(vart *cps.VariableT) types.Type {
 	return typ
 }
 
-// Stores the value of the free variable 'vart' in field 'i' of
-// 'closure', before 'body'.  The reference to the value there is a free
-// reference of the enclosing procedure, 'parent', if the variable is
-// free in it too.
+// Adds calls that store the value of the free variable 'vart' in field 'i'
+// of 'closure'.  The reference to the value there is a free reference of the
+// enclosing procedure, 'parent', if the variable is free in it too.
 func (conv *closureConverterT) storeField(
-	body *cps.CallNodeT,
+	calls *cps.CallsT,
 	closure *cps.VariableT,
 	i int,
 	vart *cps.VariableT,
@@ -470,15 +472,11 @@ func (conv *closureConverterT) storeField(
 	fieldType := conv.fieldType(vart)
 	fieldValue := cps.NodeT(ref)
 	if isAggregate(ref.Variable.Type.(nativeTypeT)) {
-		pointer := cps.MakeVariable(vart.Name, fieldType)
-		cps.InsertCallParent(body,
-			cps.MakeCall(cps.LookupPrimop("aggregateToPointer"),
-				[]*cps.VariableT{pointer}, ref))
-		fieldValue = cps.MakeReferenceNode(pointer)
+		fieldValue = cps.MakeReferenceNode(
+			calls.BuildCall("aggregateToPointer", vart.Name, fieldType, ref))
 	}
-	field := insertFieldPointer(body, closure, i, vart.Name, fieldType)
-	cps.InsertCallParent(body, cps.MakeCall(cps.LookupPrimop("pointerSet"), nil,
-		cps.MakeReferenceNode(field), fieldValue))
+	field := buildFieldPointer(calls, closure, i, vart.Name, fieldType)
+	calls.BuildNoOutputCall("pointerSet", field, fieldValue)
 }
 
 // Replaces 'ref', a free reference to 'vart', with a read of field 'i' of
@@ -495,48 +493,29 @@ func (conv *closureConverterT) readField(
 	if isMoved {
 		ref = moved
 	}
-	call := ref.Parent()
 	fieldType := conv.fieldType(vart)
-	field := insertFieldPointer(call, closure, i, vart.Name, fieldType)
-	fieldValue := cps.MakeVariable(vart.Name, fieldType)
-	cps.InsertCallParent(call, cps.MakeCall(cps.LookupPrimop("pointerRef"),
-		[]*cps.VariableT{fieldValue}, cps.MakeReferenceNode(field)))
+	calls := cps.MakeCalls()
+	field := buildFieldPointer(calls, closure, i, vart.Name, fieldType)
+	fieldValue := calls.BuildCall("pointerRef", vart.Name, fieldType, field)
 	if isAggregate(ref.Variable.Type.(nativeTypeT)) {
-		aggregate := cps.MakeVariable(vart.Name, ref.Variable.Type)
-		cps.InsertCallParent(call,
-			cps.MakeCall(cps.LookupPrimop("pointerToAggregate"),
-				[]*cps.VariableT{aggregate}, cps.MakeReferenceNode(fieldValue)))
-		fieldValue = aggregate
+		fieldValue = calls.BuildCall("pointerToAggregate", vart.Name,
+			ref.Variable.Type, fieldValue)
 	}
+	calls.InsertBefore(ref.Parent())
 	cps.ReplaceInput(ref, cps.MakeReferenceNode(fieldValue))
 }
 
-// Stores the code pointer of the procedure bound to 'procVar' in the
-// first field of 'closure', before 'call'.
-func (conv *closureConverterT) setCode(
-	call *cps.CallNodeT,
+// Adds calls that store the code pointer of the procedure bound to 'procVar'
+// in the first field of 'closure'.
+func storeCode(
+	calls *cps.CallsT,
 	closure *cps.VariableT,
 	procVar *cps.VariableT,
 ) {
-	codeType := theUint64Type
-	field := insertFieldPointer(call, closure, 0, procVar.Name+"Code", codeType)
-	code := cps.MakeVariable(procVar.Name+"Code", codeType)
-	cps.InsertCallParent(call, cps.MakeCall(cps.LookupPrimop("codePointer"),
-		[]*cps.VariableT{code}, cps.MakeReferenceNode(procVar)))
-	cps.InsertCallParent(call, cps.MakeCall(cps.LookupPrimop("pointerSet"), nil,
-		cps.MakeReferenceNode(field), cps.MakeReferenceNode(code)))
-}
-
-// Returns a procedure value pointing to 'closure', made before 'call'.
-func (conv *closureConverterT) closureValue(
-	call *cps.CallNodeT,
-	closure *cps.VariableT,
-	name string,
-) *cps.VariableT {
-	value := cps.MakeVariable(name, theProcType)
-	cps.InsertCallParent(call, cps.MakeCall(cps.LookupPrimop("aggregateToPointer"),
-		[]*cps.VariableT{value}, cps.MakeReferenceNode(closure)))
-	return value
+	name := procVar.Name + "Code"
+	field := buildFieldPointer(calls, closure, 0, name, theUint64Type)
+	code := calls.BuildCall("codePointer", name, theUint64Type, procVar)
+	calls.BuildNoOutputCall("pointerSet", field, code)
 }
 
 // Adds a closure parameter of type 'typ' to 'proc', after its
@@ -548,21 +527,18 @@ func addClosureParam(proc *cps.CallNodeT, typ types.Type) *cps.VariableT {
 	return closureVar
 }
 
-// Inserts fieldPointer(aggregate, i) before 'call', returning its
-// output, which is named 'name'.
-func insertFieldPointer(
-	call *cps.CallNodeT,
+// Adds fieldPointer(aggregate, i) and returns its output, which is named
+// 'name'.
+func buildFieldPointer(
+	calls *cps.CallsT,
 	aggregate *cps.VariableT,
 	i int,
 	name string,
 	fieldType types.Type,
 ) *cps.VariableT {
-	field := cps.MakeVariable(name, &nativePointerT{fieldType.(nativeTypeT)})
-	index := cps.MakeLiteral(big.NewInt(int64(i)), theInt64Type)
-	cps.InsertCallParent(call,
-		cps.MakeCall(cps.LookupPrimop("fieldPointer"), []*cps.VariableT{field},
-			cps.MakeReferenceNode(aggregate), index))
-	return field
+	return calls.BuildCall("fieldPointer", name,
+		&nativePointerT{fieldType.(nativeTypeT)},
+		aggregate, cps.MakeLiteral(big.NewInt(int64(i)), theInt64Type))
 }
 
 // The type of a closure whose fields are of 'fieldTypes'.

@@ -82,10 +82,9 @@ func setTreeLengths(call *cps.CallNodeT, length vectorLengthT) {
 			if keepsLanes(call, needed) {
 				name = "setVectorLengthKeep"
 			}
-			set := cps.MakeCall(cps.LookupPrimop(name), nil,
-				cps.CopyNodeTree(call.Inputs[index]))
-			set.SetSource(call.Source())
-			cps.InsertCallParent(call, set)
+			calls := cps.MakeCalls()
+			calls.BuildNoOutputCall(name, cps.CopyNodeTree(call.Inputs[index]))
+			calls.InsertBefore(call)
 			length = needed
 		}
 	} else if changesVectorLength(call) {

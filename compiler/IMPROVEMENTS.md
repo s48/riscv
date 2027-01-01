@@ -61,10 +61,21 @@ would make this repeatable on the TLS code.
   that it has spilled. Merging now refuses a link only if the coloring
   algorithm would then fail, and spilling one also spills the others that
   are then of no use (see `COMPLETED.md` for both). What is left to improve
-  is the order in which links get registers, and where values are stored.
-  A value that is ever in memory is stored where it is created, even if
-  that is executed more often than the places where it is spilled. Two
-  things that were tried, before the change to spilling:
+  is the order in which links get registers.
+  - Constants come last in that order, and loading them is the largest cost
+    (measured 2027-01-01, with a profile, `-vectorize` and `-unroll`). In
+    `keywordSpotting` 1,567,975 of the 14,921,447 instructions executed load
+    constants, and 528,281 load spilled values. The most common constants are
+    128 and the sizes of images (10, 49, 5 and 25). Keeping more of them in
+    registers would spill other values, and loading a small constant is
+    probably cheaper than loading from memory, so this should wait until the
+    emulator has a pipeline model.
+  - Storing values somewhere other than where they are created isn't worth
+    doing. `keywordSpotting` executes 68,774 stores of spilled values, and the
+    best places for them, with the same values in registers, would save 4. In
+    `collectStress` it would save 900 of 239,412.
+
+  Two things that were tried, before the change to spilling:
   - A link for a variable that is live across a loop but not used in it is
     as long as the whole loop, so that it comes after shorter links with
     similar counts. Counting its length as zero, or putting it before
